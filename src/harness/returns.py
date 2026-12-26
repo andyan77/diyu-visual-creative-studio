@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 
+from contracts.codec import ContractError
 from contracts.execution import ReturnContract
 
 
-def split(raw: str | None, contract: ReturnContract) -> dict:
-    """返回 complete、incomplete、surplus 和 missing（还缺几项）。"""
+def split(raw: str | None, contract: ReturnContract, check=None) -> dict:
+    """返回 complete、incomplete、surplus 和 missing（还缺几项）。
+
+    check 核一项的内容，不足时抛出 ContractError。内容不足的不占名额，后面的完整项按原次序补上。
+    """
     result = {"complete": [], "incomplete": [], "surplus": [], "missing": contract.items}
     if raw is None:
         return result
@@ -24,8 +28,14 @@ def split(raw: str | None, contract: ReturnContract) -> dict:
             continue
         # 无条件须明写为空列表。缺字段、null 和空文本都算未给出。
         absent = [name for name in contract.fields if item.get(name) is None or item.get(name) == ""]
-        if absent:
-            result["incomplete"].append({"index": index, "reason": f"缺少 {'、'.join(absent)}", "item": item})
+        reason = f"缺少 {'、'.join(absent)}" if absent else None
+        if check and not reason:
+            try:
+                check(item)
+            except ContractError as error:
+                reason = str(error)
+        if reason:
+            result["incomplete"].append({"index": index, "reason": reason, "item": item})
         elif len(result["complete"]) >= contract.items:
             result["surplus"].append({"index": index, "item": item})
         else:

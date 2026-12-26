@@ -243,12 +243,69 @@ class RecoveryTest(HarnessCase):
             last = harness.resume("r1")
         self.assertEqual(last["positions"][0]["requests"][0]["attempts"], 3)
         self.assertEqual(last["refused"][0]["status"], "LIMIT")
-        self.assertIn("请用户决定", last["positions"][0]["next"])
+        self.assertIn("再要执行须由用户决定", last["positions"][0]["next"])
         self.executor.faults.clear()
         rejected = last["positions"][0]["requests"][0]["request_id"]
         self.assertEqual(harness.submit(task(), {"predecessor": rejected, "reason": "user_request"})["status"], "CONFLICT")
         done = harness.resume("r1", rejected, {"choice": "reexecute", "by": "me", "basis": "再试一次"})
         self.assertEqual((done["position"]["complete"], self.received()), (True, 1))
+
+    def test_what_blocks_the_next_step_is_what_dispatch_would_refuse(self):
+        """查询给出的不放行原因，与真去执行时的拒绝逐字相同；放行时照提示去做就能完成。"""
+        def spend(harness, run_id):
+            while harness.submit(task(f"别的{len(harness.query(run_id)['positions'])}", "别的", run_id=run_id, grant_id=run_id))["status"] == "OK":
+                pass
+
+        def occupy(harness, run_id):
+            self.executor.faults["别的"] = "blind"
+            harness.submit(task("别的", "别的", run_id=run_id, grant_id=run_id))
+
+        blocks = {
+            "放行": lambda harness, run_id: None, "余量": spend, "并发": occupy,
+            "撤全部": lambda harness, run_id: harness.revoke(run_id, "me", "停"),
+            "撤一处": lambda harness, run_id: harness.revoke(run_id, "me", "停", harness.query(run_id)["positions"][0]["requests"][0]["request_id"]),
+            "到期": lambda harness, run_id: setattr(self.clock, "now", self.clock.now + 10 ** 6),
+        }
+        for fault, reason in (("reject", None), ("fail", "user_request"), ("partial", "fill_gap"), ("truncate", "packaging_error")):
+            for name, block in blocks.items():
+                with self.subTest(fault=fault, block=name):
+                    run_id = f"{fault}-{name}"
+                    harness = self.open(run_id, {"标题": fault}, id=run_id, limits={"calls": 3}, concurrency=1)
+                    mine = task(run_id=run_id, grant_id=run_id)
+                    first = harness.submit(mine)["request"]["request_id"]
+                    block(harness, run_id)
+                    self.executor.faults.pop("标题", None)
+                    (place,) = [p for p in harness.query(run_id)["positions"] if p["position"] == "t1/s1"]
+                    if reason:
+                        done = harness.submit(mine, {"predecessor": first, "reason": reason})
+                        refusal = done.get("reason")
+                    else:
+                        done = harness.resume(run_id, first)
+                        refusal = next((item["reason"] for item in done["refused"]), None)
+                    self.assertEqual((place["barred"], place["barred"] is None), (refusal, name == "放行"))
+                    self.assertIn(refusal or "再执行" if reason else refusal or "resume 会沿用原身份重试", place["next"])
+                    after = harness.query(run_id)["positions"]
+                    self.assertEqual(next(p["complete"] for p in after if p["position"] == "t1/s1"), name == "放行")
+
+    def test_registered_but_unsent_is_not_blocked_by_its_own_hold(self):
+        """已登记未发的一笔占着最后一份额度和并发，恢复时用的就是这一份。"""
+        harness = self.open(limits={"calls": 1}, concurrency=1)
+        with mock.patch.object(harness, "_dispatch"):
+            waiting = harness.submit(task())["position"]
+        self.assertEqual((waiting["state"], waiting["barred"], waiting["next"]), ("reserved", None, "尚未发出，resume 可继续"))
+        self.assertTrue(harness.resume("r1")["positions"][0]["complete"])
+
+    def test_waiting_for_the_user_says_when_only_giving_up_is_left(self):
+        """结果不明已到截止：放行时可放弃或再执行，撤权后只剩放弃。已收齐的位置没有下一步，也不报不放行。"""
+        harness = self.open(faults={"标题": "blind"}, limits={"calls": 2}, concurrency=1)
+        harness.submit(task("t2", "别的"))
+        first = harness.submit(task())["request"]["request_id"]
+        self.clock.now += 61
+        self.assertIn("放弃，或接受可能重复扣费后再执行一次", harness.resume("r1")["positions"][0]["next"])
+        waiting, done = harness.revoke("r1", "me", "停")["positions"]
+        self.assertEqual((waiting["next"], done["next"], done["barred"]), ("请用户决定是否放弃。现在不能再执行：已撤权：停", None, None))
+        self.assertEqual(harness.resume("r1", first, {"choice": "reexecute", "by": "me", "basis": "x"})["reason"], "已撤权：停")
+        self.assertEqual(harness.resume("r1", first, {"choice": "abandon", "by": "me", "basis": "x"})["request"]["state"], "abandoned")
 
     def test_result_arriving_before_the_deadline_is_adopted(self):
         gate = Gate(cancel=False)

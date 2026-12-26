@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 import unittest
 
 from support import StudioCase, load
@@ -141,25 +142,91 @@ class TwoBranchesTest(ReviewCase):
         self.assertEqual(self.actions(done, "repair", "stop"), [("repair", done["drafts"][0]["position"], "incomplete")])
         # 照建议去做，确实能补全。
         request = done["drafts"][0]["request_id"]
-        self.assertIn(f"以 {request} 为前序重出（user_request）", next(a["reason"] for a in done["actions"] if a["kind"] == "repair"))
+        self.assertIn(f"以 {request} 为前序再执行（fill_gap）", next(a["reason"] for a in done["actions"] if a["kind"] == "repair"))
         self.replies[SWAP] = ideas
         studio = self.studio(ask=self.lead())
-        self.assertEqual(studio.redo("r1", request, "user_request")["status"], "OK")
-        self.assertEqual((len(studio.deliver("r1")["list"]), studio.deliver("r1")["drafts"]), (2, []))
+        self.assertEqual(studio.redo("r1", request, "fill_gap")["status"], "OK")
+        after = studio.deliver("r1")
+        self.assertEqual((after["complete"], len(after["list"]), after["drafts"]), (True, 2, done["drafts"]))
+
+    def test_draft_before_a_complete_idea_does_not_take_its_place(self):
+        """同一返回里草稿在前、完整方案在后：名额归完整方案，草稿照留，不建议重出。"""
+        whole = self.replies[SWAP][0]
+        for draft in ({**whole, "key_relations": []}, {**whole, "conditions": [""]}, {**whole, "proposal": ["不是文字"]}):
+            with self.subTest(draft=draft):
+                self.grant["id"] = run = json.dumps(draft)[:60] + str(len(json.dumps(draft)))
+                self.replies[SWAP] = [draft, whole, {**whole, "proposal": "真正多出的一份"}]
+                studio = self.begin(run_id=run)
+                done = studio.deliver(run, None, self.reviews)
+                self.assertEqual((done["complete"], len(done["list"])), (True, 2))
+                mine = next(item for item in done["list"] if item["proposal"] == whole["proposal"])
+                self.assertEqual((mine["index"], self.original(studio, mine, run)), (1, whole))
+                self.assertEqual([item["item"] for item in done["drafts"]], [draft])
+                self.assertEqual([item["item"]["proposal"] for item in done["surplus"]], ["真正多出的一份"])
+                self.assertEqual(self.actions(done, "repair"), [])
+
+    def test_no_advice_that_harness_would_refuse(self):
+        """撤权（整次或只撤一个位置）、授权到期、余量不足时，不建议派发或再执行，写明 Harness 给出的原因。"""
+        def revoke_one(studio, run, position):
+            studio.revoke(run, "local-user", "只停这一处", position["request_id"])
+
+        def revoke_all(studio, run, position):
+            studio.revoke(run, "local-user", "全部停下")
+
+        def expire(studio, run, position):
+            self.sessions[-1].clock = lambda: time.time() + 10 ** 6
+
+        cases = [(fault, stop) for fault in ("reject", "truncate", "partial", "fail") for stop in (revoke_one, revoke_all, expire)]
+        for fault, stop in [*cases, ("reject", None), ("truncate", None)]:
+            name = f"{fault}-{stop and stop.__name__}"
+            with self.subTest(name):
+                self.grant.update(id=name, limits={"calls": 4 if stop else 2})
+                studio = self.begin({SWAP: fault}, run_id=name)
+                broken = next(p for p in studio.query(name)["positions"] if p["next"])
+                if stop:
+                    stop(studio, name, broken)
+                done = studio.deliver(name)
+                (action,) = [a for a in done["actions"] if a["target"] == broken["position"]]
+                self.assertEqual(action["kind"], "pause")
+                self.assertRegex(action["reason"], "只停这一处|全部停下|授权已到期|余量不足")
+                self.assertEqual(self.actions(done, "repair", "explore", "stop"), [])
 
     def test_unfinished_and_revoked_runs_are_not_reported_done(self):
-        """结果不明先对账，未发项按计划继续；撤权后停止派发，已有方案照常组织。"""
+        """结果不明先对账，它占满并发时未发项须等；撤权后停止派发，已有方案照常组织。"""
         self.grant["concurrency"] = 1
         studio = self.begin({SWAP: "blind"}, ask=self.lead())
         waiting = studio.deliver("r1")
         self.assertEqual((waiting["status"], waiting["complete"], waiting["list"]), ("OK", False, []))
         self.assertEqual([(kind, gap) for kind, _, gap in self.actions(waiting, "pause", "explore", "stop")],
-                         [("pause", "unclear"), ("explore", "unsent")])
+                         [("pause", "unclear"), ("pause", "unsent")])
+        self.assertIn("并发上限 1", next(a["reason"] for a in waiting["actions"] if a["gap"] == "unsent"))
         studio.revoke("r1", "local-user", "先停下")
         after = studio.deliver("r1")
         self.assertEqual([(kind, gap) for kind, _, gap in self.actions(after, "pause", "explore", "stop")],
                          [("pause", "unclear"), ("pause", "unsent")])
+        self.assertIn("未确认停止", next(a["reason"] for a in after["actions"] if a["gap"] == "unclear"))
         self.assertEqual(len(self.texts()), 1)
+
+    def test_planned_positions_are_dispatched_only_while_allowed(self):
+        """只规划未派发：放行时建议按计划派发，撤权、到期或余量不足后改为暂停并写明原因。"""
+        def kinds(studio, run):
+            return {(a["kind"], a["reason"].split("。")[-1]) for a in studio.deliver(run)["actions"]}
+
+        self.matrix["search_directions"][0]["operators"][0]["cost"] = {"fee": 1}
+        go = ("explore", "按原计划派发")
+        for name, calls, stop, after in (
+            ("撤", 2, lambda s: s.revoke("撤", "local-user", "先停下"), {("pause", "已撤权：先停下")}),
+            ("期", 2, lambda s: setattr(self.sessions[-1], "clock", lambda: time.time() + 10 ** 6), {("pause", "授权已到期")}),
+            # 同一授权的另一次运行用掉两次和全部费用，只有需要费用的那一项派不出去。
+            ("余", 3, lambda s: self.start(self.studio(), "另一次"), {("pause", "余量不足：fee 需要 1，可用 0"), go}),
+        ):
+            with self.subTest(name):
+                self.grant.update(id=name, limits={"calls": calls, "fee": 1})
+                studio = self.studio()
+                self.start(studio, name, dispatch=False)
+                self.assertEqual(kinds(studio, name), {go})
+                stop(studio)
+                self.assertEqual(kinds(studio, name), after)
 
     def test_reopening_gives_the_same_list_without_asking_or_generating(self):
         first = self.begin().deliver("r1", None, self.reviews)
@@ -249,6 +316,38 @@ class TwoBranchesTest(ReviewCase):
         self.assertFalse([name for name in studio.harness.query("r1")["records"] if name.startswith("question/")])
 
 
+class PremiseTest(ReviewCase):
+    """更正作用之后，以旧作用为前提的互换判断和排序不再沿用。"""
+
+    case = "reading-order"
+
+    def test_correcting_a_shared_effect_reopens_what_relied_on_it(self):
+        self.begin()
+        studio = self.studio()
+        first = studio.deliver("r1", None, self.reviews)
+        changed = {"schema": "reviews/1", "observations": copy.deepcopy(self.reviews["observations"])}
+        for item in changed["observations"]:
+            if item["effects"]["proof_place"] == "at_end":
+                item["effects"]["proof_place"] = "beside"
+        after = studio.deliver("r1", None, changed)
+        self.assertEqual(after["status"], "NEEDS")
+        kinds = [(item["kind"], item["subject"].split(":")[0]) for item in after["needs"]]
+        # 阅读先后上的互换以全部关键关系同向为前提，也要重答；它的排序只看阅读先后，照旧。
+        self.assertEqual({kind: kinds.count(kind) for kind in set(kinds)}, {
+            ("interchange", "reading"): 3, ("interchange", "trust"): 3, ("ranking", "trust"): 1,
+        })
+        self.assertEqual(studio.query("r1", record=f"delivery/{first['delivery']}")["content"]["list"], first["list"])
+        # 改回原来的观察就是原来的问题，旧答案照常有效。
+        self.assertEqual(studio.deliver("r1", None, self.reviews)["delivery"], first["delivery"])
+
+    def test_correcting_only_the_evidence_reopens_nothing(self):
+        self.begin()
+        studio = self.studio()
+        studio.deliver("r1", None, self.reviews)
+        self.reviews["observations"][0]["basis"] = "换一处引文"
+        self.assertEqual(studio.deliver("r1", None, self.reviews)["status"], "OK")
+
+
 class ReadingOrderTest(ReviewCase):
     """换一个专业：作用凭文字即可确证。内核不改。"""
 
@@ -283,7 +382,7 @@ class ReadingOrderTest(ReviewCase):
     def test_same_direction_keeps_the_plan_and_names_the_shared_premise(self):
         """同向：两项有响应的任务确证同向，没响应的那份不算一条路径。只提示查前提，不改派、不加跑。"""
         (found,) = self.done["convergence"]
-        self.assertEqual((found["effect"], found["level"], found["shared_defaults"]), ("scene_first", "confirmed", ["open_with_scene"]))
+        self.assertEqual((found["effect"], found["shared_defaults"]), ("scene_first", ["open_with_scene"]))
         self.assertEqual(sorted(self.name[key] for key in found["candidates"]), ["从旧外套", "开头写雨"])
         (action,) = [a for a in self.done["actions"] if a["target"] == "reading_order=scene_first"]
         self.assertEqual((action["kind"], sorted(action["evidence"])), ("keep", sorted(found["candidates"])))

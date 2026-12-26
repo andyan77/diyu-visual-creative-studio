@@ -13,32 +13,29 @@ STATES = {
 }
 
 
-def progress(plan, pool: dict) -> list[Progress]:
-    """计划中每个输出位置的进展，包括还没有请求的位置。"""
+def progress(plan, pool: dict, barred) -> list[Progress]:
+    """计划中每个输出位置的进展。barred(任务, 位置) 说明还没有请求的位置现在为什么不能派发。"""
     found = {place["position"]: place for place in pool["positions"]}
-    stopped = next((item["basis"] for item in pool["revoked"] if item["position"] == "整个运行"), None)
-    outputs = {task.id: task.outputs for task in plan.tasks}
+    tasks = {task.id: task for task in plan.tasks}
     result = []
     for row in plan.rows:
-        for number in range(1, outputs[row.task_id] + 1):
+        for number in range(1, tasks[row.task_id].outputs + 1):
             position = f"{row.batch}/{row.opportunity}/s{number}"
             place = found.get(position)
             if not place:
-                state = "unsent" if stopped is None else "stopped"
-                result.append(Progress(position, row.task_id, state, note=stopped))
+                reason = barred(tasks[row.task_id], f"s{number}")
+                result.append(Progress(position, row.task_id, "unsent", note=reason, barred=reason))
                 continue
             last, mine = place["requests"][-1], tuple(pool["placed"][position])
             # 方案沿用前一笔时，看的是那一笔有没有核实送达。
             source = next((r for r in place["requests"] if place["items"] and r["request_id"] == place["items"][0]["request_id"]), last)
-            state, note = STATES[last["state"]], place["next"] or last["note"]
+            state = STATES[last["state"]]
             if last["visibility"] == "mismatch" and state in ("returned", "incomplete"):
                 state = "misdelivered"
-            elif state == "returned" and not mine:
-                state, note = "incomplete", f"各字段都有但内容不足，要补全请以 {last['request_id']} 为前序重出（user_request）"
             result.append(Progress(
                 position, row.task_id, state, sent=any(r["attempts"] for r in place["requests"]),
                 visible=source["visibility"] == "confirmed", candidates=mine, request_id=last["request_id"],
-                note=note,
+                note="。".join(filter(None, [last["note"], place["next"]])) or None, barred=place["barred"],
             ))
     return result
 

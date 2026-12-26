@@ -212,7 +212,8 @@ class Studio:
         result, answers = self._resolve(run_id, ("observation", "appraisal", "interchange", "ranking"), compute, supplied)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
             return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
-        seen, places = observe(tuple(answers.values())), review.progress(plan, pool)
+        seen, places = observe(tuple(answers.values())), review.progress(
+            plan, pool, lambda task, slot: self.harness.barred(run_id, self._share(task, slot)))
         found = review.follow(plan, matrix, places, seen.features, seen.verdicts)
         if found.status != "OK":
             raise ContractError(f"搜索状态与记录不一致：{found.reasons[0]}")

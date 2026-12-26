@@ -207,6 +207,7 @@ class OnceTest(HarnessCase):
         harness = self.open()
         done = harness.submit(task(cost={"image": 1}))
         self.assertEqual((done["status"], done["reason"]), ("LIMIT", "余量不足：image 需要 1，可用 0"))
+        self.assertEqual((harness.barred("r1", {"image": 1}), harness.barred("r1", {})), (done["reason"], None))
 
     def test_objects_cannot_bypass_the_limits(self):
         """直接传任务对象：负费用在记账之前就被拒，不会多出额度。"""

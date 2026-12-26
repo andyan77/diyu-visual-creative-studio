@@ -130,7 +130,7 @@ class ConvergenceTest(unittest.TestCase):
         same = {"甲": {"task": A, "effects": {"ra": "e1"}}, "乙": {"task": B, "effects": {"ra": "e1"}}}
         found = Desk(same, review_rules(defaults=self.default), opportunities=2).follow()
         (item,) = found.convergence
-        self.assertEqual((item.relation, item.effect, item.level, len(item.tasks), item.shared_defaults), ("ra", "e1", "confirmed", 2, ("旧前提",)))
+        self.assertEqual((item.relation, item.effect, len(item.tasks), item.shared_defaults), ("ra", "e1", 2, ("旧前提",)))
         (action,) = [a for a in found.actions if a.target == "ra=e1"]
         self.assertEqual((action.kind, action.evidence), ("keep", ("乙", "甲")))
         self.assertIn("预先规划模式不改派", action.reason)
@@ -150,8 +150,11 @@ class ConvergenceTest(unittest.TestCase):
     def test_claims_are_reported_but_not_acted_on(self):
         same = {"甲": {"task": A, "effects": {"ra": "e1"}}, "乙": {"task": B, "effects": {"ra": "e1"}}}
         found = Desk(same, review_rules("preview"), opportunities=2).follow()
-        self.assertEqual(found.convergence[0].level, "claimed")
-        self.assertIn("不作合并或改派的依据", next(a for a in found.actions if a.target == "ra=e1").reason)
+        self.assertEqual(found.convergence, ())
+        (hint,) = [a for a in found.actions if a.target == "ra=e1"]
+        self.assertEqual((hint.kind, hint.gap, hint.evidence), ("keep", "evidence", ("乙", "甲")))
+        self.assertIn("不算跨任务趋同", hint.reason)
+        self.assertIn("只有文字主张", next(a for a in found.actions if a.kind == "stop").reason)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@
   ],
   "rankings": [
     {
-      "question_id": "Q-43e720e0c9055044",
+      "question_id": "Q-c55a41e5ad81860e",
       "order": [["C-890ebad07ad40b59"], ["C-165f395b4640dd24"]],
       "reasons": {
         "C-890ebad07ad40b59": "直接给出委托要的新分界",
@@ -39,7 +39,7 @@
       "by": "搭配主责", "stand_in": true
     },
     {
-      "question_id": "Q-9a1196bb2c1b9838",
+      "question_id": "Q-b3bdfd355d1b1d3a",
       "order": [["C-165f395b4640dd24"], ["C-890ebad07ad40b59"]],
       "reasons": {
         "C-165f395b4640dd24": "停留点最集中",

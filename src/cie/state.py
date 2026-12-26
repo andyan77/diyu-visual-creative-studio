@@ -33,10 +33,10 @@ def advance(state, event) -> AdvanceResult:
     else:
         state = _update(parse(SearchState, state), event)
     responses = _responses(state)
-    cells, convergence = _cells(state), _convergence(state, responses)
+    cells, aligned = _cells(state), _aligned(state, responses)
     return AdvanceResult(
-        "OK", state, _coverage(state, responses, cells), cells, convergence,
-        tuple(sorted(_actions(state, responses, cells, convergence), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
+        "OK", state, _coverage(state, responses, cells), cells, aligned["confirmed"],
+        tuple(sorted(_actions(state, responses, cells, aligned), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
     )
 
 
@@ -119,41 +119,46 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
     )
 
 
-def _convergence(state: SearchState, responses: dict[str, str]) -> tuple[Convergence, ...]:
-    """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。"""
+def _aligned(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
+    """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
+
+    按证据级别分开。只有 confirmed 才是跨任务趋同，claimed 只提示待取证。
+    """
     groups: dict[tuple[str, str], list] = {}
     for name, item in sorted(state.features.items()):
         task = state.tasks[item.task_id]
         for relation in {task.relation, *task.links} & set(item.traits):
             if responses[name] in TRIED and item.traits[relation].effect not in (UNKNOWN, ABSENT):
                 groups.setdefault((relation, item.traits[relation].effect), []).append(item)
-    found = []
+    found = {"confirmed": (), "claimed": ()}
     for (relation, effect), members in sorted(groups.items()):
         tasks = sorted({item.task_id for item in members})
         if len(tasks) > 1:
             shared = set.intersection(*(set(state.tasks[key].keeps) for key in tasks))
-            found.append(Convergence(
-                relation, effect, members[0].traits[relation].level, tuple(tasks),
-                tuple(item.candidate for item in members), tuple(sorted(shared)),
-            ))
-    return tuple(found)
+            found[members[0].traits[relation].level] += (Convergence(
+                relation, effect, tuple(tasks), tuple(item.candidate for item in members), tuple(sorted(shared)),
+            ),)
+    return found
 
 
-def _actions(state: SearchState, responses, cells, convergence):
+def _actions(state: SearchState, responses, cells, aligned):
     waiting = {
-        "unclear": ("pause", "unclear", "结果不明，先对账，仍查不清由用户决定。这期间不重发"),
-        "stopped": ("pause", "unsent", "已撤权或授权到期，停止派发，等用户另行授权"),
-        "misdelivered": ("repair", "undelivered", "执行端收到的与实发不符，原返保留但作废。修正送达后以原请求为前序再执行，不增加机会，也不归因创作"),
-        "incomplete": ("repair", "incomplete", "返回缺少关键内容，只作草稿。只补所缺部分，不增加机会"),
-        "failed": ("repair", "incomplete", "执行失败，在授权内以原请求为前序再执行，不增加机会"),
-        "unsent": ("explore", "unsent", "仍在计划内，按原计划派发"),
+        "unclear": ("pause", "unclear", "结果不明", "先对账，仍查不清由用户决定。这期间不重发"),
+        "stopped": ("pause", "unsent", "已撤权或授权到期", "停止派发，等用户另行授权"),
+        "misdelivered": ("repair", "undelivered", "执行端收到的与实发不符，原返保留但作废",
+                         "修正送达后以原请求为前序再执行，不增加机会，也不归因创作"),
+        "incomplete": ("repair", "incomplete", "返回缺少关键内容，只作草稿", "只补所缺部分，不增加机会"),
+        "failed": ("repair", "incomplete", "执行失败", "在授权内以原请求为前序再执行，不增加机会"),
+        "unsent": ("explore", "unsent", "仍在计划内", "按原计划派发"),
     }
     finished = True
     for position, place in state.progress.items():
         if place.state in waiting:
-            kind, gap, reason = waiting[place.state]
+            kind, gap, fact, advice = waiting[place.state]
+            if place.barred and kind != "pause":
+                kind, advice = "pause", "执行保障现在不放行，先不派发"
             finished = False
-            yield Action(kind, position, f"{reason}。{place.note}" if place.note else reason, gap, tuple(filter(None, [place.request_id])))
+            yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
 
     placed = {name for place in state.progress.values() for name in place.candidates}
     for name in sorted(placed):
@@ -173,13 +178,12 @@ def _actions(state: SearchState, responses, cells, convergence):
         elif verdict and verdict.verdict == "rejected":
             yield Action("keep", name, f"未达底线，原件保留，不因此换题：{verdict.basis}", "quality", (name,))
 
-    for item in convergence:
-        where = f"{item.relation}={item.effect}"
-        if item.level == "claimed":
-            yield Action("keep", where, "几项不同任务的文字主张同向，未经画面确证，不作合并或改派的依据", "evidence", item.candidates)
-            continue
+    for item in aligned["claimed"]:
+        yield Action("keep", f"{item.relation}={item.effect}", (
+            "几项不同任务的文字主张同向，未经画面确证，不算跨任务趋同，也不作合并或改派的依据"), "evidence", item.candidates)
+    for item in aligned["confirmed"]:
         source = f"它们共同沿用 {'、'.join(item.shared_defaults)}，先查这些前提的来源" if item.shared_defaults else "没有共同沿用的默认前提"
-        yield Action("keep", where, f"几项不同任务确证同向。{source}。预先规划模式不改派，同向的方案可作变体保留", None, item.candidates)
+        yield Action("keep", f"{item.relation}={item.effect}", f"几项不同任务确证同向。{source}。预先规划模式不改派，同向的方案可作变体保留", None, item.candidates)
 
     if finished:
         if placed - set(state.features) or placed - set(state.verdicts):
@@ -187,4 +191,6 @@ def _actions(state: SearchState, responses, cells, convergence):
         else:
             missing = [f"{cell.relation}={cell.effect}" for cell in cells if not cell.qualified]
             rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
+            if any(cell.qualified and cell.level == "claimed" for cell in cells):
+                rest += "，其中凭画面才能确证的只有文字主张"
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")

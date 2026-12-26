@@ -159,7 +159,7 @@ class CompareResult:
 class Progress:
     """一个输出位置的进展。unclear 为结果不明，stopped 为撤权或授权到期，misdelivered 为收到的与实发不符。
 
-    visible 表示执行端确认收到的就是实发内容。
+    visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
     """
 
     position: str
@@ -170,6 +170,7 @@ class Progress:
     candidates: tuple[str, ...] = ()
     request_id: str | None = None
     note: Verbatim | None = None
+    barred: Verbatim | None = None
 
 
 @dataclass(frozen=True)
@@ -227,11 +228,10 @@ class Cell:
 
 @dataclass(frozen=True)
 class Convergence:
-    """不同任务在共同目标关系上得到同一类作用。shared_defaults 是它们共同沿用的前提。"""
+    """不同任务在共同目标关系上确证得到同一类作用。shared_defaults 是它们共同沿用的前提。"""
 
     relation: str
     effect: str
-    level: Level
     tasks: tuple[str, ...]
     candidates: tuple[str, ...]
     shared_defaults: tuple[str, ...]

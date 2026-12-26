@@ -60,7 +60,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-3 --reviews tests/cases/two-branches/reviews.json
 ```
 
-不带 `--reviews` 时返回 `NEEDS`，列出要问主责的问题和对应的候选全文。把回答按样例格式写进文件再执行一次。每条判断都必须写明 `stand_in`，`true` 表示替代数据，标记会一路带到清单。答过的不再问，要更正就改文件重来，旧判断和旧清单仍可查。
+不带 `--reviews` 时返回 `NEEDS`，列出要问主责的问题和对应的候选全文。把回答按样例格式写进文件再执行一次。每条判断都必须写明 `stand_in`，`true` 表示替代数据，标记会一路带到清单。答过的不再问，要更正就改文件重来，旧判断和旧清单仍可查。更正了实际作用时，以它为前提的互换和排序会重新问。
 
 换成页面文案，四份方案里有三份同向。阅读先后上首尾两份不能互换，三份都保留。证据呈现上两两可互换，才共用一个代表：
 
@@ -79,7 +79,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 | `list`、`not_listed` | 列入的和没列入的，每个候选恰好在其中一处，没列入的写明原因 |
 | `placements` | 在哪些方向、第几名、代表了哪些可互换的候选 |
 | `observed` | 实际作用。`confirmed` 为原件可确证，`claimed` 为只有文字主张，后者不用于合并 |
-| `actions` | 下一步建议及依据，只建议，不自动执行 |
+| `actions` | 下一步建议及依据，只建议，不自动执行。撤权、到期或余量不足时写成暂停，并附原因 |
 | `notices` | 使用前必须知道的限制 |
 | `request_id` | 方案来自哪次请求，用 `query --request` 看原返 |
 

@@ -85,6 +85,24 @@ class CandidateTest(HarnessCase):
         found = extra.candidates("多")
         self.assertEqual((len(found["placed"]["b1/o1/s1"]), found["surplus"][0]["item"]["proposal"]), (1, "多出的一份"))
 
+    def test_draft_leaves_the_place_to_a_later_complete_item(self):
+        """草稿不占名额。只有草稿时算缺项，能以它为前序补缺。独用任务只核约定的字段。"""
+        draft = {**IDEA, "key_relations": []}
+        harness = self.search({"标题一": [draft, IDEA, {**IDEA, "proposal": "多出的一份"}], "标题二": [draft]})
+        found = harness.candidates("s1")
+        (mine,) = found["candidates"]
+        self.assertEqual((mine["index"], mine["proposal"]), (1, "衬衫在外"))
+        self.assertEqual([(item["position"], item["index"]) for item in found["drafts"]], [("b1/o1/s1", 0), ("b1/o2/s1", 0)])
+        self.assertEqual([item["index"] for item in found["surplus"]], [2])
+        self.assertEqual([place["state"] for place in found["positions"]], ["received", "partial"])
+        self.executor.replies = {"标题二": [IDEA]}
+        harness.submit(self.task(1), {"predecessor": self.requests[1], "reason": "fill_gap"})
+        self.assertEqual({key: len(names) for key, names in harness.candidates("s1")["placed"].items()}, {"b1/o1/s1": 1, "b1/o2/s1": 1})
+        alone = self.open()
+        self.executor.replies = {"独用": [{"key_relations": []}]}
+        done = alone.submit(task(text="独用", returns={"items": 1, "fields": ["key_relations"]}))
+        self.assertEqual(done["request"]["state"], "received")
+
     def test_same_content_returned_again_is_the_same_candidate(self):
         harness = self.search({"标题一": [IDEA]})
         before = harness.candidates("s1")["placed"]["b1/o1/s1"]
