@@ -8,7 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import cie
-from contracts.codec import ContractError, parse
+from contracts.codec import ContractError, dump, parse
 from contracts.execution import ExecutionTask, Grant, ReturnContract, SearchSource
 from contracts.search import Commission, Judgment, Matrix, PlanResult, SearchSpec, TaskPlan
 from harness import Harness, Refused
@@ -57,7 +57,7 @@ class Studio:
     def redo(self, run_id: str, request_id: str, reason: str) -> dict:
         """以 request_id 为前序再执行：补缺项、修正组包或用户要求重出。"""
         def work():
-            task = self.harness.follow_up(run_id, request_id)
+            task = self.harness.follow_up(run_id, request_id, reason)
             if reason == "packaging_error":
                 spec, matrix, plan, plan_ref = self._saved(run_id)
                 row = next(r for r in plan.rows if r.opportunity == task.source.opportunity)
@@ -90,6 +90,10 @@ class Studio:
                 needs = [{"question_id": q.id, "text": q.text, "answer_by": q.answer_by} for q in result.needs]
                 return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons), "needs": needs}
             self.harness.record(run_id, "plan", "plan", result.plan)
+        else:
+            saved = self.harness.recorded(run_id, "judgment")
+            if any(saved.get(item.question_id) != dump(item) for item in judgments):
+                raise Refused("CONFLICT", "计划已封存，不同的判断须另开运行")
         return self._report(run_id, [*refused, *(self._dispatch(run_id) if dispatch else [])])
 
     def _plan(self, run_id: str, supplied: dict[str, Judgment]) -> PlanResult:

@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from support import HarnessCase, task
 from test_dispatch import Gate
 
+from contracts.execution import Receipt
+
 SCRIPT = """
 import json, os, sys
 sys.path[:0] = json.loads(sys.argv[1])
@@ -152,6 +154,19 @@ class RecoveryTest(HarnessCase):
         done = harness.resume("r1")
         self.assertEqual((done["positions"][0]["state"], done["balance"]), ("received", {"calls": 4, "fee": 8}))
 
+    def test_result_arriving_at_the_deadline_is_not_overwritten(self):
+        harness = self.open(faults={"标题": "blind"})
+        first = harness.submit(task())["request"]["request_id"]
+        late = Receipt("completed", '[{"title": "短"}]', {"calls": 1})
+
+        def deliver():
+            harness.clock = self.clock
+            harness._receive(harness._run("r1"), first, late)
+            return self.clock.now + 60
+
+        harness.clock = deliver
+        self.assertEqual(harness.resume("r1")["positions"][0]["state"], "received")
+
     def test_newer_data_format_is_left_untouched(self):
         self.open().close()
         db = sqlite3.connect(self.home / "harness.sqlite3")
@@ -187,6 +202,24 @@ class RedoTest(HarnessCase):
         self.assertEqual(fourth["request"]["predecessor"], third["request"]["request_id"])
         self.assertEqual(self.received(), 4)
         self.assertEqual(harness.submit(task(), again(fourth, "user_request"))["status"], "LIMIT")
+
+    def test_only_gap_filling_asks_for_less(self):
+        """两项缺一：补缺只要一项，整份重出和组包修正都要两项。"""
+        two = {"items": 2, "fields": ["title", "why"]}
+        harness = self.open(faults={"标题": "partial"})
+        first = harness.submit(task(returns=two))["request"]["request_id"]
+        wanted = {r: harness.follow_up("r1", first, r).returns.items for r in ("fill_gap", "user_request", "packaging_error")}
+        self.assertEqual(wanted, {"fill_gap": 1, "user_request": 2, "packaging_error": 2})
+        self.executor.faults["标题"] = "fail"
+        second = harness.submit(harness.follow_up("r1", first, "fill_gap"), {"predecessor": first, "reason": "fill_gap"})
+        second = second["request"]["request_id"]
+        self.assertEqual(harness.follow_up("r1", second, "fill_gap").returns.items, 1)
+        self.assertEqual(harness.follow_up("r1", second, "user_request").returns.items, 2)
+
+    def test_gap_of_an_undelivered_task_is_not_patched(self):
+        harness = self.open(faults={"标题": "truncate"})
+        first = harness.submit(task())
+        self.assertEqual(harness.submit(task(), again(first, "fill_gap"))["status"], "CONFLICT")
 
     def test_each_request_is_followed_once_and_in_place(self):
         harness = self.open()

@@ -23,7 +23,7 @@ class DecidedRulesTest(HarnessCase):
         first = found["requests"][-1]["request_id"]
         self.assertIn(first, found["next"])
 
-        done = harness.submit(harness.follow_up("r1", first), {"predecessor": first, "reason": "fill_gap"})
+        done = harness.submit(harness.follow_up("r1", first, "fill_gap"), {"predecessor": first, "reason": "fill_gap"})
         self.assertEqual(done["request"]["predecessor"], first)
         self.assertEqual(done["request"]["task"]["returns"]["items"], 1)
         self.assertEqual([item["request_id"] for item in done["position"]["items"]], [first, done["request"]["request_id"]])

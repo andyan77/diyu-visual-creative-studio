@@ -161,7 +161,10 @@ class Harness:
 
     @entry
     def revoke(self, run_id: str, by: str, basis: str, request_id: str | None = None) -> dict:
-        """登记撤权并停止范围内的新派发。指定请求时，撤销该请求所在的位置。"""
+        """登记撤权并停止范围内的新派发。指定请求时，撤销该请求所在的位置。
+
+        重复撤销不重复登记，只对仍在途的请求再试一次取消。
+        """
         run = self._run(run_id)
         self._user_only(run, by)
         parse(str, basis, "撤权依据")
@@ -177,20 +180,21 @@ class Harness:
                     "UPDATE requests SET state = 'cancelled', hold = '{}', settled = '{}', note = '撤权时尚未发出'"
                     " WHERE run_id = ? AND state = 'reserved' AND ? IN ('', position)", (run_id, position),
                 )
-        if fresh:
-            for row in self._rows(run, None):
-                if row["state"] in ("sent", "unknown") and position in ("", row["position"]):
-                    self._cancel(row)
+        for row in self._rows(run, None):
+            if row["state"] in ("sent", "unknown") and position in ("", row["position"]):
+                self._cancel(row)
         return self._view(run, None)
 
-    def follow_up(self, run_id: str, request_id: str) -> ExecutionTask:
-        """取回原任务，供以它为前序再执行。已有完整项时只要求补足所缺项数。"""
-        row = self._rows(self._run(run_id), request_id)[0]
-        task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
-        result = loads(row["result"])
-        if row["state"] == "partial" and result["complete"]:
-            return replace(task, returns=replace(task.returns, items=result["missing"]))
-        return task
+    def follow_up(self, run_id: str, request_id: str, reason: str) -> ExecutionTask:
+        """取回原任务，供以它为前序再执行。补缺只要求所缺项数，其他原因要求该位置原定的全部项数。"""
+        run = self._run(run_id)
+        row = self._rows(run, request_id)[0]
+        first = next(r for r in self._rows(run, None) if r["position"] == row["position"])
+        task, original = (parse(ExecutionTask, loads(self.store.fetch(r["task_ref"]))) for r in (row, first))
+        items = original.returns.items
+        if reason == "fill_gap":
+            items = loads(row["result"])["missing"] if row["state"] == "partial" else task.returns.items
+        return replace(task, returns=replace(task.returns, items=items))
 
     # ---- 核对 ----
 
@@ -233,6 +237,8 @@ class Harness:
             raise Refused("INVALID_INPUT", "calls 由 Harness 计入，不在 cost 中填写")
         if not task.returns.items:
             raise Refused("INVALID_INPUT", "返回约定至少为 1 项")
+        if "/" in task.task_id + task.slot:
+            raise Refused("INVALID_INPUT", "任务 ID 和输出位置不能含 /")
         if run["kind"] == "standalone":
             if task.source:
                 raise Refused("INVALID_INPUT", "独用运行的任务不应带搜索关联")
@@ -339,6 +345,8 @@ class Harness:
             raise Refused("CONFLICT", "前序结果不明或仍在途，先用 resume 对账")
         if last["state"] in ("not_accepted", "cancelled", "abandoned"):
             raise Refused("CONFLICT", f"前序状态为 {last['state']}，不能再执行")
+        if again.reason == "fill_gap" and last["visibility"] == "mismatch":
+            raise Refused("CONFLICT", "前序送达不符，原返已作废，应按 packaging_error 整份再执行")
         if again.reason == "fill_gap" and last["state"] == "received":
             raise Refused("CONFLICT", "前序没有缺项")
         if decision:
@@ -457,10 +465,6 @@ class Harness:
     def _recover(self, run, row) -> None:
         """H08：按已提交状态恢复一笔请求。"""
         request_id = row["request_id"]
-
-        def now():
-            return self._rows(run, request_id)[0]
-
         if row["state"] in ("reserved", "sent") and self.store.alive(row["instance"]):
             return
         if row["state"] == "reserved":
@@ -468,14 +472,15 @@ class Harness:
             return
         if row["state"] == "sent":
             self._unknown(run, row, "执行进程已中断，没有回执")
-            row = now()
+            row = self._rows(run, request_id)[0]
         if row["state"] in ("unknown", "unresolved"):
             self._lookup(run, row)
-            row = now()
-            if row["state"] == "unknown" and self.clock() >= row["reconcile_by"]:
-                with self.store.write() as db:
+            moment = self.clock()
+            with self.store.write() as db:
+                row = db.execute("SELECT * FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+                if row["state"] == "unknown" and moment >= row["reconcile_by"]:
                     self._set(db, row, "unresolved", "到截止仍查不清，按预留上界计费，等用户决定", settled=row["need"])
-                return
+                    return
         if row["state"] == "not_accepted":
             with self.store.write() as db:
                 fresh = db.execute("SELECT state FROM requests WHERE request_id = ?", (request_id,)).fetchone()
@@ -500,8 +505,13 @@ class Harness:
                 elif state != "abandoned":
                     raise Refused("CONFLICT", f"请求状态为 {state}，只有结果不明已到截止的位置才需要决定放弃")
             return self._view(run, request_id)
-        reason = "fill_gap" if row["state"] == "partial" else "user_request"
-        return self._execute(run, self.follow_up(run["run_id"], request_id), Reexecution(request_id, reason), decision)
+        reason = "user_request"
+        if row["visibility"] == "mismatch":
+            reason = "packaging_error"
+        elif row["state"] == "partial":
+            reason = "fill_gap"
+        task = self.follow_up(run["run_id"], request_id, reason)
+        return self._execute(run, task, Reexecution(request_id, reason), decision)
 
     def _cancel(self, row) -> None:
         try:

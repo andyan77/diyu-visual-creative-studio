@@ -124,7 +124,7 @@ class Executor(Protocol):
         """发送一次。抛出任何异常都按结果不明处理。"""
 
     def lookup(self, request_id: str) -> Receipt | None:
-        """按请求号查结果。查不清返回 None。"""
+        """按请求号查结果。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""
 
     def cancel(self, request_id: str) -> bool:
         """确认已停止且不再计费返回 True，否则返回 False。"""

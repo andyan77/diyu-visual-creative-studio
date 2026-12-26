@@ -50,6 +50,8 @@ class AskOnceTest(StudioCase):
         wrong = self.start(self.studio(), judgments=[{**judgments[0], "by": "模型"}])
         self.assertEqual(wrong["status"], "INVALID_INPUT")
         self.assertTrue(self.start(self.studio(), judgments=judgments)["complete"])
+        changed = self.start(self.studio(), judgments=[{**judgments[0], "answer": "rejected"}])
+        self.assertEqual((changed["status"], len(self.texts())), ("CONFLICT", 3))
 
 
 class ContinueTest(StudioCase):

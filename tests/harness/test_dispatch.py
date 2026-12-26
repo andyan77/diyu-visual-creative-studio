@@ -3,6 +3,7 @@
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from support import HarnessCase, grant, task
 
@@ -47,6 +48,7 @@ class BindingTest(HarnessCase):
             ("UNSUPPORTED", task(executor="codex")),
             ("INVALID_INPUT", task(source=source)),
             ("INVALID_INPUT", task(cost={"calls": 0})),
+            ("INVALID_INPUT", task("a/b")),
             ("INVALID_INPUT", task(unknown=1)),
             ("INVALID_INPUT", task(segments=[{"source": "brief", "text": "把标题改短"}, {"source": "r2/answer", "text": "别的分支的答案"}])),
             ("INVALID_INPUT", task(visible=["brief", "photo"])),
@@ -152,6 +154,21 @@ class AuthorityTest(HarnessCase):
                 if not can_cancel:
                     self.assertEqual(after["balance"], {"calls": left})
                 self.assertEqual(harness.submit(task("t2", run_id=run_id, grant_id=run_id))["status"], "DENIED")
+
+    def test_repeated_revocation_retries_only_what_is_still_running(self):
+        gate = Gate()
+        harness = self.open(executor=gate)
+        with ThreadPoolExecutor() as pool:
+            running = pool.submit(harness.submit, task())
+            gate.arrived.wait(5)
+            with mock.patch.object(gate, "cancel", side_effect=ConnectionError):
+                self.assertEqual(harness.revoke("r1", "me", "停止")["positions"][0]["state"], "sent")
+            self.assertEqual(harness.revoke("r1", "me", "停止")["positions"][0]["state"], "cancelled")
+            with mock.patch.object(gate, "cancel", side_effect=AssertionError("不应再次取消")):
+                again = harness.revoke("r1", "me", "停止")
+            gate.release.set()
+            running.result()
+        self.assertEqual(len(again["revoked"]), 1)
 
     def test_only_the_operator_can_revoke_and_scope_can_be_one_position(self):
         harness = self.open()
