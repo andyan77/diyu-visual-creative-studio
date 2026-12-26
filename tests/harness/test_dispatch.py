@@ -106,6 +106,20 @@ class AuthorityTest(HarnessCase):
         self.assertEqual((done["request"]["state"], done["request"]["note"]), ("cancelled", "授权已到期"))
         self.assertEqual((self.received(), done["balance"]), (0, {"calls": 5}))
 
+    def test_grant_expiring_before_acceptance(self):
+        """最后一次核权之后、执行端收下之前到期：不收下，没有可采用的结果。"""
+        harness = self.open()
+        deliver = harness.executor.send
+
+        def late(*given):
+            self.clock.now += 3600
+            return deliver(*given)
+
+        with mock.patch.object(harness.executor, "send", late):
+            done = harness.submit(task())
+        self.assertEqual((done["request"]["state"], done["request"]["note"]), ("cancelled", "授权已到期"))
+        self.assertEqual((self.received(), done["position"]["items"], done["balance"]), (0, [], {"calls": 4}))
+
     def test_revoking_in_flight_work(self):
         for can_cancel, state in ((True, "cancelled"), (False, "received")):
             with self.subTest(can_cancel=can_cancel):

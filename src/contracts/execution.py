@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -124,8 +125,11 @@ class Executor(Protocol):
     name: str
     capabilities: Capabilities
 
-    def send(self, request: Outbound, timeout_s: float, accepted: Callable[[], None]) -> Receipt:
-        """发送一次，应在 timeout_s 内结束。收下请求后立即调用 accepted。抛出任何异常都按结果不明处理。"""
+    def send(self, request: Outbound, timeout_s: float, accepting: Callable[[], AbstractContextManager]) -> Receipt:
+        """发送一次，应在 timeout_s 内结束。抛出异常按结果不明处理。
+
+        收下请求这一步必须放在 with accepting() 之内。授权已失效或已等到时，进入时会抛出异常，请求不得收下。
+        """
 
     def lookup(self, request_id: str) -> Receipt | None:
         """按请求号查结果。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""

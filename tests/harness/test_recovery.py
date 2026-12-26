@@ -106,6 +106,15 @@ class RecoveryTest(HarnessCase):
         self.assertEqual((done["request"]["state"], done["request"]["attempts"]), ("received", 2))
         self.assertEqual((self.received(), done["balance"]), (1, {"calls": 3}))
 
+    def test_replaced_request_is_not_retried(self):
+        """未受理后用户决定换新请求再执行：旧请求不再被恢复捡起重发。"""
+        harness = self.open(faults={"标题": "reject"})
+        first = harness.submit(task())["request"]["request_id"]
+        done = harness.resume("r1", first, {"choice": "reexecute", "by": "me", "basis": "换一次"})
+        self.assertTrue(done["position"]["complete"])
+        after = harness.resume("r1")
+        self.assertEqual((self.received(), after["balance"], after["refused"]), (1, {"calls": 3}, []))
+
     def test_retry_does_not_show_the_previous_settlement(self):
         harness = self.open(faults={"标题": "reject"})
         self.assertEqual(harness.submit(task())["request"]["settled"], {"calls": 1})

@@ -39,7 +39,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 | `query` | 查看运行。加 `--request` 看实发全文、原返和事件 |
 | `resume` | 对账、安全重试并继续未发项。结果不明到截止时，加 `--request --decide abandon` 或 `reexecute` 和 `--basis` 作决定。原执行没有核实停止前仍占并发 |
 | `redo` | 以某请求为前序再执行：补缺项 `fill_gap`、送达有误 `packaging_error`、要求重出 `user_request` |
-| `revoke` | 撤权并停止新派发 |
+| `revoke` | 撤权并停止新派发。返回的 `running` 列出没有确认停止、仍占并发的请求 |
 
 授权文件写明次数、并发和时长上限。每次发送都计入次数，未受理也不退回。限额按授权 ID 累计，换运行 ID 不会得到新的额度，要追加用量须给新的授权 ID。同一运行同一时刻只由一个会话推进，另一会话最多等一个单次时长，仍未轮到则返回 `CONFLICT`。查询和撤权随时可用。
 

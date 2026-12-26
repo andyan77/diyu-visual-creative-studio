@@ -192,6 +192,7 @@ class Studio:
         report["positions"] = [
             {"position": p["position"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],
              "items": [item["item"] for item in p["items"]], "next": p["next"],
+             "note": p["requests"][-1]["note"], "running": p["running"],
              "settled": [r["settled"] for r in p["requests"]], "requests": [r["request_id"] for r in p["requests"]]}
             for p in view["positions"]
         ]

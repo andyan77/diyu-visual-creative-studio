@@ -44,9 +44,9 @@ class Gate:
         self.capabilities = Capabilities(idempotent=False, lookup=lookup, cancel=cancel)
         self.arrived, self.release, self.sent = threading.Event(), threading.Event(), []
 
-    def send(self, request, timeout_s, accepted):
-        self.sent.append(request.request_id)
-        accepted()
+    def send(self, request, timeout_s, accepting):
+        with accepting():
+            self.sent.append(request.request_id)
         self.arrived.set()
         self.release.wait(5)
         return Receipt("completed", '[{"title": "短", "why": "短"}]', {"fee": 0})

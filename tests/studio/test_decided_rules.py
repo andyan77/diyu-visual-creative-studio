@@ -117,6 +117,16 @@ class ContinueTest(StudioCase):
         self.assertEqual({(a["status"], a["complete"]) for a in answers}, {("OK", True)})
         self.assertEqual(len(self.texts()), 2)
 
+    def test_revoking_reports_what_is_not_confirmed_stopped(self):
+        """撤权的返回直接写明哪些执行没有确认停止、仍占并发。"""
+        studio = self.studio(faults={"袖口": "blind"})
+        self.start(studio)
+        done = studio.revoke("r1", "local-user", "停止")
+        self.assertEqual(len(done["revoked"]), 1)
+        stuck = [p for p in done["positions"] if p["running"]]
+        self.assertEqual([(p["running"], p["note"]) for p in stuck], [([stuck[0]["request_id"]], "已撤权，执行端未确认停止")])
+        self.assertEqual({p["state"] for p in done["positions"] if not p["running"]}, {"received"})
+
     def test_query_while_another_session_seals_the_plan(self):
         """查询读完视图后计划才保存：返回保存前的完整状态，不报错。"""
         studio, other = self.studio(), self.studio()

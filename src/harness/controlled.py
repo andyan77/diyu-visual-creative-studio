@@ -70,7 +70,7 @@ class ControlledExecutor:
                 return self.faults.pop(fragment)
         return None
 
-    def send(self, request: Outbound, timeout_s: float, accepted) -> Receipt:
+    def send(self, request: Outbound, timeout_s: float, accepting) -> Receipt:
         with self._locked():
             entry = self._load(request.request_id)
             if entry["cancelled"]:
@@ -81,8 +81,8 @@ class ControlledExecutor:
             text = request.text[: len(request.text) // 2] if fault == "truncate" else request.text
             entry["received"].append(text)
             entry["hidden"] = fault == "blind"
-            self._save(request.request_id, entry)
-            accepted()
+            with accepting():
+                self._save(request.request_id, entry)
         if fault == "slow":
             time.sleep(timeout_s + 0.3)
         with self._locked():
