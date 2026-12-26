@@ -1,10 +1,12 @@
 """CIE 独用时的最小输入。只依赖 contracts 和 cie。"""
 
 import itertools
+import json
+from pathlib import Path
 
 from cie import plan
 from contracts.codec import digest, parse
-from contracts.search import Matrix, SearchSpec
+from contracts.search import Commission, Matrix, SearchSpec
 
 
 def direction(name, *operators, relation=None, **extra):
@@ -49,3 +51,26 @@ def chosen(result):
 
 
 permutations = itertools.permutations
+
+
+def four(change=None):
+    """四选三样例的规范与矩阵。change 可在绑定版本前改动矩阵。"""
+    folder = Path(__file__).resolve().parent.parent / "cases" / "four-pick-three"
+    commission, rules, judgments = (
+        json.loads((folder / f"{name}.json").read_text(encoding="utf-8")) for name in ("commission", "matrix", "judgments")
+    )
+    if change:
+        change(rules)
+    frozen = spec(
+        rules, commission_ref=digest(parse(Commission, commission)), lead=commission["lead"], text=commission["text"],
+        facts=commission["facts"], fixed=commission["fixed"], open=commission["open"], opportunities=3,
+    )
+    return frozen, rules, judgments
+
+
+def split_boundary(rules, count=10):
+    """把上下分界一列等义拆成多列。"""
+    rules["dimensions"] = [
+        {"id": f"boundary_{i}", "type": "open", "label": f"分界线索 {i}", "same_as": "boundary"} for i in range(count)
+    ] + rules["dimensions"][1:]
+    rules["relations"][0]["dimensions"] = [f"boundary_{i}" for i in reversed(range(count))]

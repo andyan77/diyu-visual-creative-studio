@@ -131,7 +131,7 @@ def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dic
     tiers = [
         ("解除 {} 个已核实的共同限制", lambda c: len({t.opens for t in c if t.opens})),
         *(
-            (f"覆盖 {{}} 个优先级 {p} 的方向", lambda c, p=p: len({t.direction for t in c if t.priority == p}))
+            (f"覆盖 {{}} 个优先级 {p} 的方向" if len(priorities) > 1 else "覆盖 {} 个方向", lambda c, p=p: len({t.direction for t in c if t.priority == p}))
             for p in priorities
         ),
         ("包含 {} 种不同作用机制", lambda c: len({t.mechanism for t in c})),
