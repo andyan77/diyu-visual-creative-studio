@@ -70,6 +70,7 @@ def propose(
     for direction in matrix.directions:
         shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
         for use in sorted(direction.operators, key=canonical):
+            limit = matrix.defaults[use.opens].priority if use.opens else None
             if use.opens:
                 closed = _why_closed(spec, matrix.defaults[use.opens], answers)
                 if isinstance(closed, Question):
@@ -98,13 +99,13 @@ def propose(
                 task = TaskSpec(
                     id=key, direction=direction.id, relation=direction.relation, operator=use.op,
                     parameters=meaning["parameters"], scope=use.scope, constraints=constraints,
-                    keeps=tuple(meaning["keeps"]), opens=use.opens, links=use.links, text=use.text,
+                    keeps=tuple(meaning["keeps"]), opens=use.opens, opens_priority=limit, links=use.links, text=use.text,
                     observe=matrix.relations[direction.relation].observe, mechanism=use.mechanism,
                     outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=direction.priority,
                 )
                 # 备选超出上限时，先留必保和能解除限制的行，再让各方向轮流进入。
                 must = any(task_matches(task, item) for item in spec.required)
-                rank = (not must, not use.opens, direction.priority, index, direction_order.index(direction.id), key)
+                rank = (not must, not use.opens, limit or 0, direction.priority, index, direction_order.index(direction.id), key)
                 found[key] = (rank, task)
     ordered = [task for _, task in sorted(found.values(), key=lambda pair: pair[0])]
     kept = sorted(ordered[: spec.max_candidates], key=lambda task: (task.direction, task.operator, task.id))

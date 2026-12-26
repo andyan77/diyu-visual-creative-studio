@@ -1,36 +1,12 @@
 """H01～H05、H09：绑定、授权、组包、额度与防重复。"""
 
-import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from support import HarnessCase, grant, task
+from support import Gate, HarnessCase, grant, task
 
-from contracts.execution import Capabilities, Receipt
 from harness import Harness, Refused
-
-
-class Gate:
-    """受理后停住，直到放行。用来观察在途状态。"""
-
-    name = "controlled"
-
-    def __init__(self, cancel=True):
-        self.capabilities = Capabilities(idempotent=False, lookup=False, cancel=cancel)
-        self.arrived, self.release, self.sent = threading.Event(), threading.Event(), []
-
-    def send(self, request, timeout_s):
-        self.sent.append(request.request_id)
-        self.arrived.set()
-        self.release.wait(5)
-        return Receipt("completed", '[{"title": "短"}]', {"calls": 1})
-
-    def lookup(self, request_id):
-        raise AssertionError("未声明可查询，不应调用")
-
-    def cancel(self, request_id):
-        return True
 
 
 class BindingTest(HarnessCase):
@@ -132,7 +108,7 @@ class AuthorityTest(HarnessCase):
         self.assertEqual((self.received(), done["balance"]), (0, {"calls": 5}))
 
     def test_revoking_in_flight_work(self):
-        for can_cancel, state, left in ((True, "cancelled", 5), (False, "received", 4)):
+        for can_cancel, state in ((True, "cancelled"), (False, "received")):
             with self.subTest(can_cancel=can_cancel):
                 gate = Gate(can_cancel)
                 run_id = f"r-{can_cancel}"
@@ -151,8 +127,7 @@ class AuthorityTest(HarnessCase):
                 after = harness.query(run_id)
                 self.assertEqual(after["positions"][0]["state"], state)
                 self.assertEqual(len(gate.sent), 1)
-                if not can_cancel:
-                    self.assertEqual(after["balance"], {"calls": left})
+                self.assertEqual(after["balance"]["calls"], 4)
                 self.assertEqual(harness.submit(task("t2", run_id=run_id, grant_id=run_id))["status"], "DENIED")
 
     def test_repeated_revocation_retries_only_what_is_still_running(self):

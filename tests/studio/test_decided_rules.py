@@ -1,7 +1,9 @@
 """锁定工程实施方案第 2.4 节第 4 条，并核应用入口的再执行与恢复。"""
 
 import dataclasses
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from support import StudioCase, load
 
@@ -31,6 +33,17 @@ class AskOnceTest(StudioCase):
         self.assertEqual(self.asked, [])
         self.assertEqual(len(self.texts()), 3)
 
+    def test_another_run_reuses_the_answer_unless_given_a_new_one(self):
+        self.grant["limits"] = {"calls": 9, "fee": 9}
+        self.start(self.studio(ask=self.asking("confirmed")))
+        self.assertEqual(len(self.asked), 1)
+        second = self.start(self.studio(ask=self.asking("rejected")), run_id="r2")
+        self.assertEqual((self.asked, second["complete"]), ([], True))
+        self.assertIn("Relax", {row["operator"] for row in second["plan"]["rows"]})
+        changed = [{**load(self.case, "judgments")[0], "answer": "rejected"}]
+        third = self.start(self.studio(ask=self.asking("confirmed")), run_id="r3", judgments=changed)
+        self.assertEqual((self.asked, {row["operator"] for row in third["plan"]["rows"]}), ([], {"Vary"}))
+
     def test_unanswered_question_is_not_asked_again(self):
         def silent(question):
             self.asked.append(question.id)
@@ -44,6 +57,21 @@ class AskOnceTest(StudioCase):
         done = self.start(self.studio(ask=silent), judgments=load(self.case, "judgments"))
         self.assertTrue(done["complete"])
         self.assertEqual(len(self.asked), 1)
+
+    def test_two_sessions_ask_once(self):
+        self.asked = []
+
+        def slowly(question):
+            self.asked.append(question.id)
+            time.sleep(0.3)
+            return {"question_id": question.id, "answer": "confirmed", "by": question.answer_by, "basis": "看过委托"}
+        sessions = [self.studio(ask=slowly) for _ in range(4)]
+        with ThreadPoolExecutor() as pool:
+            answers = list(pool.map(self.start, sessions))
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(sorted(a["status"] for a in answers), ["NEEDS"] * 3 + ["OK"])
+        self.assertTrue(sessions[1].resume("r1")["complete"])
+        self.assertEqual(len(self.texts()), 3)
 
     def test_answer_from_someone_else_is_not_recorded(self):
         judgments = load(self.case, "judgments")
@@ -69,6 +97,25 @@ class ContinueTest(StudioCase):
                 done = studio.redo(fault, broken["request_id"], reason)
                 self.assertTrue(done["complete"])
                 self.assertEqual(done["balance"], {"calls": 1, "fee": 1})
+
+    def test_misdelivered_redo_is_not_reported_complete(self):
+        """重出的一份送达不符：上一版仍可调阅，但本次重出不算完成。"""
+        self.start(self.studio())
+        studio = self.studio(faults={"袖口露出的数量": "truncate"})
+        sent = {p["request_id"]: studio.query("r1", p["request_id"])["request"]["sent_text"] for p in studio.query("r1")["positions"]}
+        target = next(key for key, text in sent.items() if "袖口露出的数量" in text)
+        done = studio.redo("r1", target, "user_request")
+        self.assertFalse(done["complete"])
+        (position,) = [p for p in done["positions"] if len(p["requests"]) == 2]
+        self.assertEqual(len(position["items"]), 1)
+        self.assertIn("packaging_error", position["next"])
+        self.assertTrue(studio.redo("r1", position["request_id"], "packaging_error")["complete"])
+
+    def test_two_sessions_run_the_same_plan_once(self):
+        with ThreadPoolExecutor() as pool:
+            answers = list(pool.map(self.start, [self.studio() for _ in range(4)]))
+        self.assertEqual({(a["status"], a["complete"]) for a in answers}, {("OK", True)})
+        self.assertEqual(len(self.texts()), 2)
 
     def test_partly_dispatched_run_continues_with_the_rest(self):
         """并发只有 1 且一项结果不明时，另一项不越限发送。对账后只续发未发项，其间模板升级也不影响已发项。"""

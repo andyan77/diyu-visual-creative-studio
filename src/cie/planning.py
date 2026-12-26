@@ -41,7 +41,7 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         return PlanResult("GAP", reasons=tuple(reasons))
 
     position = {name: index for index, name in enumerate(order)}
-    chosen.sort(key=lambda task: (not task.opens, task.priority, position[task.direction], task.id))
+    chosen.sort(key=lambda task: (not task.opens, task.opens_priority or 0, task.priority, position[task.direction], task.id))
     opened = {task.opens for task in chosen}
     unresolved = [
         OpenLimit(task.opens, f"能尝试解除它的 {task.id} 未入选：{dropped[task.id]}")
@@ -128,8 +128,13 @@ def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dic
             dropped[task.id] = "没有同时满足必保任务与各项限额的组合能包含它"
 
     priorities = sorted({task.priority for task in tasks})
+    limit_priorities = sorted({task.opens_priority for task in tasks if task.opens})
     tiers = [
-        ("解除 {} 个已核实的共同限制", lambda c: len({t.opens for t in c if t.opens})),
+        *(
+            (f"解除 {{}} 个优先级 {p} 的共同限制" if len(limit_priorities) > 1 else "解除 {} 个已核实的共同限制",
+             lambda c, p=p: len({t.opens for t in c if t.opens and t.opens_priority == p}))
+            for p in limit_priorities
+        ),
         *(
             (f"覆盖 {{}} 个优先级 {p} 的方向" if len(priorities) > 1 else "覆盖 {} 个方向", lambda c, p=p: len({t.direction for t in c if t.priority == p}))
             for p in priorities

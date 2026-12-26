@@ -57,6 +57,7 @@ class CommandLineTest(unittest.TestCase):
         code, after = self.studio("resume", "--run", "t1")
         self.assertEqual((code, {item["status"] for item in after["refused"]}), (1, {"DENIED"}))
         self.assertEqual(self.studio("query", "--run", "nope")[1]["status"], "NOT_FOUND")
+        self.assertEqual(self.studio("query", "--run", "t1", "--request", "R-typo")[1]["status"], "NOT_FOUND")
         self.assertEqual((self.home.stat().st_mode & 0o77, self.studio("--fault", "袖口", "query", "--run", "t1")[0]), (0, 2))
         (self.home / "bad.json").write_text("[]", encoding="utf-8")
         wrong = self.studio("run", "--run", "t2", *self.inputs("two-chances")[:4], "--grant", str(self.home / "bad.json"))

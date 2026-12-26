@@ -148,6 +148,21 @@ class ResourceTest(unittest.TestCase):
             result = solve(directions, {}, opportunities=1, seed=seed)
             self.assertEqual(chosen(result), {("b", "Vary")})
 
+    def test_higher_limit_beats_more_limits(self):
+        """一个高优先级限制与两个低优先级限制只能取其一时，先保高优先级。未分级时取数量多的。"""
+        def option(name, limit, cost):
+            return direction(name, {"op": "Relax", "text": name, "scope": "整身", "opens": limit, "cost": {"fee": cost}})
+        directions = [option("a", "high", 2), option("b", "low1", 1), option("c", "low2", 1)]
+        for ranks, winner in (((1, 2, 2), {"a"}), ((1, 1, 1), {"b", "c"})):
+            defaults = [
+                {"id": limit, "text": limit, "source": "template", "directions": [name], "priority": rank}
+                for (limit, name), rank in zip((("high", "a"), ("low1", "b"), ("low2", "c")), ranks)
+            ]
+            asked = solve(directions, {"fee": 2}, defaults=defaults).needs
+            answers = [{"question_id": q.id, "answer": "confirmed", "by": "主责", "basis": "已核"} for q in asked]
+            result = solve(directions, {"fee": 2}, answers, defaults)
+            self.assertEqual({name for name, _ in chosen(result)}, winner)
+
     def test_more_mechanisms_win_only_when_all_are_declared(self):
         def options(last):
             return [direction(n, vary(mechanism=m) if m else vary()) for n, m in (("a", "覆盖"), ("b", "覆盖"), ("c", last))]

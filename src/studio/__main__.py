@@ -42,7 +42,7 @@ def arguments() -> argparse.Namespace:
     command = commands.add_parser("resume", help="对账并继续未完成部分，或提交用户决定")
     command.add_argument("--run", required=True)
     command.add_argument("--request")
-    command.add_argument("--decide", choices=("abandon", "reexecute"), help="放弃，或接受可能重复扣费后再执行一次")
+    command.add_argument("--decide", choices=("abandon", "reexecute"), help="放弃，或接受可能重复扣费后再执行一次。原执行此时可能仍在运行")
     command.add_argument("--basis", help="决定依据")
     command = commands.add_parser("redo", help="以某请求为前序再执行")
     command.add_argument("--run", required=True)

@@ -35,16 +35,14 @@ class Studio:
             asked, rules = parse(Commission, commission), parse(Matrix, matrix)
             if asked.project != self.harness.project:
                 raise Refused("DENIED", "委托不属于当前项目")
-            self.harness.open_run(run_id, "search", grant)
-            for key, content in (("commission", asked), ("matrix", rules), ("spec", freeze(asked, rules)),
-                                 ("grant", parse(Grant, grant))):
-                self.harness.record(run_id, "input", key, content)
+            inputs = {"commission": asked, "matrix": rules, "spec": freeze(asked, rules), "grant": parse(Grant, grant)}
+            self.harness.open_run(run_id, "search", grant, inputs)
             return self._advance(run_id, parse(tuple[Judgment, ...], judgments, "判断"), dispatch)
         return self._guard(run_id, work)
 
     def query(self, run_id: str, request_id: str | None = None) -> dict:
         if request_id:
-            return self.harness.query(run_id, request_id)
+            return self._guard(run_id, lambda: accepted(self.harness.query(run_id, request_id)))
         return self._guard(run_id, lambda: self._report(run_id, []))
 
     def resume(self, run_id: str, request_id: str | None = None, decision=None) -> dict:
@@ -86,18 +84,27 @@ class Studio:
     def _advance(self, run_id: str, judgments, dispatch: bool, refused=()) -> dict:
         if not self.harness.recorded(run_id, "plan"):
             result = self._plan(run_id, {item.question_id: item for item in judgments})
-            if result.status != "OK":
+            if result.status == "OK":
+                self._seal(run_id, result.plan)
+            elif not self.harness.recorded(run_id, "plan"):
                 needs = [{"question_id": q.id, "text": q.text, "answer_by": q.answer_by} for q in result.needs]
                 return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons), "needs": needs}
-            self.harness.record(run_id, "plan", "plan", result.plan)
         else:
             saved = self.harness.recorded(run_id, "judgment")
             if any(saved.get(item.question_id) != dump(item) for item in judgments):
                 raise Refused("CONFLICT", "计划已封存，不同的判断须另开运行")
         return self._report(run_id, [*refused, *(self._dispatch(run_id) if dispatch else [])])
 
+    def _seal(self, run_id: str, plan: TaskPlan) -> None:
+        """封存计划。另一会话已先封存时沿用那一份。"""
+        try:
+            self.harness.record(run_id, "plan", "plan", plan)
+        except Refused:
+            if not self.harness.recorded(run_id, "plan"):
+                raise
+
     def _plan(self, run_id: str, supplied: dict[str, Judgment]) -> PlanResult:
-        """缺判断时取得判断再规划。问题先登记再询问，登记过的不再询问，“未知”照常作为答案。"""
+        """缺判断时取得判断再规划。只有首次登记问题的一方可以询问，“未知”照常作为答案。"""
         inputs = self.harness.recorded(run_id, "input")
         lead = inputs["spec"]["lead"]
         while True:
@@ -108,10 +115,10 @@ class Studio:
                 return result
             waiting = []
             for question in result.needs:
-                answer = supplied.get(question.id)
-                asked = question.id in self.harness.recorded(run_id, "question")
-                self.harness.record(run_id, "question", question.id, question)
-                if answer is None and not asked and self.ask:
+                # 本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案。
+                answer = supplied.get(question.id) or parse(Judgment | None, self.harness.recall("judgment", question.id))
+                first = self.harness.record(run_id, "question", question.id, question)
+                if answer is None and first and self.ask:
                     answer = parse(Judgment, self.ask(question))
                 if answer is None:
                     waiting.append(question)
@@ -158,11 +165,13 @@ class Studio:
             if f"{row.batch}/{row.opportunity}/s{i}" not in started
         ]
         if not waiting:
+            self.harness.wait(run_id)
             return []
         tasks = [self._task(run_id, spec, matrix, plan, plan_ref, row, slot) for _, row, slot in waiting]
         workers = self.harness.recorded(run_id, "input")["grant"]["concurrency"]
         with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
             answers = list(pool.map(self.harness.submit, tasks))
+        self.harness.wait(run_id)
         return [
             {"position": position, "status": answer["status"], "reason": answer["reason"]}
             for (position, _, _), answer in zip(waiting, answers) if answer["status"] != "OK"
@@ -187,8 +196,7 @@ class Studio:
                 "truncated": saved["truncated"], "ref": view["records"]["plan/plan"],
             }
             expected = sum(tasks[row["task_id"]]["outputs"] for row in saved["rows"])
-            done = [p for p in view["positions"] if p["state"] == "received" and p["items"]]
-            report["complete"] = len(done) == expected
+            report["complete"] = sum(p["complete"] for p in view["positions"]) == expected
         report["positions"] = [
             {"position": p["position"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],
              "items": [item["item"] for item in p["items"]], "next": p["next"],

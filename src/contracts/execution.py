@@ -10,7 +10,7 @@ from typing import Literal, Protocol
 class Grant:
     """用户给出的授权与限额。limits 中没有列出的资源视为 0。
 
-    calls 是执行次数。次数、并发和时长为硬限，token 等只在回执中计量。
+    calls 是发送次数，未受理和重试也各算一次。次数、并发和时长为硬限，token 等只在回执中计量。
     """
 
     schema: Literal["grant/1"]
@@ -121,10 +121,10 @@ class Executor(Protocol):
     capabilities: Capabilities
 
     def send(self, request: Outbound, timeout_s: float) -> Receipt:
-        """发送一次。抛出任何异常都按结果不明处理。"""
+        """发送一次，应在 timeout_s 内结束。抛出任何异常都按结果不明处理。"""
 
     def lookup(self, request_id: str) -> Receipt | None:
         """按请求号查结果。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""
 
     def cancel(self, request_id: str) -> bool:
-        """确认已停止且不再计费返回 True，否则返回 False。"""
+        """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。"""

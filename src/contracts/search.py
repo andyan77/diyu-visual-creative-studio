@@ -93,12 +93,13 @@ class Relation:
 
 @dataclass(frozen=True)
 class SharedDefault:
-    """多个方向共用的默认前提及其来源。"""
+    """多个方向共用的默认前提及其来源。priority 是解除它的业务优先级，数字越小越优先。"""
 
     id: str
     text: str
     source: Literal["commission", "fact", "professional", "template", "model", "unknown"]
     directions: tuple[str, ...]
+    priority: int = 1
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,7 @@ class TaskSpec:
     constraints: tuple[str, ...]
     keeps: tuple[str, ...]
     opens: str | None
+    opens_priority: int | None
     links: tuple[str, ...]
     text: str
     observe: str

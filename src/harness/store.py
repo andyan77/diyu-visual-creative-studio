@@ -15,7 +15,7 @@ from pathlib import Path
 
 from contracts.codec import canonical, text_digest
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY, project TEXT NOT NULL, operator TEXT NOT NULL, kind TEXT NOT NULL,
@@ -27,6 +27,7 @@ CREATE TABLE requests (
   request_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs, position TEXT NOT NULL,
   predecessor TEXT UNIQUE REFERENCES requests, reason TEXT, task_ref TEXT NOT NULL, sent_ref TEXT NOT NULL,
   state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, instance TEXT NOT NULL,
+  running INTEGER NOT NULL DEFAULT 1,
   need TEXT NOT NULL, hold TEXT NOT NULL, settled TEXT, metered TEXT,
   reconcile_by REAL, raw_ref TEXT, visibility TEXT, result TEXT, note TEXT);
 CREATE TABLE revocations (

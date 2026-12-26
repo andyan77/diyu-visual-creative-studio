@@ -6,11 +6,12 @@ faults 按“待发全文包含的片段 → 故障”设定，每条只触发�
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
-import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from contracts.codec import dump, parse, text_digest
@@ -24,7 +25,7 @@ FAULTS = {
     "truncate": "执行端只收到前半段全文",
     "lost": "已完成但回执丢失，可按请求号查到",
     "blind": "已受理但回执丢失，查询也没有结果",
-    "slow": "超过单次时长才完成",
+    "slow": "超过单次时长仍未完成，到时被停止",
     "crash": "受理并完成后进程中断",
 }
 
@@ -40,11 +41,17 @@ class ControlledExecutor:
         unknown = set(self.faults.values()) - set(FAULTS)
         if unknown:
             raise ValueError(f"未知故障：{'、'.join(sorted(unknown))}，可用 {'、'.join(FAULTS)}")
-        self._lock = threading.Lock()
 
     def ledger(self) -> dict[str, dict]:
         """请求号 → 收到的全文列表与回执。供验收核对实际收到几次、收到什么。"""
         return {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.folder.glob("R-*.json"))}
+
+    @contextmanager
+    def _locked(self):
+        """账本由发送、查询和取消共用，可能来自不同进程。"""
+        with open(self.folder / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     def _load(self, request_id: str) -> dict:
         path = self.folder / f"{request_id}.json"
@@ -64,21 +71,23 @@ class ControlledExecutor:
         return None
 
     def send(self, request: Outbound, timeout_s: float) -> Receipt:
-        with self._lock:
+        with self._locked():
+            entry = self._load(request.request_id)
+            if entry["cancelled"]:
+                return Receipt("not_accepted", reason="模拟：到达前已取消")
             fault = self._take_fault(request.text)
             if fault == "reject":
                 return Receipt("not_accepted", reason="模拟：执行端未受理")
             text = request.text[: len(request.text) // 2] if fault == "truncate" else request.text
-            entry = self._load(request.request_id)
             entry["received"].append(text)
             entry["hidden"] = fault == "blind"
             self._save(request.request_id, entry)
         if fault == "slow":
             time.sleep(timeout_s + 0.3)
-        with self._lock:
+        with self._locked():
             entry = self._load(request.request_id)
             if entry["cancelled"]:
-                return Receipt("not_accepted", reason="模拟：已取消，未计费")
+                return Receipt("not_accepted", reason="模拟：执行中被取消，未计费")
             receipt = self._answer(request, text, fault)
             entry["receipt"] = dump(receipt)
             self._save(request.request_id, entry)
@@ -103,7 +112,7 @@ class ControlledExecutor:
         return Receipt("completed", raw[:-5] if fault == "garbled" else raw, self.usage, metered, seen)
 
     def lookup(self, request_id: str) -> Receipt | None:
-        with self._lock:
+        with self._locked():
             entry = self._load(request_id)
         if not entry["received"]:
             return Receipt("not_accepted", reason="模拟：查无此请求")
@@ -112,7 +121,7 @@ class ControlledExecutor:
         return parse(Receipt, entry["receipt"])
 
     def cancel(self, request_id: str) -> bool:
-        with self._lock:
+        with self._locked():
             entry = self._load(request_id)
             if entry["receipt"] or entry["hidden"]:
                 return False

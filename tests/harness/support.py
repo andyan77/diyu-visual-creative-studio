@@ -1,9 +1,11 @@
 """Harness 独用时的最小输入。导入路径里只有 contracts 和 harness。"""
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
+from contracts.execution import Capabilities, Receipt
 from harness import Harness
 from harness.controlled import ControlledExecutor
 
@@ -31,6 +33,47 @@ class Clock:
 
     def __call__(self):
         return self.now
+
+
+class Gate:
+    """受理后停住，直到放行。用来观察在途状态。"""
+
+    name = "controlled"
+
+    def __init__(self, cancel=True, lookup=False):
+        self.capabilities = Capabilities(idempotent=False, lookup=lookup, cancel=cancel)
+        self.arrived, self.release, self.sent = threading.Event(), threading.Event(), []
+
+    def send(self, request, timeout_s):
+        self.sent.append(request.request_id)
+        self.arrived.set()
+        self.release.wait(5)
+        return Receipt("completed", '[{"title": "短", "why": "短"}]', {"fee": 0})
+
+    def lookup(self, request_id):
+        return None if self.sent else Receipt("not_accepted")
+
+    def cancel(self, request_id):
+        return True
+
+
+# 在独立进程中执行到指定时刻后立即退出：before 登记后未发，between 已登记发出但未到达，after 已受理完成。
+CRASH = """
+import json, os, sys, threading
+sys.path[:0] = json.loads(sys.argv[1])
+from support import task, grant
+from harness import Harness
+from harness.controlled import ControlledExecutor
+home, moment = sys.argv[2], sys.argv[3]
+executor = ControlledExecutor(home + "/controlled", {"标题": "crash"} if moment == "after" else None)
+harness = Harness(home, "me", "p", executor, lambda: 1000.0)
+harness.open_run("r1", "standalone", grant())
+if moment == "before":
+    harness._dispatch = lambda run, request_id: os._exit(9)
+if moment == "between":
+    threading.Thread.start = lambda self: os._exit(9)
+harness.submit(task())
+"""
 
 
 class HarnessCase(unittest.TestCase):

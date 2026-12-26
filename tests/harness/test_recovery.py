@@ -8,26 +8,9 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from support import HarnessCase, task
-from test_dispatch import Gate
+from support import CRASH, Gate, HarnessCase, task
 
 from contracts.execution import Receipt
-
-SCRIPT = """
-import json, os, sys
-sys.path[:0] = json.loads(sys.argv[1])
-from support import task, grant
-from harness import Harness
-from harness.controlled import ControlledExecutor
-home, moment = sys.argv[2], sys.argv[3]
-executor = ControlledExecutor(home + "/controlled", {"标题": "crash"} if moment == "after" else None)
-harness = Harness(home, "me", "p", executor, lambda: 1000.0)
-harness.open_run("r1", "standalone", grant())
-if moment == "before":
-    harness._dispatch = lambda run, request_id: os._exit(9)
-harness.submit(task())
-"""
-
 
 def again(done, reason):
     return {"predecessor": done["request"]["request_id"], "reason": reason}
@@ -81,7 +64,7 @@ class ReturnTest(HarnessCase):
 class RecoveryTest(HarnessCase):
     def crash(self, moment):
         paths = json.dumps(sys.path)
-        done = subprocess.run([sys.executable, "-I", "-B", "-c", SCRIPT, paths, str(self.home), moment], capture_output=True, text=True)
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", CRASH, paths, str(self.home), moment], capture_output=True, text=True)
         self.assertEqual(done.returncode, 9, done.stderr)
         return self.attach()
 
@@ -116,10 +99,17 @@ class RecoveryTest(HarnessCase):
     def test_confirmed_rejection_is_released_and_retried_with_same_identity(self):
         harness = self.open(faults={"标题": "reject"})
         first = harness.submit(task())
-        self.assertEqual((first["request"]["state"], first["balance"]), ("not_accepted", {"calls": 5}))
+        self.assertEqual((first["request"]["state"], first["balance"]), ("not_accepted", {"calls": 4}))
         done = harness.resume("r1", first["request"]["request_id"])
         self.assertEqual((done["request"]["state"], done["request"]["attempts"]), ("received", 2))
-        self.assertEqual((self.received(), done["balance"]), (1, {"calls": 4}))
+        self.assertEqual((self.received(), done["balance"]), (1, {"calls": 3}))
+
+    def test_retry_does_not_show_the_previous_settlement(self):
+        harness = self.open(faults={"标题": "reject"})
+        self.assertEqual(harness.submit(task())["request"]["settled"], {"calls": 1})
+        self.executor.faults["标题"] = "blind"
+        again = harness.resume("r1")["positions"][0]["requests"][0]
+        self.assertEqual((again["state"], again["settled"]), ("unknown", None))
 
     def test_retries_stop_at_the_limit(self):
         harness = self.open(faults={"标题": "reject"})
@@ -129,21 +119,35 @@ class RecoveryTest(HarnessCase):
             last = harness.resume("r1")
         self.assertEqual(last["positions"][0]["requests"][0]["attempts"], 3)
         self.assertEqual(last["refused"][0]["status"], "LIMIT")
+        self.assertIn("请用户决定", last["positions"][0]["next"])
+        self.executor.faults.clear()
+        rejected = last["positions"][0]["requests"][0]["request_id"]
+        self.assertEqual(harness.submit(task(), {"predecessor": rejected, "reason": "user_request"})["status"], "CONFLICT")
+        done = harness.resume("r1", rejected, {"choice": "reexecute", "by": "me", "basis": "再试一次"})
+        self.assertEqual((done["position"]["complete"], self.received()), (True, 1))
 
-    def test_timeout_is_unknown_and_late_result_is_kept(self):
-        harness = self.open(faults={"标题": "slow"}, request_timeout_s=1)
+    def test_result_arriving_before_the_deadline_is_adopted(self):
+        gate = Gate(cancel=False)
+        harness = self.open(executor=gate, request_timeout_s=1)
         done = harness.submit(task())
-        self.assertEqual(done["request"]["state"], "unknown")
-        self.assertEqual(done["balance"], {"calls": 4})
+        self.assertEqual((done["request"]["state"], done["balance"]["calls"]), ("unknown", 4))
         self.assertEqual(harness.submit(task())["request"]["state"], "unknown")
-        for _ in range(50):
-            if harness.query("r1")["positions"][0]["state"] == "received":
+        gate.release.set()
+        for _ in range(200):
+            if harness.query("r1")["positions"][0]["complete"]:
                 break
-            time.sleep(0.1)
-        self.assertEqual(harness.query("r1")["positions"][0]["state"], "received")
-        self.assertEqual(self.received(), 1)
+            time.sleep(0.02)
+        self.assertTrue(harness.query("r1")["positions"][0]["complete"])
+        self.assertEqual(len(gate.sent), 1)
 
-    def test_answer_found_after_the_deadline_corrects_the_bill(self):
+    def test_last_reconciliation_at_the_deadline_still_adopts(self):
+        """过了截止才第一次对账，查到就采用；查不到才停位。"""
+        harness = self.open(faults={"标题": "lost"})
+        harness.submit(task())
+        self.clock.now += 600
+        self.assertTrue(harness.resume("r1")["positions"][0]["complete"])
+
+    def test_answer_found_after_stopping_only_corrects_the_bill(self):
         harness = self.open(faults={"标题": "blind"}, usage={"fee": 1}, limits={"calls": 5, "fee": 9})
         first = harness.submit(task(cost={"fee": 4}))["request"]["request_id"]
         self.clock.now += 60
@@ -151,20 +155,20 @@ class RecoveryTest(HarnessCase):
         self.assertEqual(harness.balance("r1"), {"calls": 4, "fee": 5})
         path = self.executor.folder / f"{first}.json"
         path.write_text(path.read_text(encoding="utf-8").replace('"hidden": true', '"hidden": false'), encoding="utf-8")
-        done = harness.resume("r1")
-        self.assertEqual((done["positions"][0]["state"], done["balance"]), ("received", {"calls": 4, "fee": 8}))
+        for _ in range(2):
+            done = harness.resume("r1")
+        self.assertEqual((done["positions"][0]["state"], done["positions"][0]["items"]), ("unresolved", []))
+        self.assertEqual(done["balance"], {"calls": 4, "fee": 8})
+        events = [e["kind"] for e in harness.query("r1", first)["request"]["events"]]
+        self.assertEqual(events, ["reserved", "sent", "unknown", "unresolved", "unresolved"])
 
     def test_result_arriving_at_the_deadline_is_not_overwritten(self):
+        """对账没有查到、尚未登记停位的间隙里结果到了，不能再被停位覆盖。"""
         harness = self.open(faults={"标题": "blind"})
         first = harness.submit(task())["request"]["request_id"]
-        late = Receipt("completed", '[{"title": "短"}]', {"calls": 1})
-
-        def deliver():
-            harness.clock = self.clock
-            harness._receive(harness._run("r1"), first, late)
-            return self.clock.now + 60
-
-        harness.clock = deliver
+        self.clock.now += 60
+        late = Receipt("completed", '[{"title": "短"}]')
+        harness._lookup = lambda row: harness._receive(first, 1, late)
         self.assertEqual(harness.resume("r1")["positions"][0]["state"], "received")
 
     def test_newer_data_format_is_left_untouched(self):
