@@ -27,9 +27,7 @@ class StudioCase(unittest.TestCase):
 
     def studio(self, faults=None, usage=None, **options):
         self.executor = ControlledExecutor(self.home / "controlled", faults, usage)
-        harness = Harness(self.home, "local-user", "demo", self.executor)
-        self.addCleanup(harness.close)
-        return Studio(harness, **options)
+        return Studio(Harness(self.home, "local-user", "demo", self.executor), **options)
 
     def start(self, studio, run_id="r1", **options):
         return studio.run(run_id, self.commission, self.matrix, self.grant, **options)

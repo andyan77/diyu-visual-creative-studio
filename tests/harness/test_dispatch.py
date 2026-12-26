@@ -49,7 +49,6 @@ class BindingTest(HarnessCase):
         other = Harness(self.home, "me", "p2", self.executor, self.clock)
         stranger = Harness(self.home, "someone", "p", self.executor, self.clock)
         for outsider in (other, stranger):
-            self.addCleanup(outsider.close)
             self.assertEqual(outsider.query("r1", request)["status"], "NOT_FOUND")
             self.assertEqual(outsider.resume("r1")["status"], "NOT_FOUND")
             self.assertEqual(outsider.revoke("r1", outsider.operator, "x")["status"], "NOT_FOUND")
@@ -164,7 +163,6 @@ class OnceTest(HarnessCase):
         self.assertEqual({a["status"] for a in answers}, {"OK"})
         self.assertEqual(len({a["request"]["request_id"] for a in answers}), 1)
         self.assertEqual(self.received(), 1)
-        harness.close()
         reopened = self.attach()
         late = reopened.submit(task())
         self.assertEqual(late["request"]["request_id"], answers[0]["request"]["request_id"])

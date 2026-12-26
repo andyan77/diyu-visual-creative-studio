@@ -84,15 +84,17 @@ class RecoveryTest(HarnessCase):
         self.assertEqual(len(done["positions"][0]["items"]), 1)
         self.assertEqual((self.received(), done["balance"]), (1, {"calls": 4}))
 
-    def test_running_request_is_left_alone_by_resume(self):
+    def test_resume_in_another_session_waits_for_the_running_one(self):
         gate = Gate()
-        harness = self.open(executor=gate)
-        other = self.attach(executor=gate)
+        harness, other = self.open(executor=gate), self.attach(executor=gate)
         with ThreadPoolExecutor() as pool:
             running = pool.submit(harness.submit, task())
             gate.arrived.wait(5)
-            self.assertEqual(other.resume("r1")["positions"][0]["state"], "sent")
+            resumed = pool.submit(other.resume, "r1")
+            time.sleep(0.2)
+            self.assertFalse(resumed.done())
             gate.release.set()
+            self.assertTrue(resumed.result()["positions"][0]["complete"])
             self.assertEqual(running.result()["request"]["state"], "received")
         self.assertEqual(len(gate.sent), 1)
 
@@ -168,11 +170,11 @@ class RecoveryTest(HarnessCase):
         first = harness.submit(task())["request"]["request_id"]
         self.clock.now += 60
         late = Receipt("completed", '[{"title": "短"}]')
-        harness._lookup = lambda row: harness._receive(first, 1, late)
+        harness._lookup = lambda request_id, sending: harness._receive(first, late)
         self.assertEqual(harness.resume("r1")["positions"][0]["state"], "received")
 
     def test_newer_data_format_is_left_untouched(self):
-        self.open().close()
+        self.open()
         db = sqlite3.connect(self.home / "harness.sqlite3")
         self.addCleanup(db.close)
         db.execute("PRAGMA user_version = 9")
@@ -219,6 +221,19 @@ class RedoTest(HarnessCase):
         second = second["request"]["request_id"]
         self.assertEqual(harness.follow_up("r1", second, "fill_gap").returns.items, 1)
         self.assertEqual(harness.follow_up("r1", second, "user_request").returns.items, 2)
+
+    def test_unresolved_gap_filling_goes_on_filling_the_gap(self):
+        """补缺自己结果不明，用户决定再执行：仍只要所缺的一项，不重出已有的完整项。"""
+        two = {"items": 2, "fields": ["title", "why"]}
+        harness = self.open(faults={"标题": "partial"}, reconcile_s=0)
+        first = harness.submit(task(returns=two))["request"]["request_id"]
+        harness.executor.faults["标题"] = "blind"
+        gap = harness.submit(task(returns={**two, "items": 1}), {"predecessor": first, "reason": "fill_gap"})
+        self.assertEqual(harness.resume("r1")["positions"][0]["state"], "unresolved")
+        decision = {"choice": "reexecute", "by": "me", "basis": "再来"}
+        done = harness.resume("r1", gap["request"]["request_id"], decision)
+        self.assertEqual((done["request"]["reason"], done["request"]["task"]["returns"]["items"]), ("fill_gap", 1))
+        self.assertEqual((len(done["position"]["items"]), done["position"]["complete"]), (2, True))
 
     def test_gap_of_an_undelivered_task_is_not_patched(self):
         harness = self.open(faults={"标题": "truncate"})

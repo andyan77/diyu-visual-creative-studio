@@ -19,7 +19,6 @@ class StandaloneTest(HarnessCase):
         self.assertEqual(done["request"]["visibility"], "confirmed")
         self.assertEqual(done["balance"], {"calls": 4})
         self.assertGreater(done["request"]["metered"]["tokens"], 0)
-        harness.close()
 
         again = self.attach()
         seen = again.query("r1")

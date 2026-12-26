@@ -1,4 +1,4 @@
-"""H07、H08：单个 SQLite 文件保存状态，原件按内容摘要存成文件。
+"""H07、H08：单个 SQLite 文件保存状态，原件按内容摘要存成文件，每个运行一把推进锁。
 
 原件先写完并读回校验，之后才允许登记进数据库。
 """
@@ -9,13 +9,15 @@ import fcntl
 import json
 import os
 import sqlite3
+import threading
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
 from contracts.codec import canonical, text_digest
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = """
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY, project TEXT NOT NULL, operator TEXT NOT NULL, kind TEXT NOT NULL,
@@ -26,7 +28,7 @@ CREATE TABLE records (
 CREATE TABLE requests (
   request_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs, position TEXT NOT NULL,
   predecessor TEXT UNIQUE REFERENCES requests, reason TEXT, task_ref TEXT NOT NULL, sent_ref TEXT NOT NULL,
-  state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, instance TEXT NOT NULL,
+  state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
   running INTEGER NOT NULL DEFAULT 1,
   need TEXT NOT NULL, hold TEXT NOT NULL, settled TEXT, metered TEXT,
   reconcile_by REAL, raw_ref TEXT, visibility TEXT, result TEXT, note TEXT);
@@ -39,12 +41,45 @@ CREATE TABLE events (
 """
 
 
+class Lease:
+    """一个运行的推进权。会话之间互斥，会话内可重入，进程退出即由系统释放。"""
+
+    def __init__(self, path: Path):
+        self.path, self.file, self.holders, self.lock = path, None, 0, threading.Lock()
+
+    def acquire(self, wait_s: float) -> bool:
+        end = time.monotonic() + wait_s
+        while True:
+            with self.lock:
+                if not self.file:
+                    file = open(self.path, "w")
+                    try:
+                        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.file = file
+                    except BlockingIOError:
+                        file.close()
+                if self.file:
+                    self.holders += 1
+                    return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.02)
+
+    def release(self) -> None:
+        with self.lock:
+            self.holders -= 1
+            if not self.holders:
+                self.file.close()
+                self.file = None
+
+
 class Store:
     def __init__(self, home: Path):
         self.home = Path(home)
         self.originals = self.home / "originals"
-        self.instances = self.home / "instances"
-        for folder in (self.originals, self.instances):
+        self.locks = self.home / "locks"
+        self._leases: dict[str, Lease] = {}
+        for folder in (self.originals, self.locks):
             folder.mkdir(parents=True, exist_ok=True)
         with self.write() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -54,26 +89,19 @@ class Store:
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             elif version != SCHEMA_VERSION:
                 raise RuntimeError(f"数据格式版本 {version} 不受支持，原数据未改动")
-        # 进程存活期间持有自己的锁文件。进程一退出锁即释放，恢复时据此区分在途与中断。
-        self.instance = uuid.uuid4().hex
-        self._lock = open(self.instances / self.instance, "w")
-        fcntl.flock(self._lock, fcntl.LOCK_EX)
 
-    def close(self) -> None:
-        self._lock.close()
-        (self.instances / self.instance).unlink(missing_ok=True)
+    def lease(self, run_id: str) -> Lease:
+        return self._leases.setdefault(run_id, Lease(self.locks / f"{text_digest(run_id)}.lead"))
 
-    def alive(self, instance: str) -> bool:
-        if instance == self.instance:
-            return True
-        try:
-            with open(self.instances / instance) as other:
-                fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except FileNotFoundError:
-            return False
-        except BlockingIOError:
-            return True
-        return False
+    def gate(self, run_id: str, exclusive: bool):
+        """受理闸门，关闭返回的文件即放行。
+
+        发送方从核权到执行端收下请求期间共用，登记撤权时独占，所以撤权登记之后不再有新的受理。
+        执行端迟迟不收时最多等一个单次时长，到时先请它停止再放行。
+        """
+        file = open(self.locks / f"{text_digest(run_id)}.gate", "w")
+        fcntl.flock(file, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        return file
 
     @contextmanager
     def _connect(self, begin: str):

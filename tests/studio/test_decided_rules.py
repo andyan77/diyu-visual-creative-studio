@@ -4,6 +4,7 @@ import dataclasses
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 from support import StudioCase, load
 
@@ -69,8 +70,7 @@ class AskOnceTest(StudioCase):
         with ThreadPoolExecutor() as pool:
             answers = list(pool.map(self.start, sessions))
         self.assertEqual(len(self.asked), 1)
-        self.assertEqual(sorted(a["status"] for a in answers), ["NEEDS"] * 3 + ["OK"])
-        self.assertTrue(sessions[1].resume("r1")["complete"])
+        self.assertEqual({(a["status"], a["complete"]) for a in answers}, {("OK", True)})
         self.assertEqual(len(self.texts()), 3)
 
     def test_answer_from_someone_else_is_not_recorded(self):
@@ -116,6 +116,21 @@ class ContinueTest(StudioCase):
             answers = list(pool.map(self.start, [self.studio() for _ in range(4)]))
         self.assertEqual({(a["status"], a["complete"]) for a in answers}, {("OK", True)})
         self.assertEqual(len(self.texts()), 2)
+
+    def test_query_while_another_session_seals_the_plan(self):
+        """查询读完视图后计划才保存：返回保存前的完整状态，不报错。"""
+        studio, other = self.studio(), self.studio()
+        with mock.patch.object(studio.harness, "record", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.start(studio)
+        recorded = studio.harness.recorded
+
+        def sealed_meanwhile(run_id, kind):
+            self.start(other, dispatch=False)
+            return recorded(run_id, kind)
+
+        with mock.patch.object(studio.harness, "recorded", sealed_meanwhile):
+            self.assertEqual(studio.query("r1")["status"], "OK")
+        self.assertIsNotNone(self.studio().resume("r1")["plan"])
 
     def test_partly_dispatched_run_continues_with_the_rest(self):
         """并发只有 1 且一项结果不明时，另一项不越限发送。对账后只续发未发项，其间模板升级也不影响已发项。"""

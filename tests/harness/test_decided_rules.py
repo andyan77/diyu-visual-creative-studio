@@ -31,7 +31,8 @@ class DecidedRulesTest(HarnessCase):
 
     def test_rule_3_unresolved_position_waits_for_the_user(self):
         """到截止仍查不清就停住；放弃不再发送，接受可能重复扣费只多执行一次。"""
-        harness = self.open(faults={"标题": "blind", "正文": "blind"})
+        # 两笔都没有核实停止，一直各占一个并发，第三个留给用户决定后的再执行。
+        harness = self.open(faults={"标题": "blind", "正文": "blind"}, concurrency=3)
         kept = harness.submit(task())["request"]["request_id"]
         dropped = harness.submit(task("t2", "把正文改短"))["request"]["request_id"]
         redo = {"choice": "reexecute", "by": "me", "basis": "接受可能重复扣费"}

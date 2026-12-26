@@ -3,7 +3,6 @@
 import json
 import subprocess
 import sys
-import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +10,8 @@ from unittest import mock
 
 from support import CRASH, Gate, HarnessCase, grant, task
 
-from contracts.execution import Receipt
+from contracts.execution import Outbound, Receipt, ReturnContract
+from harness.controlled import ControlledExecutor
 
 
 def until(condition, seconds=5):
@@ -22,61 +22,75 @@ def until(condition, seconds=5):
 
 
 class RevokeTest(HarnessCase):
-    def test_revocation_after_commit_but_before_arrival_reaches_nobody(self):
-        """已登记发出、尚未到达执行端时撤权并确认取消：执行端不得再收下。"""
+    def test_nothing_is_accepted_after_revocation_is_registered(self):
+        """已登记发出、尚未到达时撤权：要么先收下再登记撤权并取消，要么登记后不再收下。"""
         harness, other = self.open(), self.attach()
-        deliver = harness.executor.send
+        deliver, order = harness.executor.send, []
 
-        def revoke_first(request, timeout_s):
-            self.assertEqual(other.revoke("r1", "me", "停止")["positions"][0]["state"], "cancelled")
-            return deliver(request, timeout_s)
+        def slowly(request, timeout_s, accepted):
+            with ThreadPoolExecutor() as pool:
+                revoking = pool.submit(other.revoke, "r1", "me", "停止")
+                time.sleep(0.2)
+                order.append(("登记", other.query("r1")["revoked"]))
+                receipt = deliver(request, timeout_s, lambda: (order.append(("收下", other.query("r1")["revoked"])), accepted()))
+                revoking.result()
+            return receipt
 
-        with mock.patch.object(harness.executor, "send", revoke_first):
-            done = harness.submit(task())
-        self.assertEqual((done["request"]["state"], self.received()), ("cancelled", 0))
-        self.assertEqual(done["balance"]["calls"], 4)
+        with mock.patch.object(harness.executor, "send", slowly):
+            harness.submit(task())
+        self.assertEqual(order, [("登记", []), ("收下", [])])
+        self.assertEqual(len(harness.query("r1")["revoked"]), 1)
+        self.assertEqual(harness.submit(task("t2"))["status"], "DENIED")
+
+    def test_cancelled_before_arrival_is_never_accepted(self):
+        self.open(executor=(executor := ControlledExecutor(self.home / "controlled")))
+        self.assertTrue(executor.cancel("R-1"))
+        receipt = executor.send(Outbound("R-1", "标题", ReturnContract(1, ("title",))), 1, lambda: self.fail("不应收下"))
+        self.assertEqual((receipt.outcome, executor.lookup("R-1").outcome), ("cancelled", "cancelled"))
+        self.assertEqual(self.received(), 0)
 
 
-class TwoRecoverersTest(HarnessCase):
-    """进程在登记发出后、到达执行端前中断，两个会话同时恢复。"""
+class OneSessionTest(HarnessCase):
+    """同一运行同一时刻只由一个会话推进。"""
 
-    def setUp(self):
-        super().setUp()
+    def crash_between(self):
         done = subprocess.run(
             [sys.executable, "-I", "-B", "-c", CRASH, json.dumps(sys.path), str(self.home), "between"],
             capture_output=True, text=True,
         )
         self.assertEqual(done.returncode, 9, done.stderr)
-        self.gate = Gate(lookup=True)
-        self.first, self.second = self.attach(executor=self.gate), self.attach(executor=self.gate)
 
-    def race(self, target, name, result):
-        """第二个恢复者在 target.name 处取得旧结论后停住，让第一个恢复者先重试并在途。"""
+    def test_two_sessions_recover_once(self):
+        """登记发出后、到达前中断，多个会话和线程同时恢复：只重发一次，结果照常采用。"""
+        self.crash_between()
+        gate = Gate(lookup=True)
+        sessions = [self.attach(executor=gate) for _ in range(3)]
         with ThreadPoolExecutor() as pool:
-            running = []
+            running = [pool.submit(session.resume, "r1") for session in sessions for _ in range(2)]
+            self.assertTrue(gate.arrived.wait(5))
+            time.sleep(0.2)
+            self.assertFalse(any(item.done() for item in running))
+            gate.release.set()
+            answers = [item.result() for item in running]
+        self.assertEqual({(a["status"], a["positions"][0]["complete"]) for a in answers}, {("OK", True)})
+        self.assertEqual(len(gate.sent), 1)
+        self.assertEqual(answers[0]["balance"]["calls"], 3)
 
-            def stale(*_):
-                if not running:
-                    running.append(pool.submit(self.first.resume, "r1"))
-                    self.assertTrue(self.gate.arrived.wait(5))
-                return result
-
-            with mock.patch.object(target, name, stale):
-                seen = self.second.resume("r1")
-            self.assertEqual(seen["positions"][0]["state"], "sent")
-            self.assertEqual(seen["balance"]["calls"], 3)
-            self.gate.release.set()
-            self.assertEqual(running[0].result()["positions"][0]["state"], "received")
-        self.assertEqual(len(self.gate.sent), 1)
-
-    def test_stale_rejection_does_not_touch_the_new_attempt(self):
-        second = Gate(lookup=True)
-        self.second.executor = second
-        self.race(second, "lookup", Receipt("not_accepted"))
-        self.assertEqual(second.sent, [])
-
-    def test_stale_liveness_does_not_touch_the_new_attempt(self):
-        self.race(self.second.store, "alive", False)
+    def test_busy_run_is_refused_but_can_be_seen_and_revoked(self):
+        """执行端迟迟不返回时，另一会话不能推进，重复提交得到原记录，查询和撤权照常。"""
+        gate = Gate(cancel=False)
+        harness, other = self.open(executor=gate, request_timeout_s=1), self.attach(executor=gate)
+        first = harness.submit(task())["request"]
+        self.assertEqual(first["state"], "unknown")
+        for answer in (other.resume("r1"), other.submit(task("t2"))):
+            self.assertEqual(answer["status"], "CONFLICT")
+            self.assertIn("另一会话", answer["reason"])
+        self.assertEqual(other.submit(task())["request"]["request_id"], first["request_id"])
+        self.assertEqual(other.query("r1")["positions"][0]["state"], "unknown")
+        self.assertEqual(other.revoke("r1", "me", "停止")["status"], "OK")
+        self.assertEqual(len(gate.sent), 1)
+        gate.release.set()
+        self.assertTrue(until(lambda: other.resume("r1")["status"] == "OK"))
 
 
 class HardLimitTest(HarnessCase):
@@ -104,14 +118,64 @@ class HardLimitTest(HarnessCase):
         self.assertIn("请用户决定", late["position"]["next"])
         self.assertEqual(harness.submit(task("t2"))["request"]["state"], "received")
 
-    def test_user_decision_frees_the_slot(self):
-        gate = Gate(cancel=False)
-        harness = self.open(executor=gate, request_timeout_s=1, reconcile_s=0, concurrency=1)
-        first = harness.submit(task())["request"]["request_id"]
-        harness.resume("r1")
+    def test_last_look_counts_even_if_the_sender_has_not_returned(self):
+        """执行端还没返回：查无此请求不算未受理；截止前最后一次查到结果就采用。"""
+        gate = Gate(cancel=False, lookup=True)
+        harness = self.open(executor=gate, request_timeout_s=1)
+        harness.submit(task())
+        gate.lookup = lambda request_id: Receipt("not_accepted")
+        self.assertEqual(harness.resume("r1")["positions"][0]["state"], "unknown")
+        self.clock.now += 60
+        gate.lookup = lambda request_id: Receipt("completed", '[{"title": "短"}]')
+        self.assertTrue(harness.resume("r1")["positions"][0]["complete"])
+        self.assertEqual(len(gate.sent), 1)
         gate.release.set()
-        decision = {"choice": "reexecute", "by": "me", "basis": "接受可能重复扣费"}
-        self.assertEqual(harness.resume("r1", first, decision)["request"]["state"], "received")
+        self.assertTrue(until(lambda: not harness._sending))
+
+    def test_decision_does_not_free_a_running_slot(self):
+        """并发是硬限：原执行没有核实停止，用户决定放弃或再执行都不让出并发。"""
+        for choice in ("abandon", "reexecute"):
+            with self.subTest(choice):
+                gate = Gate(cancel=False)
+                harness = self.attach(executor=gate)
+                limits = {"request_timeout_s": 1, "reconcile_s": 0, "concurrency": 1}
+                harness.open_run(choice, "standalone", grant(id=choice, **limits))
+                mine = {"run_id": choice, "grant_id": choice}
+                first = harness.submit(task(**mine))["request"]["request_id"]
+                harness.resume(choice)
+                decision = {"choice": choice, "by": "me", "basis": "定"}
+                decided = harness.resume(choice, first, decision)
+                self.assertEqual(decided["status"], "OK" if choice == "abandon" else "LIMIT")
+                self.assertEqual(harness.submit(task("t2", **mine))["status"], "LIMIT")
+                self.assertEqual(len(gate.sent), 1)
+                gate.release.set()
+                self.assertTrue(until(lambda: not harness.query(choice, first)["request"]["running"]))
+                self.assertEqual(harness.submit(task("t2", **mine))["request"]["state"], "received")
+                if choice == "reexecute":
+                    self.assertTrue(harness.resume(choice, first, decision)["position"]["complete"])
+
+    def test_stop_means_the_same_whoever_reports_it(self):
+        """超时后已取消：执行端先回报或超时处理先写库，结论都是失败，不会拿已取消的身份重试。"""
+        for worker_first in (True, False):
+            with self.subTest(worker_first=worker_first):
+                name = f"r-{worker_first}"
+                harness = self.attach(faults={"标题": "slow"})
+                harness.open_run(name, "standalone", grant(id=name, request_timeout_s=1, limits={"calls": 2}))
+                cancel = harness.executor.cancel
+
+                def cancel_then_wait(request_id):
+                    stopped = cancel(request_id)
+                    if worker_first:
+                        self.assertTrue(until(lambda: harness.query(name)["positions"][0]["state"] != "sent"))
+                    return stopped
+
+                with mock.patch.object(harness.executor, "cancel", cancel_then_wait):
+                    first = harness.submit(task(run_id=name, grant_id=name))
+                self.assertEqual((first["request"]["state"], first["balance"]), ("failed", {"calls": 1}))
+                after = harness.resume(name)
+                self.assertEqual((after["positions"][0]["state"], after["balance"]), ("failed", {"calls": 1}))
+                again = {"predecessor": first["request"]["request_id"], "reason": "user_request"}
+                self.assertTrue(harness.submit(task(run_id=name, grant_id=name), again)["position"]["complete"])
 
     def test_decision_first_stops_what_may_still_be_running(self):
         """结果不明时用户决定放弃：先请执行端停止，确认后不再计费。"""
@@ -136,14 +200,18 @@ class HardLimitTest(HarnessCase):
 
 
 class EntryTest(HarnessCase):
-    def test_gap_filling_cannot_ask_for_more_than_the_gap(self):
+    def test_reexecution_keeps_the_agreed_return(self):
+        """补缺只能要所缺项数，字段不能少；整份重出也不能改小原约定。"""
         two = {"items": 2, "fields": ["title", "why"]}
         harness = self.open(faults={"标题": "partial"})
         first = harness.submit(task(returns=two))["request"]["request_id"]
-        again = {"predecessor": first, "reason": "fill_gap"}
-        refused = harness.submit(task(returns=two), again)
-        self.assertEqual((refused["status"], self.received()), ("INVALID_INPUT", 1))
-        done = harness.submit(task(returns={**two, "items": 1}), again)
+        for reason, returns in (
+            ("fill_gap", two), ("fill_gap", {"items": 1, "fields": ["title"]}),
+            ("user_request", {"items": 1, "fields": ["title", "why"]}), ("packaging_error", {"items": 2, "fields": ["title"]}),
+        ):
+            refused = harness.submit(task(returns=returns), {"predecessor": first, "reason": reason})
+            self.assertEqual((refused["status"], self.received()), ("INVALID_INPUT", 1))
+        done = harness.submit(task(returns={**two, "items": 1}), {"predecessor": first, "reason": "fill_gap"})
         self.assertEqual((len(done["position"]["items"]), done["position"]["complete"]), (2, True))
 
     def test_repeated_submit_waits_for_the_same_result(self):

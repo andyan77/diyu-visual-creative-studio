@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -97,9 +98,12 @@ class Outbound:
 
 @dataclass(frozen=True)
 class Receipt:
-    """执行端回执。usage 是实际消耗，缺失时按预留上界结算。metered 只计量。"""
+    """执行端回执。usage 是实际消耗，缺失时按预留上界结算。metered 只计量。
 
-    outcome: Literal["completed", "failed", "not_accepted"]
+    not_accepted 表示确认没有受理，可沿用原身份重试。cancelled 表示已被取消、不计费，该请求号不会再被受理。
+    """
+
+    outcome: Literal["completed", "failed", "not_accepted", "cancelled"]
     raw: str | None = None
     usage: dict[str, int] | None = None
     metered: dict[str, int] | None = None
@@ -120,8 +124,8 @@ class Executor(Protocol):
     name: str
     capabilities: Capabilities
 
-    def send(self, request: Outbound, timeout_s: float) -> Receipt:
-        """发送一次，应在 timeout_s 内结束。抛出任何异常都按结果不明处理。"""
+    def send(self, request: Outbound, timeout_s: float, accepted: Callable[[], None]) -> Receipt:
+        """发送一次，应在 timeout_s 内结束。收下请求后立即调用 accepted。抛出任何异常都按结果不明处理。"""
 
     def lookup(self, request_id: str) -> Receipt | None:
         """按请求号查结果。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""

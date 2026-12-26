@@ -70,11 +70,11 @@ class ControlledExecutor:
                 return self.faults.pop(fragment)
         return None
 
-    def send(self, request: Outbound, timeout_s: float) -> Receipt:
+    def send(self, request: Outbound, timeout_s: float, accepted) -> Receipt:
         with self._locked():
             entry = self._load(request.request_id)
             if entry["cancelled"]:
-                return Receipt("not_accepted", reason="模拟：到达前已取消")
+                return Receipt("cancelled", reason="模拟：到达前已取消")
             fault = self._take_fault(request.text)
             if fault == "reject":
                 return Receipt("not_accepted", reason="模拟：执行端未受理")
@@ -82,12 +82,13 @@ class ControlledExecutor:
             entry["received"].append(text)
             entry["hidden"] = fault == "blind"
             self._save(request.request_id, entry)
+            accepted()
         if fault == "slow":
             time.sleep(timeout_s + 0.3)
         with self._locked():
             entry = self._load(request.request_id)
             if entry["cancelled"]:
-                return Receipt("not_accepted", reason="模拟：执行中被取消，未计费")
+                return Receipt("cancelled", reason="模拟：执行中被取消，未计费")
             receipt = self._answer(request, text, fault)
             entry["receipt"] = dump(receipt)
             self._save(request.request_id, entry)
@@ -114,6 +115,8 @@ class ControlledExecutor:
     def lookup(self, request_id: str) -> Receipt | None:
         with self._locked():
             entry = self._load(request_id)
+        if entry["cancelled"]:
+            return Receipt("cancelled", reason="模拟：已取消")
         if not entry["received"]:
             return Receipt("not_accepted", reason="模拟：查无此请求")
         if entry["hidden"] or not entry["receipt"]:

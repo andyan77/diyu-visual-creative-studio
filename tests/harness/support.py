@@ -44,8 +44,9 @@ class Gate:
         self.capabilities = Capabilities(idempotent=False, lookup=lookup, cancel=cancel)
         self.arrived, self.release, self.sent = threading.Event(), threading.Event(), []
 
-    def send(self, request, timeout_s):
+    def send(self, request, timeout_s, accepted):
         self.sent.append(request.request_id)
+        accepted()
         self.arrived.set()
         self.release.wait(5)
         return Receipt("completed", '[{"title": "短", "why": "短"}]', {"fee": 0})
@@ -91,9 +92,7 @@ class HarnessCase(unittest.TestCase):
     def attach(self, faults=None, usage=None, executor=None, project="p"):
         """像重启后一样重新接上同一数据目录。"""
         self.executor = executor or ControlledExecutor(self.home / "controlled", faults, usage)
-        harness = Harness(self.home, "me", project, self.executor, self.clock)
-        self.addCleanup(harness.close)
-        return harness
+        return Harness(self.home, "me", project, self.executor, self.clock)
 
     def received(self):
         """执行端实际收到的次数。"""
