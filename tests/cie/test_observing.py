@@ -4,10 +4,11 @@ import json
 import unittest
 from pathlib import Path
 
-from support import Desk, review_rules, spec
+from support import Desk, at_level, review_rules, spec
 
-from cie import compare, observe, plan
-from contracts.codec import digest
+from cie import advance, compare, deliver, observe, plan
+from contracts.codec import digest, parse
+from contracts.search import Matrix
 
 
 def results(found):
@@ -24,12 +25,15 @@ class ObserveTest(unittest.TestCase):
         self.assertEqual([entry.candidate for entry in desk.deliver().delivery.entries], ["甲"])
 
     def test_missing_answers_are_asked_and_the_rest_is_returned(self):
+        """先问看到了什么。哪个候选看过了，就可以问它是否合格，不必等其他候选。"""
         desk = Desk({"甲": {"effects": {"ra": "e1"}}, "乙": {"effects": {"ra": "e2"}}})
-        first = observe(desk.spec, desk.rules, desk.plan.tasks, desk.candidates())
-        self.assertEqual((first.status, len(first.needs), first.features), ("NEEDS", 4, ()))
-        known = [desk.answer(q) for q in first.needs if q.kind == "observation" and q.subject == "甲"]
-        second = observe(desk.spec, desk.rules, desk.plan.tasks, desk.candidates(), known)
-        self.assertEqual((second.status, len(second.needs), [f.candidate for f in second.features]), ("NEEDS", 3, ["甲"]))
+        first = desk.look()
+        self.assertEqual((first.status, first.features), ("NEEDS", ()))
+        self.assertEqual([(q.kind, q.subject) for q in first.needs], [("observation", "乙"), ("observation", "甲")])
+        known = [desk.answer(q) for q in first.needs if q.subject == "甲"]
+        second = desk.look(known)
+        self.assertEqual((second.status, [f.candidate for f in second.features]), ("NEEDS", ["甲"]))
+        self.assertEqual([(q.kind, q.subject) for q in second.needs], [("observation", "乙"), ("appraisal", "甲")])
         self.assertEqual(second.used, (known[0]["question_id"],))
 
     def test_questions_belong_to_one_commission(self):
@@ -89,6 +93,95 @@ class ObserveTest(unittest.TestCase):
                 self.assertIn(reason, plan(spec(rules), rules, {}, {"calls": 9}).reasons[0])
 
 
+class AppraisalTest(unittest.TestCase):
+    """合格判断以主责看到的响应、全部实际作用和证据级别为前提。"""
+
+    def setUp(self):
+        self.desk = Desk({"甲": {"effects": {"ra": "e1"}}})
+        (self.seen,) = [self.desk.answer(q) for q in self.desk.look().needs if q.kind == "observation"]
+        (self.judged,) = [self.desk.answer(q) for q in self.desk.look([self.seen]).needs if q.kind == "appraisal"]
+
+    def after(self, **change):
+        """更正观察、沿用旧的合格判断，返回（还要问什么，仍然有效的合格判断）。"""
+        found = self.desk.look([{**self.seen, **change}], [self.judged])
+        self.assertIn(found.status, ("OK", "NEEDS"))
+        return [q.kind for q in found.needs], [v.verdict for v in found.verdicts]
+
+    def test_old_verdict_does_not_survive_a_corrected_observation(self):
+        """因作用 e1 判合格，更正为 e3 后要重新问。响应、另一项关系、改为看不清，也一样。"""
+        self.assertEqual(self.after(), ([], ["qualified"]))
+        for change in (
+            {"effects": {"ra": "e3", "rb": "not_applicable"}}, {"effects": {"ra": "e1", "rb": "e2"}},
+            {"effects": {"ra": "unknown", "rb": "not_applicable"}}, {"response": "partial"},
+        ):
+            with self.subTest(change):
+                self.assertEqual(self.after(**change), (["appraisal"], []))
+        self.assertEqual(self.after(), ([], ["qualified"]), "改回原来的观察就是原来的问题")
+
+    def test_rewording_the_basis_asks_nothing_again(self):
+        self.assertEqual(self.after(basis="换一处引文，意思不变"), ([], ["qualified"]))
+
+    def test_definition_of_a_temporary_effect_is_part_of_the_effect(self):
+        """临时作用只由它的文字定义。同名换了定义就是换了作用，要重新问；只换依据不问。"""
+        def seen(text, basis):
+            return {**self.seen, "effects": {"ra": "新", "rb": "not_applicable"}, "temporary": [{"id": "新", "text": text}], "basis": basis}
+
+        first = seen("没有分界", "原文")
+        judged = [self.desk.answer(q) for q in self.desk.look([first]).needs]
+        self.assertEqual(self.desk.look([seen("没有分界", "另一处引文")], judged).status, "OK")
+        changed = self.desk.look([seen("两层叠压", "原文")], judged)
+        self.assertEqual(([q.kind for q in changed.needs], changed.verdicts), (["appraisal"], ()))
+
+        def ranking(observed):
+            found = self.desk.look([observed], [self.desk.answer(q) for q in self.desk.look([observed]).needs])
+            return next(q.id for q in deliver(self.desk.spec, self.desk.rules, found.features, found.verdicts).needs if q.kind == "ranking")
+
+        self.assertEqual(ranking(first), ranking(seen("没有分界", "另一处引文")))
+        self.assertNotEqual(ranking(first), ranking(seen("两层叠压", "原文")))
+
+    def test_verdict_is_tied_to_the_level_of_evidence(self):
+        """同一委托、同一候选、同一作用，只有证据级别不同，是两个问题。"""
+        asked = {level: Desk({"甲": {"effects": {"ra": "e1"}}}, review_rules(level)) for level in ("text", "preview")}
+        ids = {q.id for desk in asked.values() for q in desk.look([desk.answer(q) for q in desk.look().needs]).needs if q.kind == "appraisal"}
+        self.assertEqual(len(ids), 2)
+
+    def test_the_lead_can_still_change_the_verdict_itself(self):
+        """观察没变，主责直接更正合格判断，问题不变，以新判断为准。"""
+        found = self.desk.look([self.seen], [{**self.judged, "verdict": "rejected", "basis": "再看不成立"}])
+        self.assertEqual((found.status, [v.verdict for v in found.verdicts]), ("OK", ["rejected"]))
+
+
+class FrozenMatrixTest(unittest.TestCase):
+    """各入口只认本次搜索冻结的那份矩阵。"""
+
+    def test_every_entry_refuses_another_version(self):
+        desk = Desk({"甲": {"effects": {"ra": "e1"}}})
+        seen, reworded = desk.observe(), review_rules()
+        reworded["relations"][0]["effects"][0]["text"] = "换了含义"
+        for name, wrong in {"作用含义改过": reworded, "关系不同": review_rules(relations=("rx", "ry")), "没有交付方向": {
+            key: value for key, value in review_rules().items() if key != "delivery_directions"
+        }}.items():
+            for entry, answer in {
+                "plan": lambda: plan(desk.spec, wrong, {}, {"calls": 9}),
+                "observe": lambda: observe(desk.spec, wrong, desk.plan.tasks, desk.candidates()),
+                "deliver": lambda: deliver(desk.spec, wrong, seen.features, seen.verdicts),
+                "advance": lambda: advance(None, {"start": {"plan": desk.plan, "matrix": wrong}}),
+            }.items():
+                with self.subTest(f"{entry} {name}"):
+                    refused = answer()
+                    self.assertEqual(refused.status, "INVALID_INPUT")
+                    self.assertIn("冻结的版本不一致", refused.reasons[0])
+        self.assertEqual(deliver(desk.spec, parse(Matrix, desk.rules), seen.features, seen.verdicts).status, "NEEDS")
+
+    def test_features_seen_under_another_matrix_are_refused(self):
+        """矩阵对，但特征是按另一版关系认出来的：说明原因，不崩溃。"""
+        desk, other = Desk({"甲": {"effects": {"ra": "e1"}}}), Desk({"甲": {"task": ("rx", "Vary")}}, review_rules(relations=("rx", "ry")))
+        seen = other.observe()
+        refused = deliver(desk.spec, desk.rules, seen.features, seen.verdicts)
+        self.assertEqual(refused.status, "INVALID_INPUT")
+        self.assertIn("全部关键关系", refused.reasons[0])
+
+
 class CompareTest(unittest.TestCase):
     def test_wording_does_not_decide(self):
         """同文异机制判异，异文同作用判同。"""
@@ -114,6 +207,15 @@ class CompareTest(unittest.TestCase):
         desk = Desk({"甲": {"effects": {"ra": "e1"}}, "乙": {"effects": {"ra": "e1"}}}, review_rules("preview"))
         self.assertEqual(results(compare(desk.observe().features))[("乙", "甲"), "ra"], ("same", "claimed"))
 
+    def test_only_evidence_on_both_sides_confirms(self):
+        """双方级别不同时，双方都确证才算确证，与谁编号在前无关。"""
+        seen = Desk({name: {"effects": {"ra": "e1"}} for name in "甲乙"}).observe().features
+        for levels, expected in (
+            ({}, "confirmed"), ({"甲": "claimed"}, "claimed"), ({"乙": "claimed"}, "claimed"), ({"甲": "claimed", "乙": "claimed"}, "claimed"),
+        ):
+            with self.subTest(levels):
+                self.assertEqual({level for _, level in results(compare(at_level(seen, **levels))).values()}, {expected})
+
     def test_splitting_a_column_changes_nothing_downstream(self):
         """一列等义拆成十列，再加一项等义关系：问题、特征、比较和清单逐项一致。"""
         works = {"甲": {"effects": {"ra": "e1"}}, "乙": {"effects": {"ra": "e1", "rb": "e2"}}}
@@ -131,8 +233,6 @@ class CompareTest(unittest.TestCase):
 class OldRecordTest(unittest.TestCase):
     def test_fields_added_later_do_not_change_earlier_digests(self):
         """I1 已保存的矩阵按原摘要绑定，新增的可选字段不改变它。"""
-        from contracts.codec import parse
-        from contracts.search import Matrix
         folder = Path(__file__).resolve().parent.parent / "cases" / "two-chances"
         rules = parse(Matrix, json.loads((folder / "matrix.json").read_text(encoding="utf-8")))
         self.assertEqual(digest(rules), "7b9bc5d904888d1ad24631042f200bed4ad209fa057158a2f7f62abe62e9a1c3")

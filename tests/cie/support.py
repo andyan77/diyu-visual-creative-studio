@@ -2,6 +2,7 @@
 
 import itertools
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from cie import advance, deliver, observe, plan
@@ -144,10 +145,14 @@ class Desk:
         return [item["id"] for item in self.rules["relations"] if item.get("effects")]
 
     def observe(self):
-        first = observe(self.spec, self.rules, self.plan.tasks, self.candidates())
-        answers = [(question.kind, self.answer(question)) for question in first.needs]
-        return observe(self.spec, self.rules, self.plan.tasks, self.candidates(),
-                       [a for kind, a in answers if kind == "observation"], [a for kind, a in answers if kind == "appraisal"])
+        """先答观察，再答是否合格。"""
+        seen, judged = [], []
+        for kind, answers in (("observation", seen), ("appraisal", judged)):
+            answers += [self.answer(q) for q in self.look(seen, judged).needs if q.kind == kind]
+        return self.look(seen, judged)
+
+    def look(self, observations=(), appraisals=()):
+        return observe(self.spec, self.rules, self.plan.tasks, self.candidates(), observations, appraisals)
 
     def deliver(self, **policy):
         seen = self.observe()
@@ -175,17 +180,25 @@ class Desk:
             found[self.task(name).id].update(change)
         return list(found.values())
 
-    def follow(self, places=None, twice=False):
-        """依次收下全部事件，返回最后的结果。twice 时每个事件重放一次。"""
+    def follow(self, places=None, twice=False, **levels):
+        """依次收下全部事件，返回最后的结果。twice 时每个事件重放一次，levels 按候选名改证据级别。"""
         seen, result = self.observe(), self.start()
         events = [{"progress": item} for item in places or self.places()]
         live = {name for item in places or self.places() for name in item["candidates"]}
-        events += [{"feature": item} for item in seen.features if item.candidate in live]
+        events += [{"feature": item} for item in at_level(seen.features, **levels) if item.candidate in live]
         events += [{"verdict": item} for item in seen.verdicts if item.candidate in live]
         for event in [e for e in events for _ in range(1 + twice)]:
             result = advance(result.state, event)
             assert result.status == "OK", result.reasons
         return result
+
+
+def at_level(features, **levels):
+    """按候选名改证据级别，其余不变。"""
+    return [
+        replace(item, traits={key: replace(trait, level=levels.get(item.candidate, trait.level)) for key, trait in item.traits.items()})
+        for item in features
+    ]
 
 
 def shown(result):

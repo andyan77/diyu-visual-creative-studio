@@ -10,6 +10,11 @@ from support import StudioCase, load
 SWAP, CUFF = "对调衬衫与毛衣的主次", "改变袖口露出的数量与节奏"
 
 
+def judged(asked):
+    """对重新问到的合格判断，替主责答合格。"""
+    return {"question_id": asked["question_id"], "by": asked["answer_by"], "stand_in": True, "verdict": "qualified", "basis": "看过"}
+
+
 class ReviewCase(StudioCase):
     """只有主责的判断是替代数据，取自样例，按候选内容对应。"""
 
@@ -52,7 +57,10 @@ class TwoBranchesTest(ReviewCase):
         return ask
 
     def improvise(self, question):
-        self.assertEqual(question.kind, "ranking")
+        """样例没有的问题：观察改过之后重新问的合格判断，和合格候选变少之后的排序。"""
+        self.assertIn(question.kind, ("appraisal", "ranking"))
+        if question.kind == "appraisal":
+            return judged({"question_id": question.id, "answer_by": question.answer_by})
         names = question.materials[2:]
         return {"question_id": question.id, "by": "搭配主责", "stand_in": True, "order": [[n] for n in names],
                 "reasons": {n: "理由" for n in names}}
@@ -266,11 +274,16 @@ class TwoBranchesTest(ReviewCase):
         self.assertEqual(self.studio().deliver("r1", None, self.reviews)["status"], "OK")
 
     def test_partial_reviews_are_kept_and_the_rest_is_still_asked(self):
+        """逐轮作答：先观察，再合格，再排序。每轮只给新的，前面答过的都保留。"""
         self.begin()
-        partial = {"schema": "reviews/1", "observations": self.reviews["observations"]}
-        after = self.studio().deliver("r1", None, partial)
+        def give(name):
+            return self.studio().deliver("r1", None, {"schema": "reviews/1", name: self.reviews[name]})
+
+        after = give("observations")
         self.assertEqual({item["kind"] for item in after["needs"]}, {"appraisal"})
         self.assertTrue(all(item["observed"] for item in after["candidates"]))
+        self.assertEqual({item["kind"] for item in give("appraisals")["needs"]}, {"ranking"})
+        self.assertEqual(give("rankings")["status"], "OK")
         self.assertEqual(self.studio().deliver("r1", None, self.reviews)["status"], "OK")
 
     def test_judgment_can_be_corrected_without_generating(self):
@@ -300,6 +313,43 @@ class TwoBranchesTest(ReviewCase):
         self.assertEqual(kept["order"], self.reviews["rankings"][0]["order"])
         self.assertEqual(len(self.texts()), 2)
 
+    def test_correcting_an_effect_drops_the_verdict_and_every_ranking_it_supported(self):
+        """只更正一个候选的整身分界：它的合格判断先重新问，随后两个方向的排序都重新问，包括不看分界的袖口方向。"""
+        studio = self.begin()
+        first = studio.deliver("r1", None, self.reviews)
+        changed = copy.deepcopy(self.reviews)
+        (seen,) = [item for item in changed["observations"] if item["effects"]["layer_boundary"] == "hem_line"]
+        seen["effects"]["layer_boundary"] = "waist_line"
+        moved = next(item["id"] for item in first["list"] if item["observed"]["effects"]["layer_boundary"]["effect"] == "hem_line")
+
+        after = studio.deliver("r1", None, changed)
+        self.assertEqual([(item["kind"], item["subject"]) for item in after["needs"]], [("appraisal", moved)])
+        self.assertEqual({item["id"] for item in after["candidates"] if not item["verdict"]}, {moved})
+        after = studio.deliver("r1", None, {"schema": "reviews/1", "appraisals": [judged(after["needs"][0])]})
+        self.assertEqual(sorted((item["kind"], item["subject"]) for item in after["needs"]), [("ranking", "detail"), ("ranking", "form")])
+        self.assertNotIn("list", after)
+
+        names = [item["id"] for item in first["list"]]
+        ranked = [{"question_id": item["question_id"], "by": item["answer_by"], "stand_in": True, "order": [names],
+                   "reasons": {name: "重新排过" for name in names}} for item in after["needs"]]
+        done = studio.deliver("r1", None, {"schema": "reviews/1", "rankings": ranked})
+        self.assertEqual((done["status"], {p["reason"] for item in done["list"] for p in item["placements"]}), ("OK", {"重新排过"}))
+        self.assertEqual(studio.query("r1", record=f"delivery/{first['delivery']}")["content"]["list"], first["list"])
+        # 改回原来的观察就是原来的问题，旧答案照常有效。
+        self.assertEqual(studio.deliver("r1", None, self.reviews)["delivery"], first["delivery"])
+        self.assertEqual(len(self.texts()), 2)
+
+    def test_the_lead_can_change_the_verdict_without_touching_the_observation(self):
+        """观察没变，主责直接更正合格判断：不重问合格，按新判断重新组织。"""
+        first = self.begin().deliver("r1", None, self.reviews)
+        changed = copy.deepcopy(self.reviews["appraisals"])
+        changed[0].update(verdict="rejected", basis="再看，条件不成立")
+        done = self.studio(ask=self.lead()).deliver("r1", None, {"schema": "reviews/1", "appraisals": changed})
+        self.assertEqual((done["status"], len(done["list"]), len(done["not_listed"])), ("OK", 1, 1))
+        self.assertEqual({reason.split("：", 1)[1] for reason in done["not_listed"][0]["reasons"]}, {"未达底线：再看，条件不成立"})
+        self.assertEqual({kind for kind, _ in self.asked}, {"ranking"})
+        self.assertNotEqual(done["delivery"], first["delivery"])
+
     def test_needs_a_plan_and_delivery_directions(self):
         studio = self.studio()
         self.assertEqual(studio.deliver("没有")["status"], "NOT_FOUND")
@@ -317,7 +367,7 @@ class TwoBranchesTest(ReviewCase):
 
 
 class PremiseTest(ReviewCase):
-    """更正作用之后，以旧作用为前提的互换判断和排序不再沿用。"""
+    """更正作用之后，以旧作用为前提的合格判断、互换判断和排序都不再沿用。"""
 
     case = "reading-order"
 
@@ -330,11 +380,13 @@ class PremiseTest(ReviewCase):
             if item["effects"]["proof_place"] == "at_end":
                 item["effects"]["proof_place"] = "beside"
         after = studio.deliver("r1", None, changed)
+        self.assertEqual((after["status"], [item["kind"] for item in after["needs"]]), ("NEEDS", ["appraisal"] * 3))
+        after = studio.deliver("r1", None, {"schema": "reviews/1", "appraisals": [judged(item) for item in after["needs"]]})
         self.assertEqual(after["status"], "NEEDS")
         kinds = [(item["kind"], item["subject"].split(":")[0]) for item in after["needs"]]
-        # 阅读先后上的互换以全部关键关系同向为前提，也要重答；它的排序只看阅读先后，照旧。
+        # 互换以全部关键关系同向为前提，排序以全部实际作用为前提，两个方向都要重答，包括不看证据位置的阅读先后。
         self.assertEqual({kind: kinds.count(kind) for kind in set(kinds)}, {
-            ("interchange", "reading"): 3, ("interchange", "trust"): 3, ("ranking", "trust"): 1,
+            ("interchange", "reading"): 3, ("interchange", "trust"): 3, ("ranking", "reading"): 1, ("ranking", "trust"): 1,
         })
         self.assertEqual(studio.query("r1", record=f"delivery/{first['delivery']}")["content"]["list"], first["list"])
         # 改回原来的观察就是原来的问题，旧答案照常有效。

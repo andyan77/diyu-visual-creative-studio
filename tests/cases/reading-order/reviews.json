@@ -48,28 +48,28 @@
   ],
   "appraisals": [
     {
-      "question_id": "Q-082062fbfcc0d822",
+      "question_id": "Q-62c0d0f89340c495",
       "verdict": "qualified",
       "by": "内容主责",
       "stand_in": true,
       "basis": "场景常见，事实完整，可以直接写成页面"
     },
     {
-      "question_id": "Q-c26a6f74c7c26b80",
+      "question_id": "Q-e75b23bf39cdad2d",
       "verdict": "qualified",
       "by": "内容主责",
       "stand_in": true,
       "basis": "换成使用者的麻烦，事实完整"
     },
     {
-      "question_id": "Q-0eb970bd0d9b5832",
+      "question_id": "Q-5632746a1c5c2d5f",
       "verdict": "qualified",
       "by": "内容主责",
       "stand_in": true,
       "basis": "事实可核，结构清楚"
     },
     {
-      "question_id": "Q-6b12156434944080",
+      "question_id": "Q-623f560debbc02c9",
       "verdict": "qualified",
       "by": "内容主责",
       "stand_in": true,
@@ -143,7 +143,7 @@
   ],
   "rankings": [
     {
-      "question_id": "Q-d76b47b8681a0289",
+      "question_id": "Q-fe0bdfdc139bb63b",
       "order": [
         [
           "C-eddc4b246b439215"
@@ -168,7 +168,7 @@
       "stand_in": true
     },
     {
-      "question_id": "Q-f6be170dfdd25bd6",
+      "question_id": "Q-873f570cbd4a1f25",
       "order": [
         [
           "C-eddc4b246b439215"
@@ -193,7 +193,7 @@
       "stand_in": true
     },
     {
-      "question_id": "Q-99a63d3552ce30d2",
+      "question_id": "Q-32dc783492fd91a3",
       "order": [
         [
           "C-eddc4b246b439215"

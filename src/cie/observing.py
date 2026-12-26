@@ -4,20 +4,24 @@ from __future__ import annotations
 
 from itertools import combinations
 
-from cie.matrix import CanonicalMatrix, normalize
+from cie.matrix import CanonicalMatrix, frozen
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
     ABSENT, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Feature, Observation, ObserveResult,
     RelationAssessment, Trait, Verdict,
 )
-from contracts.search import Matrix, SearchSpec, TaskSpec
+from contracts.search import SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
 def observe(spec, matrix, tasks, candidates, observations=(), appraisals=()) -> ObserveResult:
-    """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，已有的照常返回。"""
-    spec, rules = parse(SearchSpec, spec), normalize(parse(Matrix, matrix))
+    """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，已有的照常返回。
+
+    先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用和证据级别为前提，三者有更正就重新问。
+    """
+    spec = parse(SearchSpec, spec)
+    rules = frozen(matrix, spec.matrix_ref)
     tasks = {task.id: task for task in parse(tuple[TaskSpec, ...], tasks, "任务")}
     seen = Answers(spec, parse(tuple[Observation, ...], observations, "观察"))
     judged = Answers(spec, parse(tuple[Appraisal, ...], appraisals, "评价"))
@@ -27,11 +31,14 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=()) -> 
         task = tasks.get(item.task_id)
         if not task or digest(task) != item.task_ref:
             raise ContractError(f"候选 {item.id} 引用的任务或版本不在本次计划中")
-        if answer := seen.get(_observation(spec, rules, task, item)):
-            features.append(_feature(rules, item, answer, temporary))
+        answer = seen.get(_observation(spec, rules, task, item))
+        if not answer:
+            continue
+        feature = _feature(rules, item, answer, temporary)
+        features.append(feature)
         if answer := judged.get(question("appraisal", item.id, (
-            f"候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，pending 关键依据不足。"
-            "值得深化的在 develop 写明还缺什么"), spec, item.id)):
+            f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
+            "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, [feature.response, feature.traits])):
             verdicts.append(Verdict(item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, answer.develop))
     needs = (*seen.needs, *judged.needs)
     return ObserveResult(
@@ -97,7 +104,12 @@ def assess(a: Feature, b: Feature, relation: str) -> RelationAssessment:
         result, reason = "different", f"只有 {(b if one.effect == ABSENT else a).candidate} 涉及这项关系"
     else:
         result, reason = "different", f"“{one.text}”与“{two.text}”"
-    return RelationAssessment((a.candidate, b.candidate), relation, result, one.level, reason)
+    return RelationAssessment((a.candidate, b.candidate), relation, result, weakest(one.level, two.level), reason)
+
+
+def weakest(*levels: str) -> str:
+    """几个候选一起下结论时的证据级别：都确证才算确证。"""
+    return "claimed" if "claimed" in levels else "confirmed"
 
 
 def alike(a: Feature, b: Feature) -> bool:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from itertools import combinations
 
-from cie.matrix import CanonicalMatrix, normalize
+from cie.matrix import CanonicalMatrix, frozen
 from cie.observing import alike
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, parse, text_digest
@@ -15,18 +15,22 @@ from contracts.review import (
     ABSENT, UNKNOWN, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held, Interchange,
     Placement, Ranking, Verdict,
 )
-from contracts.search import DeliveryDirection, Matrix, SearchSpec
+from contracts.search import DeliveryDirection, SearchSpec
 
 
 @answered(DeliverResult)
 def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None) -> DeliverResult:
     """返回交付清单，或还需要主责作出的互换判断与排序。"""
-    spec, rules = parse(SearchSpec, spec), normalize(parse(Matrix, matrix))
+    spec = parse(SearchSpec, spec)
+    rules = frozen(matrix, spec.matrix_ref)
     policy = parse(DeliveryPolicy, {} if policy is None else policy)
     features = {item.candidate: item for item in parse(tuple[Feature, ...], features, "特征")}
     verdicts = {item.candidate: item for item in parse(tuple[Verdict, ...], verdicts, "合格判断")}
     if set(features) != set(verdicts):
         raise ContractError(f"缺少特征或合格判断：{'、'.join(sorted(set(features) ^ set(verdicts)))}")
+    for name, item in features.items():
+        if set(item.traits) != set(rules.key_relations):
+            raise ContractError(f"候选 {name} 的特征没有恰好覆盖全部关键关系")
     swaps = Answers(spec, parse(tuple[Interchange, ...], interchanges, "互换判断"))
     ranks = Answers(spec, parse(tuple[Ranking, ...], rankings, "排序"))
 
@@ -128,15 +132,15 @@ def _joined(spec, direction, eligible, features, swaps: Answers) -> dict[str, tu
 
 
 def _premise(direction: DeliveryDirection, traits: dict[str, dict]) -> list:
-    """回答所依据的方向和实际作用。作用更正后是新问题，旧答案不再沿用。"""
+    """回答所依据的方向，和候选的全部实际作用。任何一项更正后都是新问题，旧答案不再沿用。"""
     return [direction.id, direction.level, direction.relations, traits]
 
 
 def _ranking(spec, direction, eligible, features):
-    traits = {name: {key: features[name].traits[key] for key in direction.relations} for name in eligible}
     return question("ranking", direction.id, (
         f"在交付方向 {direction.label or direction.id} 上，把合格候选 {'、'.join(eligible)} 从最推荐开始排序，"
-        "可以并列。不推荐的不列入 order。每个候选都在 reasons 写明推荐或不推荐的理由"), spec, _premise(direction, traits), *eligible)
+        "可以并列。不推荐的不列入 order。每个候选都在 reasons 写明推荐或不推荐的理由"),
+        spec, _premise(direction, {name: features[name].traits for name in eligible}), *eligible)
 
 
 def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tuple[str, Placement]]:

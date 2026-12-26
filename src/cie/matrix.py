@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, replace
 
-from contracts.codec import ContractError
+from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
 from contracts.search import DeliveryDirection, Direction, Matrix, Relation, SharedDefault
 
@@ -45,6 +45,14 @@ def _known(ids, table, where: str) -> None:
     missing = sorted(set(ids) - set(table))
     if missing:
         raise ContractError(f"{where} 引用了不存在的 {'、'.join(missing)}")
+
+
+def frozen(matrix, ref: str) -> CanonicalMatrix:
+    """各入口都从这里取矩阵，只认本次搜索冻结的那份。"""
+    matrix = parse(Matrix, matrix)
+    if digest(matrix) != ref:
+        raise ContractError("矩阵与本次搜索冻结的版本不一致")
+    return normalize(matrix)
 
 
 def normalize(matrix: Matrix) -> CanonicalMatrix:

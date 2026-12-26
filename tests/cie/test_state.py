@@ -1,8 +1,9 @@
 """C07、C08：四种覆盖、按作用查看、下一步建议。"""
 
 import unittest
+from dataclasses import replace
 
-from support import Desk, permutations, review_rules
+from support import Desk, at_level, permutations, review_rules
 
 from cie import advance
 
@@ -53,6 +54,27 @@ class CoverageTest(unittest.TestCase):
         place = {**next(item for item in desk.places() if item["candidates"]), "candidates": ["新"]}
         after = advance(result.state, {"progress": place})
         self.assertEqual((after.coverage.effects, dict(after.state.features)), ({"confirmed": 0, "claimed": 0}, {}))
+
+    def test_verdict_falls_when_what_was_seen_is_corrected(self):
+        """更正了作用或响应，旧合格判断不再计入，等新的判断。只换依据或重放不影响。"""
+        desk = Desk({"甲": {"effects": {"ra": "e1"}}}, opportunities=1)
+        begun, (seen,) = desk.follow(), desk.observe().features
+        for same in (seen, replace(seen, basis="换一处引文")):
+            self.assertEqual(advance(begun.state, {"feature": same}).coverage.effective["confirmed"], 1)
+        moved = replace(seen, traits={**seen.traits, "ra": replace(seen.traits["ra"], effect="e3", text="ra 的 e3")})
+        for changed in (moved, replace(seen, response="partial"), at_level([seen], 甲="claimed")[0]):
+            after = advance(begun.state, {"feature": changed})
+            self.assertEqual((dict(after.state.verdicts), sum(after.coverage.effective.values())), ({}, 0))
+            self.assertIn("还有候选等主责判断", next(a for a in after.actions if a.kind == "stop").reason)
+
+    def test_mixed_evidence_in_one_cell_counts_as_a_claim(self):
+        """同一类作用下有确证也有文字主张时，按文字主张计，与谁编号在前无关。"""
+        desk = Desk({"甲": {"task": A, "effects": {"ra": "e1"}}, "乙": {"task": B, "effects": {"ra": "e1"}}})
+        for levels, expected in (({}, "confirmed"), ({"甲": "claimed"}, "claimed"), ({"乙": "claimed"}, "claimed")):
+            with self.subTest(levels):
+                found = desk.follow(**levels)
+                (cell,) = [c for c in found.cells if c.qualified]
+                self.assertEqual((cell.level, cell.qualified, found.coverage.effective[expected]), (expected, ("乙", "甲"), 1))
 
     def test_events_that_do_not_belong_are_refused(self):
         desk = Desk({"甲": {}})
@@ -155,6 +177,22 @@ class ConvergenceTest(unittest.TestCase):
         self.assertEqual((hint.kind, hint.gap, hint.evidence), ("keep", "evidence", ("乙", "甲")))
         self.assertIn("不算跨任务趋同", hint.reason)
         self.assertIn("只有文字主张", next(a for a in found.actions if a.kind == "stop").reason)
+
+    def test_convergence_needs_two_confirmed_tasks(self):
+        """双方都确证才算趋同，与谁编号在前无关。第三项只是文字主张时，不抹掉已确证的两项，也不混入。"""
+        works = {"甲": {"task": A, "effects": {"ra": "e1"}}, "乙": {"task": B, "effects": {"ra": "e1"}}}
+        desk = Desk(works, opportunities=2)
+        for claimed in "甲乙":
+            with self.subTest(claimed):
+                found = desk.follow(**{claimed: "claimed"})
+                self.assertEqual(found.convergence, ())
+                (hint,) = [a for a in found.actions if a.target == "ra=e1"]
+                self.assertEqual((hint.kind, hint.gap, hint.evidence), ("keep", "evidence", ("乙", "甲")))
+        for extra in ("丙", "A"):
+            with self.subTest(extra):
+                desk = Desk({**works, extra: {"task": B, "effects": {"ra": "e1"}}}, opportunities=2)
+                (item,) = desk.follow(**{extra: "claimed"}).convergence
+                self.assertEqual((item.candidates, len(item.tasks)), (("乙", "甲"), 2))
 
 
 if __name__ == "__main__":

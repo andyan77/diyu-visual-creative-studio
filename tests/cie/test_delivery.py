@@ -2,7 +2,7 @@
 
 import unittest
 
-from support import Desk, permutations, reasons, review_rules, shown
+from support import Desk, at_level, permutations, reasons, review_rules, shown
 
 from cie import deliver
 
@@ -106,10 +106,44 @@ class MergeTest(unittest.TestCase):
                 self.assertEqual([entry for entry, _ in shown(desk.deliver(directions=[FORM]))], ["乙", "甲"])
                 self.assertNotIn("interchange", {kind for kind, _ in desk.asked})
 
+    def test_a_claim_on_either_side_is_not_enough_to_merge(self):
+        """只要一方是文字主张，就不问能否互换，与谁编号在前无关。"""
+        desk = Desk(alike(*"甲乙"))
+        seen = desk.observe()
+        for levels, asked in (({}, 1), ({"甲": "claimed"}, 0), ({"乙": "claimed"}, 0)):
+            with self.subTest(levels):
+                needs = deliver(desk.spec, desk.rules, at_level(seen.features, **levels), seen.verdicts, policy={"directions": [FORM]}).needs
+                self.assertEqual([q.kind for q in needs].count("interchange"), asked)
+
     def test_interchange_holds_only_where_it_was_confirmed(self):
         both = {name: {"effects": {"ra": "e1", "rb": "e1"}} for name in "甲乙"}
         result = Desk(both, swaps={(FORM, "乙甲"): "confirmed", (COLOR, "乙甲"): "rejected"}).deliver(directions=[FORM, COLOR])
         self.assertEqual(shown(result), [("乙", [(FORM, 1, ("甲",)), (COLOR, 1, ())]), ("甲", [(COLOR, 2, ())])])
+
+
+class RankingPremiseTest(unittest.TestCase):
+    """排序以全部参评候选的全部实际作用为前提，不只看该方向自己的作用。"""
+
+    def ranking(self, **changes):
+        """改动某个候选后，形体方向的排序是哪个问题。"""
+        works = {"甲": {"effects": {"ra": "e1", "rb": "e1"}}, "乙": {"effects": {"ra": "e2"}}, "丙": {"effects": {"ra": "e3"}, "verdict": "rejected"}}
+        for name, change in changes.items():
+            works[name] = {**works[name], **change}
+        desk = Desk(works)
+        seen = desk.observe()
+        return next(q.id for q in deliver(desk.spec, desk.rules, seen.features, seen.verdicts).needs if (q.kind, q.subject) == ("ranking", FORM))
+
+    def test_correcting_any_effect_of_any_ranked_candidate_asks_again(self):
+        first = self.ranking()
+        self.assertEqual(self.ranking(), first)
+        for change in (
+            {"甲": {"effects": {"ra": "e1", "rb": "e2"}}}, {"甲": {"effects": {"ra": "e1"}}},
+            {"乙": {"effects": {"ra": "e2", "rb": "e1"}}}, {"乙": {"effects": {"ra": "e3"}}},
+        ):
+            with self.subTest(change):
+                self.assertNotEqual(self.ranking(**change), first)
+        self.assertEqual(self.ranking(丙={"effects": {"ra": "e2"}}), first, "不参评的候选不影响排序")
+        self.assertEqual(self.ranking(甲={"develop": "再收一收"}), first, "作用没变")
 
 
 class PolicyTest(unittest.TestCase):

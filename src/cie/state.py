@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 
-from cie.matrix import normalize
+from cie.matrix import frozen
+from cie.observing import weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
@@ -48,7 +49,7 @@ def _start(start: SearchStart) -> SearchState:
         for number in range(1, known[row.task_id].outputs + 1):
             position = f"{row.batch}/{row.opportunity}/s{number}"
             progress[position] = Progress(position, row.task_id, "unsent")
-    effects = {key: relation.effects for key, relation in normalize(start.matrix).key_relations.items()}
+    effects = {key: relation.effects for key, relation in frozen(start.matrix, start.plan.matrix_ref).key_relations.items()}
     return SearchState(tasks, effects, progress)
 
 
@@ -71,7 +72,11 @@ def _update(state: SearchState, event: Event) -> SearchState:
         return replace(state, verdicts={**state.verdicts, item.candidate: item})
     if set(item.traits) != set(state.effects):
         raise ContractError(f"候选 {item.candidate} 的特征没有恰好覆盖全部关键关系")
-    return replace(state, features={**state.features, item.candidate: item})
+    # 合格判断以看到的响应和作用为前提，看到的有更正，旧判断就不再计入。
+    before, verdicts = state.features.get(item.candidate), dict(state.verdicts)
+    if before and (before.response, before.traits) != (item.response, item.traits):
+        verdicts.pop(item.candidate, None)
+    return replace(state, features={**state.features, item.candidate: item}, verdicts=verdicts)
 
 
 def _responses(state: SearchState) -> dict[str, str]:
@@ -84,6 +89,7 @@ def _responses(state: SearchState) -> dict[str, str]:
 
 
 def _cells(state: SearchState) -> tuple[Cell, ...]:
+    """每类作用下的候选。其中有文字主张的，整类按文字主张计。"""
     cells = {(key, effect.id): Cell(key, effect.id, effect.text) for key, known in state.effects.items() for effect in known}
     for name, item in sorted(state.features.items()):
         verdict = state.verdicts.get(name)
@@ -97,7 +103,8 @@ def _cells(state: SearchState) -> tuple[Cell, ...]:
         for relation, trait in item.traits.items():
             if trait.effect not in (UNKNOWN, ABSENT):
                 cell = cells.get((relation, trait.effect)) or Cell(relation, trait.effect, trait.text)
-                cells[relation, trait.effect] = replace(cell, level=trait.level, **{group: (*getattr(cell, group), name)})
+                cells[relation, trait.effect] = replace(
+                    cell, level=weakest(cell.level, trait.level), **{group: (*getattr(cell, group), name)})
     return tuple(cell for _, cell in sorted(cells.items()))
 
 
@@ -122,7 +129,7 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
 def _aligned(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
     """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
 
-    按证据级别分开。只有 confirmed 才是跨任务趋同，claimed 只提示待取证。
+    至少两项任务都确证才是跨任务趋同，只列确证的候选。不足两项的归入 claimed，只提示待取证。
     """
     groups: dict[tuple[str, str], list] = {}
     for name, item in sorted(state.features.items()):
@@ -132,12 +139,15 @@ def _aligned(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[C
                 groups.setdefault((relation, item.traits[relation].effect), []).append(item)
     found = {"confirmed": (), "claimed": ()}
     for (relation, effect), members in sorted(groups.items()):
-        tasks = sorted({item.task_id for item in members})
-        if len(tasks) > 1:
-            shared = set.intersection(*(set(state.tasks[key].keeps) for key in tasks))
-            found[members[0].traits[relation].level] += (Convergence(
-                relation, effect, tuple(tasks), tuple(item.candidate for item in members), tuple(sorted(shared)),
-            ),)
+        sure = [item for item in members if item.traits[relation].level == "confirmed"]
+        for level, items in (("confirmed", sure), ("claimed", members)):
+            tasks = sorted({item.task_id for item in items})
+            if len(tasks) > 1:
+                shared = set.intersection(*(set(state.tasks[key].keeps) for key in tasks))
+                found[level] += (Convergence(
+                    relation, effect, tuple(tasks), tuple(item.candidate for item in items), tuple(sorted(shared)),
+                ),)
+                break
     return found
 
 
@@ -180,7 +190,7 @@ def _actions(state: SearchState, responses, cells, aligned):
 
     for item in aligned["claimed"]:
         yield Action("keep", f"{item.relation}={item.effect}", (
-            "几项不同任务的文字主张同向，未经画面确证，不算跨任务趋同，也不作合并或改派的依据"), "evidence", item.candidates)
+            "几项不同任务看来同向，但确证的不足两项，不算跨任务趋同，也不作合并或改派的依据"), "evidence", item.candidates)
     for item in aligned["confirmed"]:
         source = f"它们共同沿用 {'、'.join(item.shared_defaults)}，先查这些前提的来源" if item.shared_defaults else "没有共同沿用的默认前提"
         yield Action("keep", f"{item.relation}={item.effect}", f"几项不同任务确证同向。{source}。预先规划模式不改派，同向的方案可作变体保留", None, item.candidates)
@@ -192,5 +202,5 @@ def _actions(state: SearchState, responses, cells, aligned):
             missing = [f"{cell.relation}={cell.effect}" for cell in cells if not cell.qualified]
             rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
-                rest += "，其中凭画面才能确证的只有文字主张"
+                rest += "，其中有的只有文字主张，没有都确证"
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")

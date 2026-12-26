@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import itertools
 
-from cie.matrix import Unsupported, normalize
+from cie.matrix import Unsupported, frozen
 from cie.questions import Answers
 from cie.tasks import propose, task_matches
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.search import (
-    Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected,
+    Judgment, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -19,11 +19,11 @@ MOST_CANDIDATES = 16
 def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     """返回 TaskPlan、缺口或所需判断。resources 是各项资源的可用余量，calls 为执行次数。"""
     try:
-        spec, matrix = parse(SearchSpec, spec), parse(Matrix, matrix)
+        spec = parse(SearchSpec, spec)
         resources = parse(dict[str, int], resources, "资源快照")
         judgments = parse(tuple[Judgment, ...], judgments, "判断")
-        rules = normalize(matrix)
-        _check(spec, matrix, rules, state)
+        rules = frozen(matrix, spec.matrix_ref)
+        _check(spec, rules, state)
         answers = Answers(spec, judgments)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
@@ -60,9 +60,7 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     ), used=answers.used)
 
 
-def _check(spec, matrix, rules, state) -> None:
-    if spec.matrix_ref != digest(matrix):
-        raise ContractError("矩阵与 SearchSpec 绑定的版本不一致")
+def _check(spec, rules, state) -> None:
     if state:
         raise Unsupported("按已有搜索状态规划随接续在 I3 接入，本版只接受空状态")
     if spec.discovery:
