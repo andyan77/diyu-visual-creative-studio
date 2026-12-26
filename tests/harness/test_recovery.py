@@ -219,7 +219,7 @@ class RedoTest(HarnessCase):
     def test_gap_of_an_undelivered_task_is_not_patched(self):
         harness = self.open(faults={"标题": "truncate"})
         first = harness.submit(task())
-        self.assertEqual(harness.submit(task(), again(first, "fill_gap"))["status"], "CONFLICT")
+        self.assertIn("送达不符", harness.submit(task(), again(first, "fill_gap"))["reason"])
 
     def test_each_request_is_followed_once_and_in_place(self):
         harness = self.open()
