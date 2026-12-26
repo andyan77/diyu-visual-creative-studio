@@ -1,6 +1,7 @@
 """H04、H06～H09：回执异常、部分返回、中断恢复与再执行。"""
 
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -164,6 +165,34 @@ class RecoveryTest(HarnessCase):
                 aside.rename(ledger)
                 self.assertEqual(harness.resume(name)["positions"][0]["running"], [])
                 self.assertEqual(self.received(), before)
+
+    def test_rebuilt_ledger_neither_resends_nor_confirms_a_stop(self):
+        """账本被移走后，同一运行还有未发项：恢复一次就会自动重建账本。查无此请求只能算结果不明，
+        再恢复不重发，撤权也不说已停止。到截止照常停位，账本接回后仍能核实。"""
+        harness = self.open(faults={"标题": "lost"}, limits={"calls": 5, "fee": 9})
+        first = harness.submit(task(cost={"fee": 4}))["request"]["request_id"]
+        with mock.patch.object(harness, "_dispatch", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            harness.submit(task("t2", "把正文改短"))
+        ledger, aside = self.home / "controlled", self.home / "aside"
+        ledger.rename(aside)
+
+        self.assertEqual(harness.resume("r1")["positions"][1]["state"], "received")
+        again = harness.resume("r1")
+        self.assertEqual((again["positions"][0]["state"], again["positions"][0]["requests"][0]["attempts"]), ("unknown", 1))
+        self.assertEqual([entry["received"] for entry in self.executor.ledger().values()], [["把正文改短"]])
+
+        revoked = harness.revoke("r1", "me", "停止")["positions"][0]
+        self.assertEqual((revoked["running"], revoked["requests"][0]["note"]), ([first], "已撤权，执行端未确认停止"))
+        self.assertEqual(harness.resume("r1")["positions"][0]["running"], [first])
+        self.clock.now += 60
+        stopped = harness.resume("r1")
+        self.assertEqual((stopped["positions"][0]["state"], stopped["balance"]), ("unresolved", {"calls": 3, "fee": 5}))
+
+        shutil.rmtree(ledger)
+        aside.rename(ledger)
+        found = harness.resume("r1")["positions"][0]
+        self.assertEqual((found["state"], found["running"], self.received()), ("unresolved", [], 1))
+        self.assertIsNotNone(found["requests"][0]["raw_ref"])
 
     def test_empty_return_is_kept_and_closed(self):
         """执行端确认完成但内容为空：原返照存，如实记缺项，结清费用，不再占并发。"""

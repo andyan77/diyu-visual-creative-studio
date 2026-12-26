@@ -167,6 +167,9 @@ def owner_project(home: Path, operator: str, run_id: str) -> str | None:
         return None
     db = sqlite3.connect(path, timeout=30)
     try:
+        # 建表和写版本号在同一事务内，版本号为 0 就是还没建成，自然没有任何运行。
+        if not db.execute("PRAGMA user_version").fetchone()[0]:
+            return None
         row = db.execute("SELECT project FROM runs WHERE run_id = ? AND operator = ?", (run_id, operator)).fetchone()
     finally:
         db.close()

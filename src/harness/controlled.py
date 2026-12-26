@@ -128,10 +128,11 @@ class ControlledExecutor:
     def lookup(self, request_id: str) -> Receipt | None:
         with self._locked():
             entry = self._load(request_id)
+        # 账本可能是移走后重建的，查无此请求不能证明没有受理过。
+        if not entry["received"]:
+            return None
         if entry["cancelled"]:
             return Receipt("cancelled", reason="模拟：已取消")
-        if not entry["received"]:
-            return Receipt("not_accepted", reason="模拟：查无此请求")
         if entry["hidden"] or not entry["receipt"]:
             return None
         return parse(Receipt, entry["receipt"])
@@ -141,6 +142,7 @@ class ControlledExecutor:
             entry = self._load(request_id)
             if entry["receipt"] or entry["hidden"]:
                 return False
+            # 没有收到过的也先记下取消，之后才到达就不收，由发送的一方带回结论。此刻不能说已停止。
             entry["cancelled"] = True
             self._save(request_id, entry)
-            return True
+            return bool(entry["received"])

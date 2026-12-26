@@ -69,7 +69,8 @@ def work(options: argparse.Namespace) -> dict:
     else:
         project = owner_project(home, options.operator, options.run)
         if project is None:
-            return {"status": "NOT_FOUND", "reasons": [f"没有找到运行 {options.run}"]}
+            reason = f"没有找到运行 {options.run}。如果它在登记完成前就中断了，请用原来的输入重新执行 run"
+            return {"status": "NOT_FOUND", "reasons": [reason]}
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     harness = Harness(home, options.operator, project, ControlledExecutor(home / "controlled", dict(options.fault)))
     studio = Studio(harness)

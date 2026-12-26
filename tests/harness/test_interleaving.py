@@ -45,11 +45,12 @@ class RevokeTest(HarnessCase):
         self.assertEqual(harness.submit(task("t2"))["status"], "DENIED")
 
     def test_cancelled_before_arrival_is_never_accepted(self):
+        """没有收到过的请求：取消和查询都不能说已停止，但之后到达也不收下，由发送的一方带回结论。"""
         self.open(executor=(executor := ControlledExecutor(self.home / "controlled")))
         executor.send(Outbound("R-0", "标题", ReturnContract(1, ("title",))), 1, nullcontext)
-        self.assertTrue(executor.cancel("R-1"))
+        self.assertEqual((executor.cancel("R-1"), executor.lookup("R-1")), (False, None))
         receipt = executor.send(Outbound("R-1", "标题", ReturnContract(1, ("title",))), 1, lambda: self.fail("不应收下"))
-        self.assertEqual((receipt.outcome, executor.lookup("R-1").outcome), ("cancelled", "cancelled"))
+        self.assertEqual((receipt.outcome, executor.lookup("R-1")), ("cancelled", None))
         self.assertEqual(self.received(), 1)
 
 

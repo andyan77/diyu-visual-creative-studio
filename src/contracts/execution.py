@@ -136,7 +136,7 @@ class Executor(Protocol):
         """
 
     def lookup(self, request_id: str) -> Receipt | None:
-        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""
+        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted。查无记录不等于未受理，返回 None。"""
 
     def cancel(self, request_id: str) -> bool:
-        """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。"""
+        """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。没有该请求的记录时不能返回 True。"""

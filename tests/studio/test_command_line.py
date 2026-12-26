@@ -53,6 +53,19 @@ class CommandLineTest(unittest.TestCase):
         received = [json.loads(p.read_text(encoding="utf-8"))["received"] for p in (self.home / "controlled").glob("R-*.json")]
         self.assertEqual([len(item) for item in received], [1, 1])
 
+    def test_interrupted_before_the_run_is_registered(self):
+        """建库途中或登记运行之前就中断：各命令都按约定返回 JSON，并提示重新执行 run，照做即可完成。"""
+        self.home.mkdir()
+        for moment in ("刚建文件", "建好表"):
+            with self.subTest(moment):
+                (self.home / "harness.sqlite3").touch()
+                for options in (["query"], ["resume"], ["revoke", "--basis", "停"]):
+                    code, answer = self.studio(options[0], "--run", "t1", *options[1:])
+                    self.assertEqual((code, answer["status"]), (1, "NOT_FOUND"))
+                    self.assertIn("重新执行 run", answer["reasons"][0])
+                self.studio("plan", "--run", "other", *self.inputs("two-chances"))
+        self.assertEqual(self.studio("run", "--run", "t1", *self.inputs("two-chances"))[0], 0)
+
     def test_query_and_revoke_do_not_depend_on_the_executor(self):
         """执行端账本只读、损坏或被占用时：查询照常，撤权照样登记，恢复后不再派发。"""
         ledger, aside = self.home / "controlled", self.home / "aside"
