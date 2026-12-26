@@ -7,10 +7,11 @@ import sys
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
-from support import CRASH, Gate, HarnessCase, task
+from support import CRASH, Gate, HarnessCase, grant, task
 
-from contracts.execution import Receipt
+from contracts.execution import Capabilities, Receipt
 
 def again(done, reason):
     return {"predecessor": done["request"]["request_id"], "reason": reason}
@@ -105,6 +106,33 @@ class RecoveryTest(HarnessCase):
         done = harness.resume("r1", first["request"]["request_id"])
         self.assertEqual((done["request"]["state"], done["request"]["attempts"]), ("received", 2))
         self.assertEqual((self.received(), done["balance"]), (1, {"calls": 3}))
+
+    def test_recovery_needs_the_executor_named_in_the_task(self):
+        """换了执行端来恢复：不向它查询、取消或发送，原请求保持原状，接回原执行端后照常恢复。"""
+        for fault, state in (("blind", "unresolved"), ("lost", "unknown"), ("reject", "not_accepted")):
+            with self.subTest(fault):
+                mine = {"run_id": fault, "grant_id": fault}
+                harness = self.attach(faults={"标题": fault})
+                harness.open_run(fault, "standalone", grant(id=fault, reconcile_s=0 if fault == "blind" else 60))
+                first = harness.submit(task(**mine))["request"]["request_id"]
+                if fault == "blind":
+                    harness.resume(fault)
+                before = harness.query(fault)
+                self.assertEqual(before["positions"][0]["state"], state)
+
+                other = mock.Mock(capabilities=Capabilities(True, True, True))
+                other.name = "another"
+                stranger = self.attach(executor=other)
+                refused = stranger.resume(fault)["refused"]
+                self.assertEqual([(r["request_id"], r["status"]) for r in refused], [(first, "UNSUPPORTED")])
+                decision = {"choice": "reexecute", "by": "me", "basis": "再来"}
+                self.assertEqual(stranger.resume(fault, first, decision)["status"], "UNSUPPORTED")
+                self.assertEqual(harness.query(fault), before)
+                if fault == "blind":
+                    self.assertEqual(stranger.revoke(fault, "me", "停止")["positions"][0]["running"], [first])
+                else:
+                    self.assertTrue(harness.resume(fault)["positions"][0]["complete"])
+                self.assertEqual(other.method_calls, [])
 
     def test_replaced_request_is_not_retried(self):
         """未受理后用户决定换新请求再执行：旧请求不再被恢复捡起重发。"""

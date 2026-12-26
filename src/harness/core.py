@@ -191,7 +191,6 @@ class Harness:
         task = parse(ExecutionTask, task)
         again = None if again is None else parse(Reexecution, again)
         run = self._run(task.run_id)
-        self._bind(run, task)
         with self._leading(task.run_id) as leading:
             return self._execute(run, task, again, None, leading)
 
@@ -339,6 +338,9 @@ class Harness:
         if task.slot not in {f"s{i}" for i in range(1, outputs + 1)}:
             raise Refused("INVALID_INPUT", f"输出位置 {task.slot} 超出该行的 {outputs} 份上限")
 
+    def _executor_of(self, row) -> str:
+        return loads(self.store.fetch(row["task_ref"]))["executor"]
+
     def _authorize(self, db, run, position: str) -> None:
         """H02：撤权优先于一切快照，授权到期即失效。"""
         revoked = db.execute(
@@ -385,6 +387,7 @@ class Harness:
     def _execute(
         self, run, task: ExecutionTask, again: Reexecution | None, decision: Decision | None, leading: bool = True
     ) -> dict:
+        self._bind(run, task)
         text = assemble(task)
         task_ref, sent_ref = self.store.keep(canonical(task)), self.store.keep(text)
         place = f"{task.source.batch}/{task.source.opportunity}" if task.source else task.task_id
@@ -538,8 +541,11 @@ class Harness:
         if not self.executor.capabilities.cancel:
             return False
         with self.store.write() as db:
-            if not self._row(db, request_id)["running"]:
+            row = self._row(db, request_id)
+            if not row["running"]:
                 return True
+            if self._executor_of(row) != self.executor.name:
+                return False
             db.execute("UPDATE requests SET stopping = 1 WHERE request_id = ?", (request_id,))
         try:
             stopped = self.executor.cancel(request_id)
@@ -572,7 +578,7 @@ class Harness:
 
     def _receive(self, request_id: str, receipt: Receipt) -> None:
         """先存原返再拆分和结算。停位或放弃之后才到的，只留证据并更正费用。"""
-        receipt = parse(Receipt, dump(receipt))
+        receipt = parse(Receipt, receipt)
         raw_ref = None if receipt.raw is None else self.store.keep(receipt.raw)
         with self.store.write() as db:
             row = self._row(db, request_id)
@@ -624,6 +630,10 @@ class Harness:
         """
         with self._turn(request_id):
             row = self._rows(run, request_id)[0]
+            if row["running"] or row["state"] == "not_accepted":
+                wanted = self._executor_of(row)
+                if wanted != self.executor.name:
+                    raise Refused("UNSUPPORTED", f"该请求指定执行端 {wanted}，当前接入的是 {self.executor.name}，未作任何处理")
             sending = request_id in self._sending
             if row["running"] and row["state"] != "reserved":
                 if not sending:

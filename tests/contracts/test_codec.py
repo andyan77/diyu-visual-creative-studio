@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from contracts.codec import ContractError, digest, dump, parse
 from contracts.execution import Grant
@@ -29,6 +30,19 @@ class CodecTest(unittest.TestCase):
             "Commission.fixed[0] 缺少字段：text": {**COMMISSION, "fixed": [{"id": "logo"}]},
         }
         for message, data in bad.items():
+            with self.subTest(message), self.assertRaises(ContractError) as caught:
+                parse(Commission, data)
+            self.assertIn(message, str(caught.exception))
+
+    def test_objects_are_checked_like_json(self):
+        """直接传入已构造的对象，与传 JSON 走同一套校验，嵌套的也不例外。"""
+        good = parse(Commission, COMMISSION)
+        self.assertEqual(parse(Commission, good), good)
+        for message, data in {
+            "Commission.seed 应为非负整数": replace(good, seed=-1),
+            "Commission.fixed[0].text 应为非空文本": replace(good, fixed=(replace(good.fixed[0], text=" "),)),
+            "Commission.fixed[0].id 应为非空文本": {**COMMISSION, "fixed": [replace(good.fixed[0], id="")]},
+        }.items():
             with self.subTest(message), self.assertRaises(ContractError) as caught:
                 parse(Commission, data)
             self.assertIn(message, str(caught.exception))

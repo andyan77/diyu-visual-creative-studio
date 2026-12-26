@@ -122,6 +122,8 @@ class Capabilities:
 
 
 class Executor(Protocol):
+    """name 是执行端的固定身份，不同的执行端不得同名。请求只会找任务指定的那一个。"""
+
     name: str
     capabilities: Capabilities
 

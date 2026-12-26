@@ -2,10 +2,13 @@
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from unittest import mock
 
 from support import Gate, HarnessCase, grant, task
 
+from contracts.codec import parse
+from contracts.execution import ExecutionTask
 from harness import Harness, Refused
 
 
@@ -204,6 +207,15 @@ class OnceTest(HarnessCase):
         harness = self.open()
         done = harness.submit(task(cost={"image": 1}))
         self.assertEqual((done["status"], done["reason"]), ("LIMIT", "余量不足：image 需要 1，可用 0"))
+
+    def test_objects_cannot_bypass_the_limits(self):
+        """直接传任务对象：负费用在记账之前就被拒，不会多出额度。"""
+        harness = self.open(limits={"calls": 5, "fee": 0})
+        credit = replace(parse(ExecutionTask, task()), cost={"fee": -10})
+        self.assertEqual(harness.submit(credit)["status"], "INVALID_INPUT")
+        self.assertEqual((harness.balance("r1"), harness.query("r1")["positions"]), ({"calls": 5, "fee": 0}, []))
+        self.assertEqual(harness.submit(task("t2", cost={"fee": 10}))["status"], "LIMIT")
+        self.assertEqual(self.received(), 0)
 
     def test_concurrency_is_a_hard_limit(self):
         gate = Gate()

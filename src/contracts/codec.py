@@ -39,7 +39,7 @@ def digest(value) -> str:
 
 
 def parse(kind, data, path: str = ""):
-    """按类型声明读取 data。整数一律非负，文本一律非空。"""
+    """按类型声明读取 data。整数一律非负，文本一律非空。已构造的对象与 JSON 走同一套校验。"""
     where = path or getattr(kind, "__name__", "输入")
     origin, args = typing.get_origin(kind), typing.get_args(kind)
     if origin in (typing.Union, types.UnionType):
@@ -60,7 +60,7 @@ def parse(kind, data, path: str = ""):
         return {parse(str, k, f"{where} 的键"): parse(args[1], v, f"{where}.{k}") for k, v in data.items()}
     if dataclasses.is_dataclass(kind):
         if isinstance(data, kind):
-            return data
+            data = {f.name: getattr(data, f.name) for f in dataclasses.fields(kind)}
         if not isinstance(data, dict):
             raise ContractError(f"{where} 应为键值对象")
         hints, fields = typing.get_type_hints(kind), dataclasses.fields(kind)
