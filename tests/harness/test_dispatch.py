@@ -10,6 +10,7 @@ from support import Gate, HarnessCase, grant, task
 from contracts.codec import parse
 from contracts.execution import ExecutionTask
 from harness import Harness, Refused
+from harness.controlled import ControlledExecutor
 
 
 class BindingTest(HarnessCase):
@@ -207,6 +208,21 @@ class OnceTest(HarnessCase):
         harness = self.open()
         done = harness.submit(task(cost={"image": 1}))
         self.assertEqual((done["status"], done["reason"]), ("LIMIT", "余量不足：image 需要 1，可用 0"))
+
+    def test_unavailable_executor_takes_nothing_and_blocks_nothing(self):
+        """执行端读不到身份：新任务不登记、不占额度；已有记录、查询和撤权照常。"""
+        harness = self.open(faults={"标题": "blind"})
+        first = harness.submit(task())["request"]["request_id"]
+        (self.home / "file").write_text("不是目录", encoding="utf-8")
+        cut_off = self.attach(executor=ControlledExecutor(self.home / "file"))
+        before = cut_off.query("r1")
+        refused = cut_off.submit(task("t2"))
+        self.assertEqual((refused["status"], "执行端" in refused["reason"]), ("UNSUPPORTED", True))
+        self.assertEqual([r["status"] for r in cut_off.resume("r1")["refused"]], ["UNSUPPORTED"])
+        self.assertEqual(cut_off.query("r1"), before)
+        self.assertEqual(cut_off.submit(task())["request"]["request_id"], first)
+        self.assertEqual(cut_off.revoke("r1", "me", "停止")["positions"][0]["running"], [first])
+        self.assertEqual(harness.submit(task("t2"))["status"], "DENIED")
 
     def test_objects_cannot_bypass_the_limits(self):
         """直接传任务对象：负费用在记账之前就被拒，不会多出额度。"""

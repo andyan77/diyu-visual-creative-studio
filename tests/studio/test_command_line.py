@@ -1,10 +1,12 @@
 """从命令行入口走一遍使用者会做的事。每条命令都是独立进程，相当于每次都重启。"""
 
+import fcntl
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from support import CASES
@@ -21,7 +23,7 @@ class CommandLineTest(unittest.TestCase):
     def studio(self, *options, home=None):
         done = subprocess.run(
             [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(home or self.home), *options],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=30,
         )
         return done.returncode, json.loads(done.stdout) if done.stdout else done.stderr
 
@@ -50,6 +52,60 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual((code, done["complete"], done["balance"]), (0, True, {"calls": 2, "fee": 2}))
         received = [json.loads(p.read_text(encoding="utf-8"))["received"] for p in (self.home / "controlled").glob("R-*.json")]
         self.assertEqual([len(item) for item in received], [1, 1])
+
+    def test_query_and_revoke_do_not_depend_on_the_executor(self):
+        """执行端账本只读、损坏或被占用时：查询照常，撤权照样登记，恢复后不再派发。"""
+        ledger, aside = self.home / "controlled", self.home / "aside"
+
+        @contextmanager
+        def read_only():
+            ledger.chmod(0o500)
+            for path in ledger.iterdir():
+                path.chmod(0o400)
+            try:
+                yield
+            finally:
+                ledger.chmod(0o700)
+                for path in ledger.iterdir():
+                    path.chmod(0o600)
+
+        @contextmanager
+        def broken():
+            ledger.rename(aside)
+            ledger.write_text("不是目录", encoding="utf-8")
+            try:
+                yield
+            finally:
+                ledger.unlink()
+                aside.rename(ledger)
+
+        @contextmanager
+        def busy():
+            with open(ledger / ".lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+
+        grant = json.loads((CASES / "two-chances" / "grant.json").read_text(encoding="utf-8"))
+        for fault in (read_only, broken, busy):
+            name = fault.__name__
+            with self.subTest(name):
+                chosen = self.home.parent / f"{name}.json"
+                chosen.write_text(json.dumps({**grant, "id": name}), encoding="utf-8")
+                inputs = [*self.inputs("two-chances")[:4], "--grant", str(chosen)]
+                planned, stuck = f"{name}-planned", f"{name}-stuck"
+                self.studio("--fault", "袖口=blind", "run", "--run", stuck, *inputs)
+                self.studio("plan", "--run", planned, *inputs)
+                before = len(list(ledger.glob("R-*.json")))
+                with fault():
+                    self.assertEqual([self.studio("query", "--run", run)[0] for run in (planned, stuck)], [0, 0])
+                    code, revoked = self.studio("revoke", "--run", planned, "--basis", "停")
+                    self.assertEqual((code, len(revoked["revoked"])), (0, 1))
+                    if fault is not busy:
+                        code, revoked = self.studio("revoke", "--run", stuck, "--basis", "停")
+                        self.assertEqual((code, [p["note"] for p in revoked["positions"] if p["running"]]), (0, ["已撤权，执行端未确认停止"]))
+                code, after = self.studio("resume", "--run", planned)
+                self.assertEqual((code, {item["status"] for item in after["refused"]}), (1, {"DENIED"}))
+                self.assertEqual(len(list(ledger.glob("R-*.json"))), before)
 
     def test_revoke_and_mistakes_are_answered_plainly(self):
         self.studio("plan", "--run", "t1", *self.inputs("two-chances"))

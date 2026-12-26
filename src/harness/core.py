@@ -338,6 +338,13 @@ class Harness:
         if task.slot not in {f"s{i}" for i in range(1, outputs + 1)}:
             raise Refused("INVALID_INPUT", f"输出位置 {task.slot} 超出该行的 {outputs} 份上限")
 
+    def _identity(self) -> str:
+        """当前执行端的身份。可能读盘或等待，不在数据库事务内调用。"""
+        try:
+            return self.executor.identity
+        except Exception as error:
+            raise Refused("UNSUPPORTED", f"执行端当前不可用，未作任何处理：{error}")
+
     def _authorize(self, db, run, position: str) -> None:
         """H02：撤权优先于一切快照，授权到期即失效。"""
         revoked = db.execute(
@@ -393,6 +400,9 @@ class Harness:
         request_id = "R-" + digest([self.project, task.run_id, position, predecessor])[:24]
         need = {"calls": 1, **task.cost}
         with self._turn(request_id):
+            with self.store.read() as db:
+                known = self._row(db, request_id)
+            identity = None if known else self._identity()
             with self.store.write() as db:
                 old = self._row(db, request_id)
                 if old and old["task_ref"] != task_ref:
@@ -408,7 +418,7 @@ class Harness:
                         "INSERT INTO requests (request_id, run_id, position, predecessor, reason, task_ref, sent_ref,"
                         " executor, state, need, hold) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
                         (request_id, run["run_id"], position, predecessor, again and again.reason, task_ref, sent_ref,
-                         self.executor.identity, canonical(need), canonical(need)),
+                         identity, canonical(need), canonical(need)),
                     )
                     if decision:
                         event(db, run["run_id"], predecessor, "decision", decision, self.clock())
@@ -537,11 +547,15 @@ class Harness:
         """
         if not self.executor.capabilities.cancel:
             return False
+        try:
+            identity = self._identity()
+        except Refused:
+            return False
         with self.store.write() as db:
             row = self._row(db, request_id)
             if not row["running"]:
                 return True
-            if row["executor"] != self.executor.identity:
+            if row["executor"] != identity:
                 return False
             db.execute("UPDATE requests SET stopping = 1 WHERE request_id = ?", (request_id,))
         try:
@@ -627,10 +641,10 @@ class Harness:
         """
         with self._turn(request_id):
             row = self._rows(run, request_id)[0]
-            if (row["running"] or row["state"] == "not_accepted") and row["executor"] != self.executor.identity:
-                raise Refused(
-                    "UNSUPPORTED", f"该请求登记在执行端 {row['executor']}，当前接入的是 {self.executor.identity}，未作任何处理"
-                )
+            if row["running"] or row["state"] == "not_accepted":
+                identity = self._identity()
+                if row["executor"] != identity:
+                    raise Refused("UNSUPPORTED", f"该请求登记在执行端 {row['executor']}，当前接入的是 {identity}，未作任何处理")
             sending = request_id in self._sending
             if row["running"] and row["state"] != "reserved":
                 if not sending:

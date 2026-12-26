@@ -35,20 +35,24 @@ class ControlledExecutor:
     capabilities = Capabilities(idempotent=False, lookup=True, cancel=True)
 
     def __init__(self, folder, faults: dict[str, str] | None = None, usage: dict[str, int] | None = None):
+        # 创建时不碰账本：查询和撤权不能因账本不可用而失败。
         self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
         self.faults, self.usage = dict(faults or {}), usage
         unknown = set(self.faults.values()) - set(FAULTS)
         if unknown:
             raise ValueError(f"未知故障：{'、'.join(sorted(unknown))}，可用 {'、'.join(FAULTS)}")
-        # 身份随账本存放：重启后不变，另一份账本必然不同。
+
+    @property
+    def identity(self) -> str:
+        """身份随账本存放：重启后不变，另一份账本必然不同。首次用到时生成，已有的直接读，不加锁。"""
         mark = self.folder / "identity"
-        with self._locked():
-            if not mark.exists():
-                draft = self.folder / f".{uuid.uuid4().hex}"
-                draft.write_text(f"{self.name}-{uuid.uuid4().hex[:12]}", encoding="utf-8")
-                os.replace(draft, mark)
-            self.identity = mark.read_text(encoding="utf-8")
+        if not mark.exists():
+            with self._locked():
+                if not mark.exists():
+                    draft = self.folder / f".{uuid.uuid4().hex}"
+                    draft.write_text(f"{self.name}-{uuid.uuid4().hex[:12]}", encoding="utf-8")
+                    os.replace(draft, mark)
+        return mark.read_text(encoding="utf-8")
 
     def ledger(self) -> dict[str, dict]:
         """请求号 → 收到的全文列表与回执。供验收核对实际收到几次、收到什么。"""
@@ -57,6 +61,7 @@ class ControlledExecutor:
     @contextmanager
     def _locked(self):
         """账本由发送、查询和取消共用，可能来自不同进程。"""
+        self.folder.mkdir(parents=True, exist_ok=True)
         with open(self.folder / ".lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield

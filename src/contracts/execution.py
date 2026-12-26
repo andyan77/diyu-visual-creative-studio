@@ -126,7 +126,7 @@ class Capabilities:
 class Executor(Protocol):
     """name 是任务指定的执行端名称。identity 是受理账本的固定身份，重启不变，不同账本不得相同。
 
-    请求登记后，查询、取消和重试只找登记时的那份账本。
+    请求登记后，查询、取消和重试只找登记时的那份账本。读不到 identity 即视为执行端不可用，抛出异常。
     """
 
     name: str

@@ -1,5 +1,6 @@
 """H04、H06～H09：回执异常、部分返回、中断恢复与再执行。"""
 
+import fcntl
 import json
 import sqlite3
 import subprocess
@@ -154,6 +155,14 @@ class RecoveryTest(HarnessCase):
         second = harness.submit(task("t2", "把正文改短"))["request"]["request_id"]
         self.assertEqual(stranger.revoke("r1", "me", "停止", second)["positions"][1]["running"], [second])
         self.assertEqual((wrong.ledger(), len(harness.query("r1", first)["request"]["raw"]) > 0), ({}, True))
+
+    def test_ledger_identity_survives_restart_and_is_read_without_waiting(self):
+        ledger = self.home / "controlled"
+        first = ControlledExecutor(ledger).identity
+        self.assertNotEqual(first, ControlledExecutor(self.home / "wrong").identity)
+        with ThreadPoolExecutor() as pool, open(ledger / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(pool.submit(lambda: ControlledExecutor(ledger).identity).result(timeout=2), first)
 
     def test_empty_return_is_kept_and_closed(self):
         """执行端确认完成但内容为空：原返照存，如实记缺项，结清费用，不再占并发。"""
