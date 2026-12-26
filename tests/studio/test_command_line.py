@@ -1,0 +1,72 @@
+"""从命令行入口走一遍使用者会做的事。每条命令都是独立进程，相当于每次都重启。"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from support import CASES
+
+START = "import json, runpy, sys; sys.path[:0] = json.loads(sys.argv.pop(1)); runpy.run_module('studio', run_name='__main__')"
+
+
+class CommandLineTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name) / "data"
+
+    def studio(self, *options, home=None):
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(home or self.home), *options],
+            capture_output=True, text=True, timeout=60,
+        )
+        return done.returncode, json.loads(done.stdout) if done.stdout else done.stderr
+
+    def inputs(self, case):
+        return [item for name in ("commission", "matrix", "grant") for item in (f"--{name}", str(CASES / case / f"{name}.json"))]
+
+    def test_plan_judge_run_query(self):
+        case = "four-pick-three"
+        code, first = self.studio("plan", "--run", "f1", *self.inputs(case))
+        self.assertEqual((code, first["status"]), (1, "NEEDS"))
+        judged = ["--judgments", str(CASES / case / "judgments.json")]
+        code, planned = self.studio("plan", "--run", "f1", *self.inputs(case), *judged)
+        self.assertEqual((code, planned["positions"]), (0, []))
+        code, done = self.studio("resume", "--run", "f1")
+        self.assertEqual((code, done["complete"], done["plan"]), (0, True, planned["plan"]))
+        code, seen = self.studio("query", "--run", "f1")
+        self.assertEqual((code, seen), (0, done))
+        request = seen["positions"][0]["request_id"]
+        code, detail = self.studio("query", "--run", "f1", "--request", request)
+        self.assertIn("本任务开放", detail["request"]["sent_text"])
+
+    def test_interrupted_run_is_recovered_by_run_id(self):
+        code, _ = self.studio("--fault", "袖口=crash", "run", "--run", "t1", *self.inputs("two-chances"))
+        self.assertEqual(code, 9)
+        code, done = self.studio("resume", "--run", "t1")
+        self.assertEqual((code, done["complete"], done["balance"]), (0, True, {"calls": 2, "fee": 2}))
+        received = [json.loads(p.read_text(encoding="utf-8"))["received"] for p in (self.home / "controlled").glob("R-*.json")]
+        self.assertEqual([len(item) for item in received], [1, 1])
+
+    def test_revoke_and_mistakes_are_answered_plainly(self):
+        self.studio("plan", "--run", "t1", *self.inputs("two-chances"))
+        self.assertEqual(self.studio("revoke", "--run", "t1", "--basis", "不做了")[0], 0)
+        code, after = self.studio("resume", "--run", "t1")
+        self.assertEqual((code, {item["status"] for item in after["refused"]}), (1, {"DENIED"}))
+        self.assertEqual(self.studio("query", "--run", "nope")[1]["status"], "NOT_FOUND")
+        self.assertEqual((self.home.stat().st_mode & 0o77, self.studio("--fault", "袖口", "query", "--run", "t1")[0]), (0, 2))
+        (self.home / "bad.json").write_text("[]", encoding="utf-8")
+        wrong = self.studio("run", "--run", "t2", *self.inputs("two-chances")[:4], "--grant", str(self.home / "bad.json"))
+        self.assertEqual(wrong[1]["reasons"], ["Grant 应为键值对象"])
+        inside = self.home / "repo"
+        (inside / ".git").mkdir(parents=True)
+        code, refused = self.studio("query", "--run", "t1", home=inside / "data")
+        self.assertEqual((code, refused["status"]), (1, "INVALID_INPUT"))
+        self.assertFalse((inside / "data").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

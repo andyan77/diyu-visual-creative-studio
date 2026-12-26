@@ -16,6 +16,13 @@ from studio.express import FIELDS, express, statements
 from studio.intake import freeze
 
 
+def accepted(answer: dict) -> dict:
+    """Harness 拒绝时原样转达状态和原因。"""
+    if answer["status"] != "OK":
+        raise Refused(answer["status"], answer["reason"])
+    return answer
+
+
 class Studio:
     """ask 是可选的主动询问方式，接收 Question，返回 Judgment。同一问题只会调用一次。"""
 
@@ -43,12 +50,8 @@ class Studio:
     def resume(self, run_id: str, request_id: str | None = None, decision=None) -> dict:
         """只凭运行 ID 恢复：先对账和安全重试，再提交计划中尚未提交的行。"""
         def work():
-            done = self.harness.resume(run_id, request_id, decision)
-            if done["status"] != "OK":
-                raise Refused(done["status"], done["reason"])
-            if request_id:
-                return self._report(run_id, done.get("refused", []))
-            return self._advance(run_id, (), True, done["refused"])
+            refused = accepted(self.harness.resume(run_id, request_id, decision)).get("refused", [])
+            return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused)
         return self._guard(run_id, work)
 
     def redo(self, run_id: str, request_id: str, reason: str) -> dict:
@@ -59,17 +62,13 @@ class Studio:
                 spec, matrix, plan, plan_ref = self._saved(run_id)
                 row = next(r for r in plan.rows if r.opportunity == task.source.opportunity)
                 task = self._task(run_id, spec, matrix, plan, plan_ref, row, task.slot)
-            done = self.harness.submit(task, {"predecessor": request_id, "reason": reason})
-            if done["status"] != "OK":
-                raise Refused(done["status"], done["reason"])
+            accepted(self.harness.submit(task, {"predecessor": request_id, "reason": reason}))
             return self._report(run_id, [])
         return self._guard(run_id, work)
 
     def revoke(self, run_id: str, by: str, basis: str, request_id: str | None = None) -> dict:
         def work():
-            done = self.harness.revoke(run_id, by, basis, request_id)
-            if done["status"] != "OK":
-                raise Refused(done["status"], done["reason"])
+            accepted(self.harness.revoke(run_id, by, basis, request_id))
             return self._report(run_id, [])
         return self._guard(run_id, work)
 
@@ -166,9 +165,7 @@ class Studio:
         ]
 
     def _report(self, run_id: str, refused: list[dict]) -> dict:
-        view = self.harness.query(run_id)
-        if view["status"] != "OK":
-            raise Refused(view["status"], view["reason"])
+        view = accepted(self.harness.query(run_id))
         report = {"status": "OK", "run_id": run_id, "complete": False, "plan": None}
         saved = self.harness.recorded(run_id, "plan").get("plan")
         if saved:

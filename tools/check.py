@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,10 +43,10 @@ DATA_SUFFIXES = {".sqlite3", ".db", ".png", ".jpg", ".jpeg", ".webp", ".psd", ".
 
 BOOT = """
 import json, sys, unittest
-paths, tests = json.loads(sys.argv[1]), sys.argv[2]
+paths, tests, pattern = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
 sys.dont_write_bytecode = True
 sys.path[:0] = paths + [tests]
-result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.discover(tests, top_level_dir=tests))
+result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.discover(tests, pattern, top_level_dir=tests))
 sys.exit(0 if result.wasSuccessful() and result.testsRun else 1)
 """
 
@@ -82,17 +83,16 @@ def build() -> dict[str, str]:
     return digests
 
 
-def run_tests(group: str) -> list[str]:
+def run_tests(group: str, file: str) -> tuple[list[str], int]:
+    """在独立进程中运行一个测试文件，返回失败明细和用例数。各文件互不依赖，由调用方并行启动。"""
     paths = [str(BUILD / f"{package}.zip") for package in GROUPS[group]]
     done = subprocess.run(
-        [sys.executable, "-I", "-c", BOOT, json.dumps(paths), str(TESTS / group)],
+        [sys.executable, "-I", "-c", BOOT, json.dumps(paths), str(TESTS / group), file],
         cwd=BUILD, capture_output=True, text=True, timeout=300,
     )
     summary = done.stderr.strip().splitlines()
-    if done.returncode == 0:
-        print("     " + next(line for line in reversed(summary) if line.startswith("Ran ")))
-        return []
-    return summary or [f"退出码 {done.returncode}"]
+    ran = sum(int(line.split()[1]) for line in summary if re.match(r"Ran \d+ tests? in", line))
+    return ([] if done.returncode == 0 else summary or [f"退出码 {done.returncode}"]), ran
 
 
 def check_public_files() -> list[str]:
@@ -125,8 +125,15 @@ def main() -> int:
     digests = build()
     report("构建产物 " + "、".join(f"{name} {value[:12]}" for name, value in digests.items()), [])
     names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成"}
-    for group in GROUPS:
-        report(names[group], run_tests(group))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        running = {
+            group: [pool.submit(run_tests, group, path.name) for path in sorted((TESTS / group).glob("test_*.py"))]
+            for group in GROUPS
+        }
+        for group, files in running.items():
+            done = [file.result() for file in files]
+            problems = [line for lines, _ in done for line in lines] if done else ["没有测试"]
+            report(f"{names[group]}：{sum(ran for _, ran in done)} 项", problems)
     report("公开仓库检查", check_public_files())
     print("全部通过" if not failed else "未通过：" + "、".join(failed))
     return 1 if failed else 0

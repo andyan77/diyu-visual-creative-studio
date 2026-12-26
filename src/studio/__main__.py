@@ -8,9 +8,18 @@ import os
 import sys
 from pathlib import Path
 
+from contracts.codec import parse
+from contracts.execution import Grant
 from harness import Harness, owner_project
 from harness.controlled import FAULTS, ControlledExecutor
 from studio.app import Studio
+
+
+def fault(text: str) -> tuple[str, str]:
+    fragment, _, kind = text.rpartition("=")
+    if not fragment or kind not in FAULTS:
+        raise argparse.ArgumentTypeError(f"应写成 片段=故障，故障可用 {'、'.join(FAULTS)}")
+    return fragment, kind
 
 
 def arguments() -> argparse.Namespace:
@@ -18,7 +27,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--home", type=Path, help="运行数据目录，须在代码仓库外", default=Path(
         os.environ.get("DIYU_STUDIO_HOME") or Path.home() / ".local/state/diyu-studio"))
     parser.add_argument("--operator", default="local-user", help="操作者，须与授权一致")
-    parser.add_argument("--fault", action="append", default=[], metavar="片段=故障",
+    parser.add_argument("--fault", action="append", type=fault, default=[], metavar="片段=故障",
                         help="让包含该片段的请求出一次模拟故障：" + "、".join(FAULTS))
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("plan", "只规划并保存，不派发"), ("run", "规划并派发，等到完成或超时")):
@@ -56,13 +65,13 @@ def work(options: argparse.Namespace) -> dict:
         return {"status": "INVALID_INPUT", "reasons": ["运行数据目录在代码仓库内，请用 --home 指定仓库外的目录"]}
     starting = options.command in ("plan", "run")
     if starting:
-        project = load(options.grant)["project"]
+        project = parse(Grant, load(options.grant)).project
     else:
         project = owner_project(home, options.operator, options.run)
         if project is None:
             return {"status": "NOT_FOUND", "reasons": [f"没有找到运行 {options.run}"]}
-    faults = dict(item.rsplit("=", 1) for item in options.fault)
-    harness = Harness(home, options.operator, project, ControlledExecutor(home / "controlled", faults))
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    harness = Harness(home, options.operator, project, ControlledExecutor(home / "controlled", dict(options.fault)))
     try:
         studio = Studio(harness)
         if starting:
@@ -87,8 +96,8 @@ def main() -> int:
     options = arguments()
     try:
         result = work(options)
-    except (OSError, ValueError, KeyError) as error:
-        result = {"status": "INVALID_INPUT", "reasons": [f"{type(error).__name__}：{error}"]}
+    except (OSError, ValueError, RuntimeError) as error:
+        result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke") or result["complete"])
     return 0 if finished else 1
