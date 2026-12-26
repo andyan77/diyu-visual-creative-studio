@@ -20,12 +20,18 @@ SRC, BUILD, TESTS = ROOT / "src", ROOT / "build", ROOT / "tests"
 # 每个包允许依赖的本仓库包。CIE 与 Harness 互不依赖。
 ALLOWED = {
     "contracts": set(),
+    "cie": {"contracts"},
+    "harness": {"contracts"},
+    "studio": {"contracts", "cie", "harness"},
 }
 # CIE 是纯计算，不碰文件、网络、数据库、进程和时钟。
 CIE_FORBIDDEN = {"os", "io", "pathlib", "sqlite3", "socket", "subprocess", "urllib", "http", "time", "random", "threading"}
 # 测试组 → 只放进导入路径的产物。
 GROUPS = {
     "contracts": ["contracts"],
+    "cie": ["contracts", "cie"],
+    "harness": ["contracts", "harness"],
+    "studio": ["contracts", "cie", "harness", "studio"],
 }
 PRIVATE = {
     "本机路径": r"/(?:home|Users|mnt)/\w|[A-Z]:\\\\?Users",
