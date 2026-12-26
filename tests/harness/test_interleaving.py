@@ -64,7 +64,7 @@ class OneSessionTest(HarnessCase):
     def test_two_sessions_recover_once(self):
         """登记发出后、到达前中断，多个会话和线程同时恢复：只重发一次，结果照常采用。"""
         self.crash_between()
-        gate = Gate(lookup=True)
+        gate = Gate(lookup=True, identity=ControlledExecutor(self.home / "controlled").identity)
         sessions = [self.attach(executor=gate) for _ in range(3)]
         with ThreadPoolExecutor() as pool:
             running = [pool.submit(session.resume, "r1") for session in sessions for _ in range(2)]

@@ -7,6 +7,8 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from contracts.codec import Verbatim
+
 
 @dataclass(frozen=True)
 class Grant:
@@ -105,11 +107,11 @@ class Receipt:
     """
 
     outcome: Literal["completed", "failed", "not_accepted", "cancelled"]
-    raw: str | None = None
+    raw: Verbatim | None = None
     usage: dict[str, int] | None = None
     metered: dict[str, int] | None = None
-    received_digest: str | None = None
-    reason: str | None = None
+    received_digest: Verbatim | None = None
+    reason: Verbatim | None = None
 
 
 @dataclass(frozen=True)
@@ -122,9 +124,13 @@ class Capabilities:
 
 
 class Executor(Protocol):
-    """name 是执行端的固定身份，不同的执行端不得同名。请求只会找任务指定的那一个。"""
+    """name 是任务指定的执行端名称。identity 是受理账本的固定身份，重启不变，不同账本不得相同。
+
+    请求登记后，查询、取消和重试只找登记时的那份账本。
+    """
 
     name: str
+    identity: str
     capabilities: Capabilities
 
     def send(self, request: Outbound, timeout_s: float, accepting: Callable[[], AbstractContextManager]) -> Receipt:

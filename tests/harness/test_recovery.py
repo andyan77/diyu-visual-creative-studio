@@ -12,6 +12,8 @@ from unittest import mock
 from support import CRASH, Gate, HarnessCase, grant, task
 
 from contracts.execution import Capabilities, Receipt
+from harness.controlled import ControlledExecutor
+
 
 def again(done, reason):
     return {"predecessor": done["request"]["request_id"], "reason": reason}
@@ -121,7 +123,7 @@ class RecoveryTest(HarnessCase):
                 self.assertEqual(before["positions"][0]["state"], state)
 
                 other = mock.Mock(capabilities=Capabilities(True, True, True))
-                other.name = "another"
+                other.name = other.identity = "another"
                 stranger = self.attach(executor=other)
                 refused = stranger.resume(fault)["refused"]
                 self.assertEqual([(r["request_id"], r["status"]) for r in refused], [(first, "UNSUPPORTED")])
@@ -133,6 +135,50 @@ class RecoveryTest(HarnessCase):
                 else:
                     self.assertTrue(harness.resume(fault)["positions"][0]["complete"])
                 self.assertEqual(other.method_calls, [])
+
+    def test_recovery_needs_the_ledger_that_took_the_request(self):
+        """误接另一份同名账本：不据它的“查无此请求”重发，也不在它那里取消；接回原账本取回原结果。"""
+        harness = self.open(faults={"标题": "lost"})
+        first = harness.submit(task())["request"]["request_id"]
+        before, original = harness.query("r1"), self.executor
+        wrong = ControlledExecutor(self.home / "wrong")
+        self.assertEqual(wrong.name, original.name)
+        stranger = self.attach(executor=wrong)
+        self.assertEqual([r["status"] for r in stranger.resume("r1")["refused"]], ["UNSUPPORTED"])
+        self.assertEqual((harness.query("r1"), wrong.ledger()), (before, {}))
+        again = self.attach(executor=ControlledExecutor(self.home / "controlled"))
+        self.assertTrue(again.resume("r1")["positions"][0]["complete"])
+        self.assertEqual(self.received(), 1)
+
+        harness.executor.faults["正文"] = "blind"
+        second = harness.submit(task("t2", "把正文改短"))["request"]["request_id"]
+        self.assertEqual(stranger.revoke("r1", "me", "停止", second)["positions"][1]["running"], [second])
+        self.assertEqual((wrong.ledger(), len(harness.query("r1", first)["request"]["raw"]) > 0), ({}, True))
+
+    def test_empty_return_is_kept_and_closed(self):
+        """执行端确认完成但内容为空：原返照存，如实记缺项，结清费用，不再占并发。"""
+        harness = self.open(faults={"标题": "garbled"})
+        done = harness.submit(task(returns={"items": 1, "fields": []}))
+        self.assertEqual((done["request"]["raw"], done["request"]["state"], done["request"]["running"]), ("", "partial", False))
+        self.assertEqual((done["position"]["complete"], done["request"]["result"]["missing"], done["balance"]), (False, 1, {"calls": 4}))
+
+    def test_receipt_with_blank_notes_is_not_lost(self):
+        """回执的说明或收件摘要为空，不影响结果被采用。"""
+        gate = Gate()
+        harness = self.open(executor=gate)
+        answer = Receipt("completed", '[{"title": "短"}]', reason="", received_digest="")
+        with mock.patch.object(gate, "send", lambda request, timeout_s, accepting: answer):
+            self.assertTrue(harness.submit(task())["position"]["complete"])
+
+    def test_malformed_answer_does_not_break_recovery(self):
+        """查询拿到不合契约的回执：按没查到处理，其他请求照常恢复。"""
+        gate = Gate(cancel=False, lookup=True)
+        harness = self.open(executor=gate)
+        with mock.patch.object(gate, "send", side_effect=ConnectionError("丢失")):
+            harness.submit(task())
+        with mock.patch.object(gate, "lookup", lambda request_id: Receipt("completed", "[]", {"fee": 1.5})):
+            after = harness.resume("r1")
+        self.assertEqual((after["status"], after["positions"][0]["state"]), ("OK", "unknown"))
 
     def test_replaced_request_is_not_retried(self):
         """未受理后用户决定换新请求再执行：旧请求不再被恢复捡起重发。"""

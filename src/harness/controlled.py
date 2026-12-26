@@ -41,6 +41,14 @@ class ControlledExecutor:
         unknown = set(self.faults.values()) - set(FAULTS)
         if unknown:
             raise ValueError(f"未知故障：{'、'.join(sorted(unknown))}，可用 {'、'.join(FAULTS)}")
+        # 身份随账本存放：重启后不变，另一份账本必然不同。
+        mark = self.folder / "identity"
+        with self._locked():
+            if not mark.exists():
+                draft = self.folder / f".{uuid.uuid4().hex}"
+                draft.write_text(f"{self.name}-{uuid.uuid4().hex[:12]}", encoding="utf-8")
+                os.replace(draft, mark)
+            self.identity = mark.read_text(encoding="utf-8")
 
     def ledger(self) -> dict[str, dict]:
         """请求号 → 收到的全文列表与回执。供验收核对实际收到几次、收到什么。"""

@@ -12,6 +12,10 @@ import types
 import typing
 
 
+# 外部给出的原文，照收照存，可以为空。
+Verbatim = typing.NewType("Verbatim", str)
+
+
 class ContractError(ValueError):
     """输入不合契约。"""
 
@@ -76,6 +80,8 @@ def parse(kind, data, path: str = ""):
         return kind(**{k: parse(hints[k], v, f"{where}.{k}") for k, v in data.items()})
     if kind is int and (not isinstance(data, int) or isinstance(data, bool) or data < 0):
         raise ContractError(f"{where} 应为非负整数，实际是 {data!r}")
+    if kind is Verbatim and not isinstance(data, str):
+        raise ContractError(f"{where} 应为文本")
     if kind is str and (not isinstance(data, str) or not data.strip()):
         raise ContractError(f"{where} 应为非空文本")
     return data
