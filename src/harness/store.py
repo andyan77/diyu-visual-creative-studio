@@ -17,7 +17,7 @@ from pathlib import Path
 
 from contracts.codec import canonical, text_digest
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY, project TEXT NOT NULL, operator TEXT NOT NULL, kind TEXT NOT NULL,
@@ -28,7 +28,6 @@ CREATE TABLE records (
 CREATE TABLE requests (
   request_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs, position TEXT NOT NULL,
   predecessor TEXT UNIQUE REFERENCES requests, reason TEXT, task_ref TEXT NOT NULL, sent_ref TEXT NOT NULL,
-  executor TEXT NOT NULL,
   state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
   running INTEGER NOT NULL DEFAULT 1, stopping INTEGER NOT NULL DEFAULT 0,
   need TEXT NOT NULL, hold TEXT NOT NULL, settled TEXT, metered TEXT,
@@ -99,7 +98,7 @@ class Store:
 
         发送方从核权到执行端收下请求期间共用，登记撤权时独占，所以撤权登记之后不再有新的受理。
         执行端迟迟不收时最多等一个单次时长，放行之后也不再准许它收下。
-        已进入受理、但这一步自身跨过时长而执行端又不能取消的，撤权可在它写完前登记。接入这类执行端前须先定处理办法。
+        已进入受理、但这一步自身跨过时长的，撤权可在它写完前登记，受理时刻仍早于撤权。
         """
         file = open(self.locks / f"{text_digest(run_id)}.gate", "w")
         fcntl.flock(file, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)

@@ -124,13 +124,9 @@ class Capabilities:
 
 
 class Executor(Protocol):
-    """name 是任务指定的执行端名称。identity 是受理账本的固定身份，重启不变，不同账本不得相同。
-
-    请求登记后，查询、取消和重试只找登记时的那份账本。读不到 identity 即视为执行端不可用，抛出异常。
-    """
+    """name 是执行端的固定身份，不同的执行端不得同名。请求只会找任务指定的那一个。"""
 
     name: str
-    identity: str
     capabilities: Capabilities
 
     def send(self, request: Outbound, timeout_s: float, accepting: Callable[[], AbstractContextManager]) -> Receipt:
@@ -140,7 +136,7 @@ class Executor(Protocol):
         """
 
     def lookup(self, request_id: str) -> Receipt | None:
-        """按请求号查结果。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""
+        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted，查无记录但可能仍在途时返回 None。"""
 
     def cancel(self, request_id: str) -> bool:
         """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。"""

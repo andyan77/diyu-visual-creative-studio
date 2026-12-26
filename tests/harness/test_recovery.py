@@ -1,6 +1,5 @@
 """H04、H06～H09：回执异常、部分返回、中断恢复与再执行。"""
 
-import fcntl
 import json
 import sqlite3
 import subprocess
@@ -13,7 +12,6 @@ from unittest import mock
 from support import CRASH, Gate, HarnessCase, grant, task
 
 from contracts.execution import Capabilities, Receipt
-from harness.controlled import ControlledExecutor
 
 
 def again(done, reason):
@@ -124,45 +122,48 @@ class RecoveryTest(HarnessCase):
                 self.assertEqual(before["positions"][0]["state"], state)
 
                 other = mock.Mock(capabilities=Capabilities(True, True, True))
-                other.name = other.identity = "another"
+                other.name = "another"
                 stranger = self.attach(executor=other)
                 refused = stranger.resume(fault)["refused"]
                 self.assertEqual([(r["request_id"], r["status"]) for r in refused], [(first, "UNSUPPORTED")])
                 decision = {"choice": "reexecute", "by": "me", "basis": "再来"}
                 self.assertEqual(stranger.resume(fault, first, decision)["status"], "UNSUPPORTED")
                 self.assertEqual(harness.query(fault), before)
+                if fault == "lost":
+                    self.clock.now += 60
+                    self.assertEqual(stranger.resume(fault)["positions"][0]["state"], "unresolved")
+                    given_up = stranger.resume(fault, first, {"choice": "abandon", "by": "me", "basis": "不要了"})
+                    self.assertEqual((given_up["status"], other.method_calls), ("OK", []))
+                    continue
                 if fault == "blind":
                     self.assertEqual(stranger.revoke(fault, "me", "停止")["positions"][0]["running"], [first])
                 else:
                     self.assertTrue(harness.resume(fault)["positions"][0]["complete"])
                 self.assertEqual(other.method_calls, [])
 
-    def test_recovery_needs_the_ledger_that_took_the_request(self):
-        """误接另一份同名账本：不据它的“查无此请求”重发，也不在它那里取消；接回原账本取回原结果。"""
-        harness = self.open(faults={"标题": "lost"})
-        first = harness.submit(task())["request"]["request_id"]
-        before, original = harness.query("r1"), self.executor
-        wrong = ControlledExecutor(self.home / "wrong")
-        self.assertEqual(wrong.name, original.name)
-        stranger = self.attach(executor=wrong)
-        self.assertEqual([r["status"] for r in stranger.resume("r1")["refused"]], ["UNSUPPORTED"])
-        self.assertEqual((harness.query("r1"), wrong.ledger()), (before, {}))
-        again = self.attach(executor=ControlledExecutor(self.home / "controlled"))
-        self.assertTrue(again.resume("r1")["positions"][0]["complete"])
-        self.assertEqual(self.received(), 1)
-
-        harness.executor.faults["正文"] = "blind"
-        second = harness.submit(task("t2", "把正文改短"))["request"]["request_id"]
-        self.assertEqual(stranger.revoke("r1", "me", "停止", second)["positions"][1]["running"], [second])
-        self.assertEqual((wrong.ledger(), len(harness.query("r1", first)["request"]["raw"]) > 0), ({}, True))
-
-    def test_ledger_identity_survives_restart_and_is_read_without_waiting(self):
-        ledger = self.home / "controlled"
-        first = ControlledExecutor(ledger).identity
-        self.assertNotEqual(first, ControlledExecutor(self.home / "wrong").identity)
-        with ThreadPoolExecutor() as pool, open(ledger / ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            self.assertEqual(pool.submit(lambda: ControlledExecutor(ledger).identity).result(timeout=2), first)
+    def test_deadline_and_decision_do_not_need_the_executor(self):
+        """账本失联时：不据空账本重发，到截止照样停位、按上界结算，用户可以放弃，原执行仍占并发。"""
+        ledger, aside = self.home / "controlled", self.home / "aside"
+        for name, lose in (("missing", lambda: None), ("broken", lambda: ledger.write_text("不是目录", encoding="utf-8"))):
+            with self.subTest(name):
+                mine = {"run_id": name, "grant_id": name}
+                harness = self.attach(faults={"标题": "lost"})
+                harness.open_run(name, "standalone", grant(id=name))
+                first = harness.submit(task(**mine))["request"]["request_id"]
+                before = self.received()
+                ledger.rename(aside)
+                lose()
+                self.assertEqual(harness.resume(name)["positions"][0]["state"], "unknown")
+                self.assertEqual(ledger.is_dir(), False)
+                self.clock.now += 60
+                stopped = harness.resume(name)
+                self.assertEqual((stopped["positions"][0]["state"], stopped["balance"]), ("unresolved", {"calls": 4}))
+                done = harness.resume(name, first, {"choice": "abandon", "by": "me", "basis": "不要了"})
+                self.assertEqual((done["request"]["state"], done["request"]["running"]), ("abandoned", True))
+                ledger.unlink(missing_ok=True)
+                aside.rename(ledger)
+                self.assertEqual(harness.resume(name)["positions"][0]["running"], [])
+                self.assertEqual(self.received(), before)
 
     def test_empty_return_is_kept_and_closed(self):
         """执行端确认完成但内容为空：原返照存，如实记缺项，结清费用，不再占并发。"""

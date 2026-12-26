@@ -338,12 +338,9 @@ class Harness:
         if task.slot not in {f"s{i}" for i in range(1, outputs + 1)}:
             raise Refused("INVALID_INPUT", f"输出位置 {task.slot} 超出该行的 {outputs} 份上限")
 
-    def _identity(self) -> str:
-        """当前执行端的身份。可能读盘或等待，不在数据库事务内调用。"""
-        try:
-            return self.executor.identity
-        except Exception as error:
-            raise Refused("UNSUPPORTED", f"执行端当前不可用，未作任何处理：{error}")
+    def _mine(self, row) -> bool:
+        """这笔请求是否由当前接入的执行端负责。"""
+        return loads(self.store.fetch(row["task_ref"]))["executor"] == self.executor.name
 
     def _authorize(self, db, run, position: str) -> None:
         """H02：撤权优先于一切快照，授权到期即失效。"""
@@ -400,9 +397,6 @@ class Harness:
         request_id = "R-" + digest([self.project, task.run_id, position, predecessor])[:24]
         need = {"calls": 1, **task.cost}
         with self._turn(request_id):
-            with self.store.read() as db:
-                known = self._row(db, request_id)
-            identity = None if known else self._identity()
             with self.store.write() as db:
                 old = self._row(db, request_id)
                 if old and old["task_ref"] != task_ref:
@@ -416,9 +410,9 @@ class Harness:
                     self._afford(db, run, need)
                     db.execute(
                         "INSERT INTO requests (request_id, run_id, position, predecessor, reason, task_ref, sent_ref,"
-                        " executor, state, need, hold) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
+                        " state, need, hold) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
                         (request_id, run["run_id"], position, predecessor, again and again.reason, task_ref, sent_ref,
-                         identity, canonical(need), canonical(need)),
+                         canonical(need), canonical(need)),
                     )
                     if decision:
                         event(db, run["run_id"], predecessor, "decision", decision, self.clock())
@@ -517,11 +511,12 @@ class Harness:
             worker = threading.Thread(target=work, daemon=True)
             worker.start()
             worker.join(timeout)
-            if worker.is_alive():
-                if not self._halt(request_id, f"超过 {timeout:g} 秒，执行端已确认停止"):
-                    self._unknown(run, request_id, f"等待超过 {timeout:g} 秒，执行端未确认停止")
-            elif failure:
-                self._unknown(run, request_id, f"没有取得可确认的回执：{failure[0]}")
+        # 闸门已放行：撤权不必等取消的结果。
+        if worker.is_alive():
+            if not self._halt(request_id, f"超过 {timeout:g} 秒，执行端已确认停止"):
+                self._unknown(run, request_id, f"等待超过 {timeout:g} 秒，执行端未确认停止")
+        elif failure:
+            self._unknown(run, request_id, f"没有取得可确认的回执：{failure[0]}")
 
     # ---- 回执、对账与结算 ----
 
@@ -547,15 +542,11 @@ class Harness:
         """
         if not self.executor.capabilities.cancel:
             return False
-        try:
-            identity = self._identity()
-        except Refused:
-            return False
         with self.store.write() as db:
             row = self._row(db, request_id)
             if not row["running"]:
                 return True
-            if row["executor"] != identity:
+            if not self._mine(row):
                 return False
             db.execute("UPDATE requests SET stopping = 1 WHERE request_id = ?", (request_id,))
         try:
@@ -641,22 +632,21 @@ class Harness:
         """
         with self._turn(request_id):
             row = self._rows(run, request_id)[0]
-            if row["running"] or row["state"] == "not_accepted":
-                identity = self._identity()
-                if row["executor"] != identity:
-                    raise Refused("UNSUPPORTED", f"该请求登记在执行端 {row['executor']}，当前接入的是 {identity}，未作任何处理")
+            mine = not (row["running"] or row["state"] == "not_accepted") or self._mine(row)
             sending = request_id in self._sending
             if row["running"] and row["state"] != "reserved":
                 if not sending:
                     self._unknown(run, request_id, "执行进程已中断，没有回执")
-                self._lookup(request_id, sending)
+                if mine:
+                    self._lookup(request_id, sending)
             with self.store.write() as db:
                 row = self._row(db, request_id)
                 ready = row["state"] == "reserved"
                 if row["state"] == "unknown" and self.clock() >= row["reconcile_by"]:
                     self._set(db, row, "unresolved", "到截止仍查不清，按预留上界计费，等用户决定", settled=row["hold"])
                 replaced = db.execute("SELECT 1 FROM requests WHERE predecessor = ?", (request_id,)).fetchone()
-                if row["state"] == "not_accepted" and not replaced:
+                waiting = row["running"] or (row["state"] == "not_accepted" and not replaced)
+                if row["state"] == "not_accepted" and not replaced and mine:
                     self._authorize(db, run, row["position"])
                     if self._sends(db, run, row["position"]) >= MOST_SENDS:
                         raise Refused("LIMIT", f"该位置已执行 {MOST_SENDS} 次，不再自动重试")
@@ -666,6 +656,9 @@ class Harness:
                     hold = canonical({**need, "calls": row["attempts"] + 1})
                     self._set(db, row, "reserved", "确认未受理，沿用原身份重试", hold=hold, running=1)
                     ready = True
+            # 截止停位是本地的事，不依赖执行端。需要执行端的，只找任务指定的那一个。
+            if waiting and not mine:
+                raise Refused("UNSUPPORTED", f"该请求由其他执行端负责，当前接入的是 {self.executor.name}，没有向它查询或发送")
             if ready:
                 self._dispatch(run, request_id)
 

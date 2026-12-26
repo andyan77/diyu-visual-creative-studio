@@ -1,5 +1,6 @@
 """并发、中断、超时、撤权与迟到结果交错时，不重复发送、不超限、不虚报。"""
 
+import fcntl
 import json
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest import mock
 
 from support import CRASH, Gate, HarnessCase, grant, task, until
@@ -45,10 +46,11 @@ class RevokeTest(HarnessCase):
 
     def test_cancelled_before_arrival_is_never_accepted(self):
         self.open(executor=(executor := ControlledExecutor(self.home / "controlled")))
+        executor.send(Outbound("R-0", "标题", ReturnContract(1, ("title",))), 1, nullcontext)
         self.assertTrue(executor.cancel("R-1"))
         receipt = executor.send(Outbound("R-1", "标题", ReturnContract(1, ("title",))), 1, lambda: self.fail("不应收下"))
         self.assertEqual((receipt.outcome, executor.lookup("R-1").outcome), ("cancelled", "cancelled"))
-        self.assertEqual(self.received(), 0)
+        self.assertEqual(self.received(), 1)
 
 
 class OneSessionTest(HarnessCase):
@@ -64,7 +66,7 @@ class OneSessionTest(HarnessCase):
     def test_two_sessions_recover_once(self):
         """登记发出后、到达前中断，多个会话和线程同时恢复：只重发一次，结果照常采用。"""
         self.crash_between()
-        gate = Gate(lookup=True, identity=ControlledExecutor(self.home / "controlled").identity)
+        gate = Gate(lookup=True)
         sessions = [self.attach(executor=gate) for _ in range(3)]
         with ThreadPoolExecutor() as pool:
             running = [pool.submit(session.resume, "r1") for session in sessions for _ in range(2)]
@@ -152,6 +154,23 @@ class HardLimitTest(HarnessCase):
             done = harness.submit(task())
         self.assertEqual((self.received(), done["position"]["items"]), (0, []))
         self.assertEqual((done["request"]["state"], done["request"]["running"], done["balance"]), ("failed", False, {"calls": 4}))
+
+    def test_busy_ledger_holds_neither_the_timeout_nor_the_revocation(self):
+        """账本一直被别的进程占着：到时照样返回，撤权照样登记，放开后也不再收下，未核实停止前仍占并发。"""
+        harness = self.open(request_timeout_s=1, concurrency=1)
+        self.assertTrue(harness.submit(task("t0", "先建好账本"))["position"]["complete"])
+        other = self.attach()
+        with ThreadPoolExecutor() as pool, open(self.home / "controlled" / ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            began = time.monotonic()
+            sending = pool.submit(harness.submit, task())
+            time.sleep(0.3)
+            revoked = pool.submit(other.revoke, "r1", "me", "停止").result(timeout=5)
+            waited = sending.result(timeout=5)["request"]
+            self.assertLess(time.monotonic() - began, 3)
+            self.assertEqual((waited["state"], waited["running"], len(revoked["revoked"])), ("unknown", True, 1))
+        self.assertTrue(until(lambda: not harness.query("r1")["positions"][1]["running"]))
+        self.assertEqual((harness.query("r1")["positions"][1]["state"], self.received()), ("cancelled", 1))
 
     def test_nothing_is_accepted_after_the_wait_is_over(self):
         """执行端不能取消，到时仍没有收下：之后也不准收下，如实结束，不占并发。"""

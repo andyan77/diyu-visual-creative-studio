@@ -41,8 +41,7 @@ class Gate:
 
     name = "controlled"
 
-    def __init__(self, cancel=True, lookup=False, identity="gate"):
-        self.identity = identity
+    def __init__(self, cancel=True, lookup=False):
         self.capabilities = Capabilities(idempotent=False, lookup=lookup, cancel=cancel)
         self.arrived, self.release, self.sent = threading.Event(), threading.Event(), []
 

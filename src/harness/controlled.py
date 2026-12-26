@@ -42,28 +42,28 @@ class ControlledExecutor:
         if unknown:
             raise ValueError(f"未知故障：{'、'.join(sorted(unknown))}，可用 {'、'.join(FAULTS)}")
 
-    @property
-    def identity(self) -> str:
-        """身份随账本存放：重启后不变，另一份账本必然不同。首次用到时生成，已有的直接读，不加锁。"""
-        mark = self.folder / "identity"
-        if not mark.exists():
-            with self._locked():
-                if not mark.exists():
-                    draft = self.folder / f".{uuid.uuid4().hex}"
-                    draft.write_text(f"{self.name}-{uuid.uuid4().hex[:12]}", encoding="utf-8")
-                    os.replace(draft, mark)
-        return mark.read_text(encoding="utf-8")
-
     def ledger(self) -> dict[str, dict]:
         """请求号 → 收到的全文列表与回执。供验收核对实际收到几次、收到什么。"""
         return {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in sorted(self.folder.glob("R-*.json"))}
 
     @contextmanager
-    def _locked(self):
-        """账本由发送、查询和取消共用，可能来自不同进程。"""
-        self.folder.mkdir(parents=True, exist_ok=True)
-        with open(self.folder / ".lock", "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+    def _locked(self, sending: bool = False):
+        """账本由发送、查询和取消共用，可能来自不同进程。
+
+        只有发送可以新建账本：账本不在时，查询和取消不能把“查无此请求”当成未受理。二者也不久等，占用超过半秒即报错。
+        """
+        if sending:
+            self.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.folder / ".lock", "a" if sending else "r+") as lock:
+            end = time.monotonic() + 0.5
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX if sending else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise TimeoutError("账本正被占用")
+                    time.sleep(0.01)
             yield
 
     def _load(self, request_id: str) -> dict:
@@ -84,7 +84,7 @@ class ControlledExecutor:
         return None
 
     def send(self, request: Outbound, timeout_s: float, accepting) -> Receipt:
-        with self._locked():
+        with self._locked(sending=True):
             entry = self._load(request.request_id)
             if entry["cancelled"]:
                 return Receipt("cancelled", reason="模拟：到达前已取消")
@@ -98,7 +98,7 @@ class ControlledExecutor:
                 self._save(request.request_id, entry)
         if fault == "slow":
             time.sleep(timeout_s + 0.3)
-        with self._locked():
+        with self._locked(sending=True):
             entry = self._load(request.request_id)
             if entry["cancelled"]:
                 return Receipt("cancelled", reason="模拟：执行中被取消，未计费")
