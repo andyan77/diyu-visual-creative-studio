@@ -27,6 +27,7 @@ from contracts.execution import (
     Decision, ExecutionTask, Executor, Grant, Outbound, Receipt, Reexecution, ReturnContract,
 )
 from contracts.search import TaskPlan
+from harness.cea import form
 from harness.packing import assemble
 from harness.returns import split
 from harness.store import Store, event, loads
@@ -136,8 +137,8 @@ class Harness:
             db.executemany("INSERT INTO records VALUES (?, 'input', ?, ?)", [(run_id, *item) for item in refs.items()])
             event(db, run_id, None, "run_opened", {"kind": kind, "grant": grant.id, "inputs": refs}, now)
 
-    def record(self, run_id: str, kind: str, key: str, content) -> bool:
-        """保存一份来源记录（问题、判断、计划等）。同一键只写一次。
+    def record(self, run_id: str, kind: str, key: str, content, revise: bool = False) -> bool:
+        """保存一份来源记录（问题、判断、计划等）。同一键只写一次，revise 准许更正，旧内容留在原件和事件里。
 
         本项目内第一次出现这个键时返回 True，据此决定由谁去询问判断。
         """
@@ -149,7 +150,10 @@ class Harness:
                 "SELECT ref FROM records WHERE run_id = ? AND kind = ? AND key = ?", (run_id, kind, key)
             ).fetchone()
             if old and old["ref"] != ref:
-                raise Refused("CONFLICT", f"运行 {run_id} 已登记过不同内容的 {kind}/{key}")
+                if not revise:
+                    raise Refused("CONFLICT", f"运行 {run_id} 已登记过不同内容的 {kind}/{key}")
+                db.execute("UPDATE records SET ref = ? WHERE run_id = ? AND kind = ? AND key = ?", (ref, run_id, kind, key))
+                event(db, run_id, None, "revised", {"kind": kind, "key": key, "ref": ref, "previous": old["ref"]}, self.clock())
             if not old:
                 db.execute("INSERT INTO records VALUES (?, ?, ?, ?)", (run_id, kind, key, ref))
                 event(db, run_id, None, "recorded", {"kind": kind, "key": key, "ref": ref}, self.clock())
@@ -173,6 +177,41 @@ class Harness:
         with self.store.read() as db:
             rows = db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = ?", (run_id, kind)).fetchall()
         return {row["key"]: loads(self.store.fetch(row["ref"])) for row in rows}
+
+    @entry
+    def candidates(self, run_id: str) -> dict:
+        """H10：把目前采用的完整项存成候选版本，连同各位置进展一次返回。不触发任何生成。
+
+        草稿、越限项单列，送达不符的原返不采用。placed 是各位置上的候选。
+        """
+        run = self._run(run_id)
+        if run["kind"] != "search":
+            raise Refused("UNSUPPORTED", "只有搜索运行产生候选")
+        view, saved = self._view(run, None), self.recorded(run_id, "candidate")
+        placed, drafts, surplus = {}, [], []
+        for place in view["positions"]:
+            rows = {row["request_id"]: row for row in place["requests"] if row["visibility"] != "mismatch"}
+            placed[place["position"]] = mine = []
+            for item in place["items"]:
+                row = rows[item["request_id"]]
+                found = form(item["item"], loads(self.store.fetch(row["task_ref"])), {**item, "raw_ref": row["raw_ref"]})
+                if isinstance(found, str):
+                    drafts.append({"position": place["position"], **item, "reason": found})
+                    continue
+                if found.id not in saved:
+                    self.record(run_id, "candidate", found.id, found)
+                    saved[found.id] = dump(found)
+                mine.append(found.id)
+            for key, row in rows.items():
+                result = row["result"] or {"incomplete": [], "surplus": []}
+                if not place["complete"]:
+                    drafts += [{"position": place["position"], "request_id": key, **item} for item in result["incomplete"]]
+                surplus += [{"position": place["position"], "request_id": key, **item} for item in result["surplus"]]
+        current = sorted({name for names in placed.values() for name in names})
+        return {
+            "candidates": [saved[name] for name in current], "placed": placed, "drafts": drafts, "surplus": surplus,
+            "positions": view["positions"], "revoked": view["revoked"],
+        }
 
     def balance(self, run_id: str) -> dict[str, int]:
         """授权范围内各项资源的可用余量。"""

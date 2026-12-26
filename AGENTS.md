@@ -15,8 +15,8 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 | 目录 | 内容 |
 |---|---|
 | `src/contracts/` | 共用数据契约，只放当前增量用到的字段 |
-| `src/cie/` | 创意搜索，纯计算，入口 `plan` |
-| `src/harness/` | 执行保障，入口 `submit`、`query`、`resume`、`revoke`，另有可控的模拟执行端 |
+| `src/cie/` | 创意搜索，纯计算，入口 `plan`、`observe`、`compare`、`advance`、`deliver` |
+| `src/harness/` | 执行保障，入口 `submit`、`query`、`resume`、`revoke`，候选入档 `candidates`，另有可控的模拟执行端 |
 | `src/studio/` | 应用入口与轻量专业适配，指挥循环 |
 | `tests/cases/` | 可直接运行的委托、矩阵、授权和判断样例，运行方法见 [README](README.md) |
 

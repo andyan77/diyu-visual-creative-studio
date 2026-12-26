@@ -26,6 +26,7 @@ class StudioCase(unittest.TestCase):
         self.home, self.sessions = Path(folder.name), []
         self.addCleanup(self.settle)
         self.commission, self.matrix, self.grant = (load(self.case, n) for n in ("commission", "matrix", "grant"))
+        self.replies = load(self.case, "replies") if (CASES / self.case / "replies.json").exists() else {}
 
     def settle(self):
         """等后台线程都写完，再清理目录。"""
@@ -35,8 +36,8 @@ class StudioCase(unittest.TestCase):
             time.sleep(0.01)
 
     def studio(self, faults=None, usage=None, **options):
-        self.executor = ControlledExecutor(self.home / "controlled", faults, usage)
-        self.sessions.append(Harness(self.home, "local-user", "demo", self.executor))
+        self.executor = ControlledExecutor(self.home / "controlled", faults, usage, self.replies)
+        self.sessions.append(Harness(self.home, "local-user", self.grant["project"], self.executor))
         return Studio(self.sessions[-1], **options)
 
     def start(self, studio, run_id="r1", **options):

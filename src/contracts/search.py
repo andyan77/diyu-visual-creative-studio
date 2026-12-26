@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from contracts.codec import added
+
 
 @dataclass(frozen=True)
 class Fact:
@@ -83,12 +85,27 @@ class Dimension:
 
 
 @dataclass(frozen=True)
+class Effect:
+    """一项关系可能起到的一类作用。"""
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Relation:
+    """effects 由专业方事先声明，写了才是比较候选的关键关系。
+
+    confirmed_by 说明凭什么才能确证作用。凭画面的，只有文字时一律算文字主张。
+    """
+
     id: str
     dimensions: tuple[str, ...]
     observe: str
     label: str | None = None
     same_as: str | None = None
+    effects: tuple[Effect, ...] = added(())
+    confirmed_by: Literal["preview", "text"] = added("preview")
 
 
 @dataclass(frozen=True)
@@ -130,6 +147,17 @@ class Direction:
 
 
 @dataclass(frozen=True)
+class DeliveryDirection:
+    """组织清单用的交付方向，与搜索方向分开。level 写作 L1、L2 等，由专业方声明。"""
+
+    id: str
+    level: str
+    relations: tuple[str, ...]
+    parent: str | None = None
+    label: str | None = None
+
+
+@dataclass(frozen=True)
 class Matrix:
     schema: Literal["matrix/2"]
     matrix: str
@@ -138,6 +166,7 @@ class Matrix:
     relations: tuple[Relation, ...]
     search_directions: tuple[Direction, ...]
     shared_defaults: tuple[SharedDefault, ...] = ()
+    delivery_directions: tuple[DeliveryDirection, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -168,7 +197,7 @@ class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。"""
 
     id: str
-    kind: Literal["shared_limit"]
+    kind: Literal["shared_limit", "observation", "appraisal", "interchange", "ranking"]
     subject: str
     text: str
     answer_by: str
@@ -232,7 +261,10 @@ class TaskPlan:
 
 @dataclass(frozen=True)
 class PlanResult:
+    """used 列出实际依据了哪些问题的判断。"""
+
     status: Literal["OK", "GAP", "NEEDS", "INVALID_INPUT", "UNSUPPORTED"]
     plan: TaskPlan | None = None
     needs: tuple[Question, ...] = ()
+    used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()

@@ -1,0 +1,15 @@
+{
+  "schema": "commission/1",
+  "id": "reading-order",
+  "version": "1",
+  "project": "demo-copy",
+  "lead": "内容主责",
+  "text": "为同一件防雨外套提供几种不同的商品页文案结构。",
+  "facts": [
+    {"id": "fabric", "text": "面料克重 120 克，接缝全部压胶"},
+    {"id": "report", "text": "防水检测报告编号已核实，可以引用"}
+  ],
+  "fixed": [{"id": "claims", "text": "只写已核实的性能，不改写检测结论"}],
+  "open": ["信息先后", "证据位置"],
+  "opportunities": 4
+}

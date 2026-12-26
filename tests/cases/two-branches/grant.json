@@ -1,0 +1,12 @@
+{
+  "schema": "grant/1",
+  "id": "two-branches-1",
+  "operator": "local-user",
+  "project": "demo",
+  "uses": ["ideation"],
+  "limits": {"calls": 4},
+  "concurrency": 2,
+  "request_timeout_s": 10,
+  "reconcile_s": 60,
+  "valid_s": 86400
+}

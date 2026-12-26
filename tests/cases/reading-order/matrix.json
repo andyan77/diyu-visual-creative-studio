@@ -1,0 +1,48 @@
+{
+  "schema": "matrix/2",
+  "matrix": "copy-demo",
+  "revision": "1",
+  "dimensions": [
+    {"id": "sequence", "type": "open", "label": "信息先后"},
+    {"id": "proof", "type": "open", "label": "证据位置"}
+  ],
+  "relations": [
+    {"id": "reading_order", "dimensions": ["sequence"], "observe": "正文中事实与场景谁先出现", "confirmed_by": "text",
+     "effects": [
+       {"id": "scene_first", "text": "先讲场景，再给事实"},
+       {"id": "fact_first", "text": "先给事实，再讲场景"}
+     ]},
+    {"id": "proof_place", "dimensions": ["proof"], "observe": "检测证据紧跟主张还是集中放置", "confirmed_by": "text",
+     "effects": [
+       {"id": "at_end", "text": "证据集中放在最后"},
+       {"id": "beside", "text": "证据紧跟对应的主张"}
+     ]}
+  ],
+  "shared_defaults": [
+    {"id": "open_with_scene", "text": "开头先写使用场景", "source": "template", "directions": ["structure", "evidence"]}
+  ],
+  "search_directions": [
+    {
+      "id": "structure",
+      "relation": "reading_order",
+      "operators": [
+        {"op": "Vary", "text": "调整事实与场景出现的先后", "scope": "正文结构"},
+        {"op": "Invert", "text": "把通常放在最后的信息提到最前", "scope": "正文结构"},
+        {"op": "Reframe", "text": "从使用者第一次遇到麻烦的时刻重新组织", "scope": "正文结构",
+         "parameters": {"viewpoint": ["使用者"]}}
+      ]
+    },
+    {
+      "id": "evidence",
+      "relation": "proof_place",
+      "operators": [
+        {"op": "Vary", "text": "改变证据与主张的相对位置", "scope": "检测结论的写法"}
+      ]
+    }
+  ],
+  "delivery_directions": [
+    {"id": "reading", "level": "L2", "relations": ["reading_order"], "label": "阅读先后"},
+    {"id": "trust", "level": "L2", "relations": ["proof_place"], "label": "证据呈现"},
+    {"id": "opening", "level": "L3", "parent": "reading", "relations": ["reading_order"], "label": "开头方式"}
+  ]
+}

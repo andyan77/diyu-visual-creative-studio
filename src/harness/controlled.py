@@ -2,6 +2,7 @@
 
 自带落盘账本，记录收到几次、收到的全文和给出的回执，因此进程重启后仍能按请求号对账。
 faults 按“待发全文包含的片段 → 故障”设定，每条只触发一次。
+replies 按“待发全文包含的片段 → 返回的各项”预设内容，用来演练不同的返回，没有命中时返回占位文字。
 """
 
 from __future__ import annotations
@@ -34,10 +35,13 @@ class ControlledExecutor:
     name = "controlled"
     capabilities = Capabilities(idempotent=False, lookup=True, cancel=True)
 
-    def __init__(self, folder, faults: dict[str, str] | None = None, usage: dict[str, int] | None = None):
+    def __init__(
+        self, folder, faults: dict[str, str] | None = None, usage: dict[str, int] | None = None,
+        replies: dict[str, tuple[dict, ...]] | None = None,
+    ):
         # 创建时不碰账本：查询和撤权不能因账本不可用而失败。
         self.folder = Path(folder)
-        self.faults, self.usage = dict(faults or {}), usage
+        self.faults, self.usage, self.replies = dict(faults or {}), usage, replies or {}
         unknown = set(self.faults.values()) - set(FAULTS)
         if unknown:
             raise ValueError(f"未知故障：{'、'.join(sorted(unknown))}，可用 {'、'.join(FAULTS)}")
@@ -116,7 +120,7 @@ class ControlledExecutor:
         metered = {"tokens": len(text)}
         if fault == "fail":
             return Receipt("failed", None, self.usage, metered, seen, "模拟：执行失败")
-        items = [
+        items = next(([dict(item) for item in items] for fragment, items in self.replies.items() if fragment in text), None) or [
             {name: f"【模拟】{name} {i}，依据收到的全文 {seen[:12]}" for name in request.returns.fields}
             for i in range(1, request.returns.items + 1)
         ]

@@ -1,0 +1,12 @@
+{
+  "schema": "grant/1",
+  "id": "reading-order-1",
+  "operator": "local-user",
+  "project": "demo-copy",
+  "uses": ["ideation"],
+  "limits": {"calls": 6},
+  "concurrency": 4,
+  "request_timeout_s": 10,
+  "reconcile_s": 60,
+  "valid_s": 86400
+}
