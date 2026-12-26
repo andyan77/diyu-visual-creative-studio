@@ -167,8 +167,9 @@ def _actions(state: SearchState, responses, cells, convergence):
                 yield Action("keep", name, f"{what}看不清或没有核实送达，先查原件。核清之前不作依赖它的合并或改派", "evidence", (name,))
         if verdict and verdict.verdict == "pending":
             yield Action("keep", name, f"关键依据不足，暂列待核：{verdict.basis}", "evidence", (name,))
-        if verdict and verdict.verdict != "qualified" and verdict.develop:
-            yield Action("exploit", name, f"值得深化，还缺：{verdict.develop}。须另有获准的深化机会，本次不自动执行", "quality", (name,))
+        if verdict and verdict.develop:
+            gap = None if verdict.verdict == "qualified" else "quality"
+            yield Action("exploit", name, f"值得深化，还缺：{verdict.develop}。须另有获准的深化机会，本次不自动执行", gap, (name,))
         elif verdict and verdict.verdict == "rejected":
             yield Action("keep", name, f"未达底线，原件保留，不因此换题：{verdict.basis}", "quality", (name,))
 

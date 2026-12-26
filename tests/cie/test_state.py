@@ -86,6 +86,12 @@ class ActionTest(unittest.TestCase):
             ("keep", "丙", "quality"), ("keep", "乙", "evidence"), ("keep", "甲", "unresponsive"), ("keep", "甲", "evidence"),
         ])
 
+    def test_what_the_lead_wants_developed_is_suggested_even_if_qualified(self):
+        found = Desk({"甲": {"effects": {"ra": "e1"}, "develop": "再收一收下摆"}}, opportunities=1).follow()
+        (action,) = [a for a in found.actions if a.kind == "exploit"]
+        self.assertEqual((action.target, action.gap), ("甲", None))
+        self.assertIn("再收一收下摆", action.reason)
+
     def test_undelivered_task_is_repaired_first_and_never_blamed(self):
         """漏发：先修复送达，不报未响应，也不报已处理完。"""
         desk = Desk({"甲": {"task": A, "effects": {"ra": "e1"}}, "乙": {"task": B}}, opportunities=2)
