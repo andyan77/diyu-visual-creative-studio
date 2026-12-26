@@ -128,7 +128,7 @@ class Executor(Protocol):
     def send(self, request: Outbound, timeout_s: float, accepting: Callable[[], AbstractContextManager]) -> Receipt:
         """发送一次，应在 timeout_s 内结束。抛出异常按结果不明处理。
 
-        收下请求这一步必须放在 with accepting() 之内。授权已失效或已等到时，进入时会抛出异常，请求不得收下。
+        收下请求这一步必须放在 with accepting() 之内，进入的时刻即受理时刻。授权已失效或已等到时，进入时会抛出异常，请求不得收下。
         """
 
     def lookup(self, request_id: str) -> Receipt | None:

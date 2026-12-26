@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -22,12 +23,21 @@ class StudioCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.home = Path(folder.name)
+        self.home, self.sessions = Path(folder.name), []
+        self.addCleanup(self.settle)
         self.commission, self.matrix, self.grant = (load(self.case, n) for n in ("commission", "matrix", "grant"))
+
+    def settle(self):
+        """等后台线程都写完，再清理目录。"""
+        end = time.monotonic() + 5
+        while any(harness._sending for harness in self.sessions):
+            self.assertLess(time.monotonic(), end, "后台执行没有结束")
+            time.sleep(0.01)
 
     def studio(self, faults=None, usage=None, **options):
         self.executor = ControlledExecutor(self.home / "controlled", faults, usage)
-        return Studio(Harness(self.home, "local-user", "demo", self.executor), **options)
+        self.sessions.append(Harness(self.home, "local-user", "demo", self.executor))
+        return Studio(self.sessions[-1], **options)
 
     def start(self, studio, run_id="r1", **options):
         return studio.run(run_id, self.commission, self.matrix, self.grant, **options)

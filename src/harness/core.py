@@ -477,9 +477,12 @@ class Harness:
 
             @contextmanager
             def accepting():
-                """执行端收下请求的那一刻：再核一次时间，收下之后撤权才能登记。"""
-                if gate.closed or self.clock() >= expires:
-                    barred.append("等待已到时，未被收下" if gate.closed else "授权已到期")
+                """进入的时刻即受理时刻：授权到期或等待到时都不准收下。收下之后撤权才能登记。"""
+                if self.clock() >= expires:
+                    barred.append("授权已到期")
+                elif time.monotonic() >= deadline:
+                    barred.append("等待已到时，未被收下")
+                if barred:
                     raise Refused("DENIED", barred[0])
                 with gate:
                     yield
@@ -500,6 +503,7 @@ class Harness:
             lease.acquire(0)
             self._sending.add(request_id)
             timeout = max(min(loads(run["grant_body"])["request_timeout_s"], expires - self.clock()), 0)
+            deadline = time.monotonic() + timeout
             worker = threading.Thread(target=work, daemon=True)
             worker.start()
             worker.join(timeout)

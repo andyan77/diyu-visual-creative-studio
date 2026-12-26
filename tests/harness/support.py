@@ -2,6 +2,7 @@
 
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -77,11 +78,26 @@ harness.submit(task())
 """
 
 
+def until(condition, seconds=5):
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        time.sleep(0.01)
+    return condition()
+
+
 class HarnessCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.home, self.clock = Path(folder.name), Clock()
+        self.home, self.clock, self.sessions = Path(folder.name), Clock(), []
+        self.addCleanup(self.settle)
+
+    def settle(self):
+        """放行还停着的执行，等后台线程都写完，再清理目录。"""
+        for harness in self.sessions:
+            if isinstance(harness.executor, Gate):
+                harness.executor.release.set()
+        self.assertTrue(until(lambda: not any(harness._sending for harness in self.sessions)))
 
     def open(self, run_id="r1", faults=None, usage=None, executor=None, project="p", **changes):
         """登记一个独用运行，返回绑定可控端的 Harness。"""
@@ -92,7 +108,8 @@ class HarnessCase(unittest.TestCase):
     def attach(self, faults=None, usage=None, executor=None, project="p"):
         """像重启后一样重新接上同一数据目录。"""
         self.executor = executor or ControlledExecutor(self.home / "controlled", faults, usage)
-        return Harness(self.home, "me", project, self.executor, self.clock)
+        self.sessions.append(Harness(self.home, "me", project, self.executor, self.clock))
+        return self.sessions[-1]
 
     def received(self):
         """执行端实际收到的次数。"""

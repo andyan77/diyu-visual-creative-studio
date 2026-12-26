@@ -10,17 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest import mock
 
-from support import CRASH, Gate, HarnessCase, grant, task
+from support import CRASH, Gate, HarnessCase, grant, task, until
 
 from contracts.execution import Outbound, Receipt, ReturnContract
 from harness.controlled import ControlledExecutor
-
-
-def until(condition, seconds=5):
-    end = time.monotonic() + seconds
-    while not condition() and time.monotonic() < end:
-        time.sleep(0.01)
-    return condition()
 
 
 class RevokeTest(HarnessCase):
@@ -139,6 +132,26 @@ class HardLimitTest(HarnessCase):
         self.assertEqual(len(gate.sent), 1)
         gate.release.set()
         self.assertTrue(until(lambda: not harness._sending))
+
+    def test_nothing_is_accepted_while_stopping_at_the_limit(self):
+        """执行端正占着账本、尚未收下时到时：取消还在排队，这笔也不准收下。"""
+        harness = self.open(request_timeout_s=1)
+        look, cancel, stopping = harness.executor._load, harness.executor.cancel, threading.Event()
+
+        def look_late(request_id):
+            if not stopping.is_set():
+                stopping.wait(5)
+                time.sleep(0.1)
+            return look(request_id)
+
+        def noted(request_id):
+            stopping.set()
+            return cancel(request_id)
+
+        with mock.patch.multiple(harness.executor, _load=look_late, cancel=noted):
+            done = harness.submit(task())
+        self.assertEqual((self.received(), done["position"]["items"]), (0, []))
+        self.assertEqual((done["request"]["state"], done["request"]["running"], done["balance"]), ("failed", False, {"calls": 4}))
 
     def test_nothing_is_accepted_after_the_wait_is_over(self):
         """执行端不能取消，到时仍没有收下：之后也不准收下，如实结束，不占并发。"""
