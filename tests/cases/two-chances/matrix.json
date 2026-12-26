@@ -1,0 +1,32 @@
+{
+  "schema": "matrix/2",
+  "matrix": "styling-demo",
+  "revision": "1",
+  "dimensions": [
+    {"id": "length", "type": "open", "label": "相对长度"},
+    {"id": "volume", "type": "open", "label": "体积"},
+    {"id": "cuff", "type": "open", "label": "袖口露出"}
+  ],
+  "relations": [
+    {"id": "layer_boundary", "dimensions": ["length", "volume"], "observe": "全身视图中的上下分界与覆盖位置"},
+    {"id": "cuff_exposure", "dimensions": ["cuff"], "observe": "两侧袖口的露出量与节奏"}
+  ],
+  "search_directions": [
+    {
+      "id": "layer_roles",
+      "relation": "layer_boundary",
+      "operators": [
+        {"op": "Invert", "text": "对调衬衫与毛衣的主次，让通常在内的一层成为外露主层", "scope": "上身两件的层次",
+         "parameters": {"abstraction": ["关系"]}, "cost": {"fee": 1}}
+      ]
+    },
+    {
+      "id": "cuff_rhythm",
+      "relation": "cuff_exposure",
+      "operators": [
+        {"op": "Vary", "text": "改变袖口露出的数量与节奏，形成新的视线停留点", "scope": "两侧袖口",
+         "parameters": {"radicality": ["显著"]}, "cost": {"fee": 1}}
+      ]
+    }
+  ]
+}

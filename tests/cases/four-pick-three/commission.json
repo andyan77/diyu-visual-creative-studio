@@ -1,0 +1,15 @@
+{
+  "schema": "commission/1",
+  "id": "four-pick-three",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "为同一套连衣裙与短外套提供三种不同的整身关系构思。",
+  "facts": [
+    {"id": "dress", "text": "连衣裙为直筒长款，无腰省"},
+    {"id": "jacket", "text": "短外套衣长到腰线附近，可敞开或扣合"}
+  ],
+  "fixed": [{"id": "goods", "text": "商品本身与标识不变"}],
+  "open": ["上下分界", "袖部体积", "下摆露出"],
+  "opportunities": 3
+}

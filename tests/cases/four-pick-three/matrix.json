@@ -1,0 +1,47 @@
+{
+  "schema": "matrix/2",
+  "matrix": "styling-demo",
+  "revision": "2",
+  "dimensions": [
+    {"id": "boundary", "type": "open", "label": "上下分界位置"},
+    {"id": "sleeve", "type": "open", "label": "袖部体积"},
+    {"id": "hem", "type": "open", "label": "下摆露出"}
+  ],
+  "relations": [
+    {"id": "waist_boundary", "dimensions": ["boundary"], "observe": "全身视图中上下分界落在哪里、由什么形成"},
+    {"id": "sleeve_volume", "dimensions": ["sleeve"], "observe": "袖部与躯干的体积对比"},
+    {"id": "hem_rhythm", "dimensions": ["hem"], "observe": "下摆露出的层数与节奏"}
+  ],
+  "shared_defaults": [
+    {"id": "emphasize_waist", "text": "突出腰线", "source": "template",
+     "directions": ["boundary_position", "sleeve_contrast", "hem_layers"]}
+  ],
+  "search_directions": [
+    {
+      "id": "boundary_position",
+      "relation": "waist_boundary",
+      "operators": [
+        {"op": "Vary", "label": "A", "text": "调整上下分界的高低与清晰程度", "scope": "外套与连衣裙的交界",
+         "parameters": {"radicality": ["显著"]}, "cost": {"fee": 1}},
+        {"op": "Relax", "label": "A′", "opens": "emphasize_waist", "text": "重新决定上下分界落在哪里、由什么形成",
+         "scope": "外套与连衣裙的交界", "parameters": {"radicality": ["突破"]}, "cost": {"fee": 1}}
+      ]
+    },
+    {
+      "id": "sleeve_contrast",
+      "relation": "sleeve_volume",
+      "operators": [
+        {"op": "Vary", "label": "B", "text": "改变袖部与躯干的体积对比", "scope": "双袖",
+         "parameters": {"radicality": ["显著"]}, "cost": {"fee": 1}}
+      ]
+    },
+    {
+      "id": "hem_layers",
+      "relation": "hem_rhythm",
+      "operators": [
+        {"op": "Vary", "label": "C", "text": "改变下摆露出的层数与节奏", "scope": "下摆",
+         "parameters": {"radicality": ["显著"]}, "cost": {"fee": 1}}
+      ]
+    }
+  ]
+}

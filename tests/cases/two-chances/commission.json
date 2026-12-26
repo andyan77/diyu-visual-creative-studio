@@ -1,0 +1,19 @@
+{
+  "schema": "commission/1",
+  "id": "two-chances",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "为同一套衬衫与毛衣提供两种不同的上身关系构思。",
+  "facts": [
+    {"id": "shirt", "text": "衬衫为长款，下摆两侧呈弧形"},
+    {"id": "sweater", "text": "毛衣为短款，罗纹收口"}
+  ],
+  "fixed": [{"id": "goods", "text": "商品本身与标识不变"}],
+  "open": ["穿着层次", "露出位置"],
+  "required": [
+    {"direction": "layer_roles", "operator": "Invert"},
+    {"direction": "cuff_rhythm", "operator": "Vary"}
+  ],
+  "opportunities": 2
+}

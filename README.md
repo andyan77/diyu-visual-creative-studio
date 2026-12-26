@@ -2,11 +2,48 @@
 
 **工作区入口 · CIE 架构设计 0.8 · 落地口径补全版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。工作区处于设计阶段，尚无可运行应用或生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。文档和示例不授权施工、调用、出图或发布。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。首个增量 I1 已可运行，执行端为本地模拟，尚无真实模型接入或生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。文档和示例不授权调用真实模型、出图或发布。
+
+构建方从 [AGENTS.md](AGENTS.md) 进入。
 
 **目标**　在相同资源约束下，帮助专家突破未经要求的共同限制，保护最佳作品质量，交出更多值得选择、实质不同的方案，并让选中的关系完整保留到真实制品。复刻和局部修订按已定条件收敛。
 
 **唯一工程实施入口**　[CIE 与 Harness 工程建设总纲、渐进式集成及 CI/CD 验收标准](CIE渐进式构建与集成交付验收方案.md)。首版服务个人本机 Codex，交两个可独用的模块和一个已验证的组合。第 2 节列能力边界，第 3 节给出首个可运行增量，第 4 节分配旧反例，第 5～7 节规定持续交付、放行和自主纠偏。
+
+## 运行 I1
+
+I1 把一份委托和一张专业矩阵变成计划，隔离派发到模拟执行端，取回结果，中断后可恢复。只需要 uv 和 Python 3.12，不联网、不调用模型。运行数据默认存在用户目录下的 `.local/state/diyu-studio`，可用 `--home` 改到仓库外的其他位置。
+
+两次机会，两项必保任务各占一次：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-1 --commission tests/cases/two-chances/commission.json --matrix tests/cases/two-chances/matrix.json --grant tests/cases/two-chances/grant.json
+```
+
+三次机会，四个备选选三个。附上主责判断后，会选能打开“突出腰线”这一默认的 A′，再选 B、C，并说明 A 为什么落选。主责还没答过时去掉 `--judgments`，会先返回要问的问题，不派发。答过的问题在同一项目内沿用，不再追问：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-2 --commission tests/cases/four-pick-three/commission.json --matrix tests/cases/four-pick-three/matrix.json --grant tests/cases/four-pick-three/grant.json --judgments tests/cases/four-pick-three/judgments.json
+```
+
+之后只凭运行 ID 就能查询和恢复：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio query --run demo-1
+```
+
+| 命令 | 用途 |
+|---|---|
+| `plan` | 只规划并保存，不派发。之后用 `resume` 派发 |
+| `run` | 规划并派发，等到完成或超时。相同输入重复执行只会续上，不会重发 |
+| `query` | 查看运行。加 `--request` 看实发全文、原返和事件 |
+| `resume` | 对账、安全重试并继续未发项。结果不明到截止时，加 `--request --decide abandon` 或 `reexecute` 和 `--basis` 作决定。原执行没有核实停止前仍占并发 |
+| `redo` | 以某请求为前序再执行：补缺项 `fill_gap`、送达有误 `packaging_error`、要求重出 `user_request` |
+| `revoke` | 撤权并停止新派发。返回的 `running` 列出没有确认停止、仍占并发的请求 |
+
+授权文件写明次数、并发和时长上限。每次发送都计入次数，未受理也不退回。限额按授权 ID 累计，换运行 ID 不会得到新的额度，要追加用量须给新的授权 ID。同一运行同一时刻只由一个会话推进，另一会话最多等一个单次时长，仍未轮到则返回 `CONFLICT`。查询和撤权随时可用。
+
+在命令前加 `--fault 片段=故障` 可演练回执丢失、部分返回和进程中断等情况，可用故障见 `--help`。
 
 ## 设计入口
 

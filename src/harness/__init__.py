@@ -1,0 +1,8 @@
+"""Harness：任务执行保障。不依赖 CIE，可单独承担任何获准的执行任务。"""
+
+from harness.core import Harness, Refused
+from harness.store import owner_project
+
+VERSION = "0.1.0"
+
+__all__ = ["VERSION", "Harness", "Refused", "owner_project"]
