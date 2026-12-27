@@ -20,9 +20,17 @@ class ContractError(ValueError):
     """输入不合契约。"""
 
 
+def added(default):
+    """后来增加的可选字段。取默认值时不写出，已保存的旧记录因此仍得到原来的摘要。"""
+    return dataclasses.field(default=default, metadata={"added": True})
+
+
 def dump(value):
     if dataclasses.is_dataclass(value):
-        return {f.name: dump(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        return {
+            f.name: dump(getattr(value, f.name)) for f in dataclasses.fields(value)
+            if not (f.metadata.get("added") and getattr(value, f.name) == f.default)
+        }
     if isinstance(value, (list, tuple)):
         return [dump(item) for item in value]
     if isinstance(value, dict):
@@ -80,6 +88,8 @@ def parse(kind, data, path: str = ""):
         return kind(**{k: parse(hints[k], v, f"{where}.{k}") for k, v in data.items()})
     if kind is int and (not isinstance(data, int) or isinstance(data, bool) or data < 0):
         raise ContractError(f"{where} 应为非负整数，实际是 {data!r}")
+    if kind is bool and not isinstance(data, bool):
+        raise ContractError(f"{where} 应为 true 或 false，实际是 {data!r}")
     if kind is Verbatim and not isinstance(data, str):
         raise ContractError(f"{where} 应为文本")
     if kind is str and (not isinstance(data, str) or not data.strip()):

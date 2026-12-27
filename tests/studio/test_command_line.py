@@ -45,6 +45,28 @@ class CommandLineTest(unittest.TestCase):
         code, detail = self.studio("query", "--run", "f1", "--request", request)
         self.assertIn("本任务开放", detail["request"]["sent_text"])
 
+    def test_judge_list_and_look_up_the_original(self):
+        """I2：先列出要问的问题，给出判断后得到清单，换展示、查原返和旧清单都不再生成。"""
+        case = "reading-order"
+        files = {name: str(CASES / case / f"{name}.json") for name in ("replies", "reviews")}
+        code, done = self.studio("--replies", files["replies"], "run", "--run", "c1", *self.inputs(case))
+        self.assertEqual((code, done["complete"], done["records"]), (0, True, []))
+        code, asked = self.studio("deliver", "--run", "c1")
+        self.assertEqual((code, asked["status"], len(asked["needs"]), len(asked["candidates"])), (1, "NEEDS", 4, 4))
+        self.assertEqual({item["kind"] for item in asked["needs"]}, {"observation"}, "先问看到了什么，是否合格留到下一轮")
+        code, first = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"])
+        self.assertEqual((code, first["status"], len(first["list"]), len(first["not_listed"])), (0, "OK", 3, 1))
+        self.assertIn("方案由本地模拟执行端返回，不是模型或专家的创作", first["notices"])
+        code, deep = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"], "--level", "L3", "--direction", "reading", "--top", "1")
+        self.assertEqual((code, [d["direction"] for d in deep["directions"]], len(deep["list"])), (0, ["opening"], 1))
+        code, limited = self.studio("deliver", "--run", "c1", "--total", "2", "--seed", "3")
+        self.assertEqual((code, len(limited["list"])), (0, 2))
+        code, detail = self.studio("query", "--run", "c1", "--request", first["list"][0]["request_id"])
+        self.assertIn(first["list"][0]["proposal"], detail["request"]["raw"])
+        code, saved = self.studio("query", "--run", "c1", "--record", f"delivery/{first['delivery']}")
+        self.assertEqual((code, saved["content"]["list"]), (0, first["list"]))
+        self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
+
     def test_interrupted_run_is_recovered_by_run_id(self):
         code, _ = self.studio("--fault", "袖口=crash", "run", "--run", "t1", *self.inputs("two-chances"))
         self.assertEqual(code, 9)
@@ -52,6 +74,19 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual((code, done["complete"], done["balance"]), (0, True, {"calls": 2, "fee": 2}))
         received = [json.loads(p.read_text(encoding="utf-8"))["received"] for p in (self.home / "controlled").glob("R-*.json")]
         self.assertEqual([len(item) for item in received], [1, 1])
+
+    def test_interrupted_before_the_run_is_registered(self):
+        """建库途中或登记运行之前就中断：各命令都按约定返回 JSON，并提示重新执行 run，照做即可完成。"""
+        self.home.mkdir()
+        for moment in ("刚建文件", "建好表"):
+            with self.subTest(moment):
+                (self.home / "harness.sqlite3").touch()
+                for options in (["query"], ["resume"], ["revoke", "--basis", "停"]):
+                    code, answer = self.studio(options[0], "--run", "t1", *options[1:])
+                    self.assertEqual((code, answer["status"]), (1, "NOT_FOUND"))
+                    self.assertIn("重新执行 run", answer["reasons"][0])
+                self.studio("plan", "--run", "other", *self.inputs("two-chances"))
+        self.assertEqual(self.studio("run", "--run", "t1", *self.inputs("two-chances"))[0], 0)
 
     def test_query_and_revoke_do_not_depend_on_the_executor(self):
         """执行端账本只读、损坏或被占用时：查询照常，撤权照样登记，恢复后不再派发。"""

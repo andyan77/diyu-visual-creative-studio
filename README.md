@@ -2,7 +2,7 @@
 
 **工作区入口 · CIE 架构设计 0.8 · 落地口径补全版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。首个增量 I1 已可运行，执行端为本地模拟，尚无真实模型接入或生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。文档和示例不授权调用真实模型、出图或发布。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，执行端为本地模拟，专业判断为替代数据，尚无真实模型接入或生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。文档和示例不授权调用真实模型、出图或发布。
 
 构建方从 [AGENTS.md](AGENTS.md) 进入。
 
@@ -36,7 +36,8 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 |---|---|
 | `plan` | 只规划并保存，不派发。之后用 `resume` 派发 |
 | `run` | 规划并派发，等到完成或超时。相同输入重复执行只会续上，不会重发 |
-| `query` | 查看运行。加 `--request` 看实发全文、原返和事件 |
+| `deliver` | 把取回的方案组织成候选清单，见下文“运行 I2” |
+| `query` | 查看运行。加 `--request` 看实发全文、原返和事件，加 `--record` 看某个候选或某份清单 |
 | `resume` | 对账、安全重试并继续未发项。结果不明到截止时，加 `--request --decide abandon` 或 `reexecute` 和 `--basis` 作决定。原执行没有核实停止前仍占并发 |
 | `redo` | 以某请求为前序再执行：补缺项 `fill_gap`、送达有误 `packaging_error`、要求重出 `user_request` |
 | `revoke` | 撤权并停止新派发。返回的 `running` 列出没有确认停止、仍占并发的请求 |
@@ -44,6 +45,56 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 授权文件写明次数、并发和时长上限。每次发送都计入次数，未受理也不退回。限额按授权 ID 累计，换运行 ID 不会得到新的额度，要追加用量须给新的授权 ID。同一运行同一时刻只由一个会话推进，另一会话最多等一个单次时长，仍未轮到则返回 `CONFLICT`。查询和撤权随时可用。
 
 在命令前加 `--fault 片段=故障` 可演练回执丢失、部分返回和进程中断等情况，可用故障见 `--help`。
+
+## 运行 I2
+
+I2 从取回的原返走到文字候选清单：先由主责看原文，说明每份方案实际起到什么作用，再据此判是否合格，然后给出能否互换和方向内排序。程序据此归属、比较、限量，并说明每个没列入的原因。全程不出图、不触发新的生成。
+
+两个隔离分支，各返回一份方案。`--replies` 预设模拟返回的内容：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/two-branches/replies.json run --run demo-3 --commission tests/cases/two-branches/commission.json --matrix tests/cases/two-branches/matrix.json --grant tests/cases/two-branches/grant.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-3 --reviews tests/cases/two-branches/reviews.json
+```
+
+不带 `--reviews` 时返回 `NEEDS`，列出现在能回答的问题和对应的候选全文。把回答按样例格式写进文件再执行一次。后面的问题以前面的回答为前提，从头作答要走三轮：观察、合格、互换与排序，每轮只交新的即可。样例文件已备齐三轮，所以一次就能得到清单。每条判断都必须写明 `stand_in`，`true` 表示替代数据，标记会一路带到清单。答过的不再问，要更正就改文件重来，旧判断和旧清单仍可查。
+
+更正之后哪些要重新问：
+
+| 更正了什么 | 重新问什么 |
+|---|---|
+| 对任务的响应 | 该候选是否合格 |
+| 任一实际作用，包括临时作用的文字定义 | 该候选是否合格、相关的互换、该候选参评的全部排序 |
+| 只改依据 `basis` | 都不问 |
+| 直接改合格判断 | 不再问合格。合格的候选有增减时，相关方向重新排序 |
+
+改回原样就是原来的问题，旧答案照常有效。
+
+换成页面文案，四份方案里有三份同向。阅读先后上首尾两份不能互换，三份都保留。证据呈现上两两可互换，才共用一个代表：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/reading-order/replies.json run --run demo-4 --commission tests/cases/reading-order/commission.json --matrix tests/cases/reading-order/matrix.json --grant tests/cases/reading-order/grant.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-4 --reviews tests/cases/reading-order/reviews.json
+```
+
+`--level`、`--top`、`--total`、`--direction` 只改变展示，恢复原配置就得到原清单。样例里也备了 `--level L3` 的判断，看 L2 时它们列在 `unused_answers`，表示这次没有用到。返回里先看这几项：
+
+| 字段 | 含义 |
+|---|---|
+| `list`、`not_listed` | 列入的和没列入的，每个候选恰好在其中一处，没列入的写明原因 |
+| `placements` | 在哪些方向、第几名、代表了哪些可互换的候选 |
+| `observed` | 实际作用。`confirmed` 为原件可确证，`claimed` 为只有文字主张，后者不用于合并 |
+| `actions` | 下一步建议及依据，只建议，不自动执行。撤权、到期或余量不足时写成暂停，并附原因 |
+| `notices` | 使用前必须知道的限制 |
+| `request_id` | 方案来自哪次请求，用 `query --request` 看原返 |
+
+矩阵要声明 `delivery_directions`，相关关系要声明 `effects`，才能组织清单。I1 的两个样例没有这些声明，`deliver` 会说明原因。
 
 ## 设计入口
 

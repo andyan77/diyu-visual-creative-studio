@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import itertools
 
-from cie.matrix import Unsupported, normalize
+from cie.matrix import Unsupported, frozen
+from cie.questions import Answers
 from cie.tasks import propose, task_matches
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.search import (
-    Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected,
+    Judgment, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -18,11 +19,12 @@ MOST_CANDIDATES = 16
 def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     """返回 TaskPlan、缺口或所需判断。resources 是各项资源的可用余量，calls 为执行次数。"""
     try:
-        spec, matrix = parse(SearchSpec, spec), parse(Matrix, matrix)
+        spec = parse(SearchSpec, spec)
         resources = parse(dict[str, int], resources, "资源快照")
-        answers = {item.question_id: item for item in parse(tuple[Judgment, ...], judgments, "判断")}
-        rules = normalize(matrix)
-        _check(spec, matrix, rules, state, answers)
+        judgments = parse(tuple[Judgment, ...], judgments, "判断")
+        rules = frozen(matrix, spec.matrix_ref)
+        _check(spec, rules, state)
+        answers = Answers(spec, judgments)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:
@@ -30,15 +32,15 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
 
     order = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}")))
     candidates = propose(spec, rules, answers, order)
-    if candidates.needs:
-        return PlanResult("NEEDS", needs=candidates.needs)
+    if answers.needs:
+        return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
     chosen, dropped = choose(candidates.tasks, spec, resources, order)
     if not chosen:
         reasons = _explain_gap(candidates.tasks, spec, resources)
         reasons += [f"{item.direction} 的 {item.operator}：{item.reason}" for item in candidates.excluded]
         if candidates.truncated:
             reasons.append(f"另有 {candidates.truncated} 行备选超出上限未比较，只能说明所列备选内无解")
-        return PlanResult("GAP", reasons=tuple(reasons))
+        return PlanResult("GAP", used=answers.used, reasons=tuple(reasons))
 
     position = {name: index for index, name in enumerate(order)}
     chosen.sort(key=lambda task: (not task.opens, task.opens_priority or 0, task.priority, position[task.direction], task.id))
@@ -55,14 +57,12 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()),
         excluded=candidates.excluded, unresolved_limits=tuple(unresolved),
         truncated=candidates.truncated, resources=resources,
-    ))
+    ), used=answers.used)
 
 
-def _check(spec, matrix, rules, state, answers) -> None:
-    if spec.matrix_ref != digest(matrix):
-        raise ContractError("矩阵与 SearchSpec 绑定的版本不一致")
+def _check(spec, rules, state) -> None:
     if state:
-        raise Unsupported("按已有搜索状态规划在 I2 接入，本版只接受空状态")
+        raise Unsupported("按已有搜索状态规划随接续在 I3 接入，本版只接受空状态")
     if spec.discovery:
         raise Unsupported("开放发现在 I3 接入，本版 discovery 只能为 0")
     if not spec.opportunities or not spec.max_outputs:
@@ -76,9 +76,6 @@ def _check(spec, matrix, rules, state, answers) -> None:
     for item in spec.fixed:
         if set(item.locks) - set(rules.defaults):
             raise ContractError(f"固定项 {item.id} 锁定了不存在的共同默认")
-    for item in answers.values():
-        if item.by != spec.lead:
-            raise ContractError(f"判断 {item.question_id} 应由主责 {spec.lead} 作出，实际是 {item.by}")
 
 
 def need(task: TaskSpec) -> dict[str, int]:

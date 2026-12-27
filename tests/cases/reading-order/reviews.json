@@ -1,0 +1,221 @@
+{
+  "schema": "reviews/1",
+  "observations": [
+    {
+      "question_id": "Q-b50f1c5171c82cc7",
+      "response": "full",
+      "effects": {
+        "reading_order": "scene_first",
+        "proof_place": "at_end"
+      },
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "“开头写雨天通勤”在“随后列面料克重”之前。“检测编号统一放在页尾”"
+    },
+    {
+      "question_id": "Q-e2974363349411de",
+      "response": "full",
+      "effects": {
+        "reading_order": "scene_first",
+        "proof_place": "at_end"
+      },
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "“从旧外套湿透的困扰写起”在“再交代面料和接缝”之前。“检测编号集中列在最后”"
+    },
+    {
+      "question_id": "Q-ff555745dcee5637",
+      "response": "full",
+      "effects": {
+        "reading_order": "fact_first",
+        "proof_place": "beside"
+      },
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "“先列面料克重”，“最后写使用场景”。“每项后面紧跟检测编号”"
+    },
+    {
+      "question_id": "Q-598b214bd0a64cc3",
+      "response": "none",
+      "effects": {
+        "reading_order": "scene_first",
+        "proof_place": "at_end"
+      },
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "“先写出门遇雨的一刻”在“再列面料和接缝”之前。“检测编号放在页尾”"
+    }
+  ],
+  "appraisals": [
+    {
+      "question_id": "Q-62c0d0f89340c495",
+      "verdict": "qualified",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "场景常见，事实完整，可以直接写成页面"
+    },
+    {
+      "question_id": "Q-e75b23bf39cdad2d",
+      "verdict": "qualified",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "换成使用者的麻烦，事实完整"
+    },
+    {
+      "question_id": "Q-5632746a1c5c2d5f",
+      "verdict": "qualified",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "事实可核，结构清楚"
+    },
+    {
+      "question_id": "Q-623f560debbc02c9",
+      "verdict": "qualified",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "切入更快，事实完整"
+    }
+  ],
+  "interchanges": [
+    {
+      "question_id": "Q-c4e1623fb43e5f92",
+      "answer": "rejected",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "一个写通勤场景，一个写旧物的麻烦，适合的开头图片不同，各有独立价值"
+    },
+    {
+      "question_id": "Q-95ae9e3d8cc56cbb",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "都是由下雨场景引出事实，换用不影响页面"
+    },
+    {
+      "question_id": "Q-703a0abe58f9d883",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "都是由一个具体时刻引出事实"
+    },
+    {
+      "question_id": "Q-732c0a66f021f9c3",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "证据都集中在页尾，写法相同"
+    },
+    {
+      "question_id": "Q-d58b7c8f7925843c",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "证据都集中在页尾，写法相同"
+    },
+    {
+      "question_id": "Q-510ae3fdc8ad2889",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "证据都集中在页尾，写法相同"
+    },
+    {
+      "question_id": "Q-cd31855bb80e3b03",
+      "answer": "rejected",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "一个写通勤场景，一个写旧物的麻烦，适合的开头图片不同，各有独立价值"
+    },
+    {
+      "question_id": "Q-85ce7942c3c6aea4",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "都是由下雨场景引出事实，换用不影响页面"
+    },
+    {
+      "question_id": "Q-98104c9fd9cf76d1",
+      "answer": "confirmed",
+      "by": "内容主责",
+      "stand_in": true,
+      "basis": "都是由一个具体时刻引出事实"
+    }
+  ],
+  "rankings": [
+    {
+      "question_id": "Q-fe0bdfdc139bb63b",
+      "order": [
+        [
+          "C-eddc4b246b439215"
+        ],
+        [
+          "C-5e9aa39943c84078"
+        ],
+        [
+          "C-a073abd3ac8e833e"
+        ],
+        [
+          "C-f432c8e034af8aea"
+        ]
+      ],
+      "reasons": {
+        "C-eddc4b246b439215": "与其他几份的先后完全相反",
+        "C-5e9aa39943c84078": "场景最常见",
+        "C-a073abd3ac8e833e": "麻烦说得具体，但开头较重",
+        "C-f432c8e034af8aea": "与甲接近，信息略少"
+      },
+      "by": "内容主责",
+      "stand_in": true
+    },
+    {
+      "question_id": "Q-873f570cbd4a1f25",
+      "order": [
+        [
+          "C-eddc4b246b439215"
+        ],
+        [
+          "C-5e9aa39943c84078"
+        ],
+        [
+          "C-f432c8e034af8aea"
+        ],
+        [
+          "C-a073abd3ac8e833e"
+        ]
+      ],
+      "reasons": {
+        "C-eddc4b246b439215": "每个主张当场可核",
+        "C-5e9aa39943c84078": "编号集中，页面更干净",
+        "C-f432c8e034af8aea": "写法与甲相同",
+        "C-a073abd3ac8e833e": "写法与甲相同"
+      },
+      "by": "内容主责",
+      "stand_in": true
+    },
+    {
+      "question_id": "Q-32dc783492fd91a3",
+      "order": [
+        [
+          "C-eddc4b246b439215"
+        ],
+        [
+          "C-5e9aa39943c84078"
+        ],
+        [
+          "C-a073abd3ac8e833e"
+        ],
+        [
+          "C-f432c8e034af8aea"
+        ]
+      ],
+      "reasons": {
+        "C-eddc4b246b439215": "以事实开头",
+        "C-5e9aa39943c84078": "以常见场景开头",
+        "C-a073abd3ac8e833e": "以麻烦开头，语气较重",
+        "C-f432c8e034af8aea": "与甲接近，信息略少"
+      },
+      "by": "内容主责",
+      "stand_in": true
+    }
+  ]
+}

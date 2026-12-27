@@ -7,8 +7,9 @@ import math
 from dataclasses import dataclass
 
 from cie.matrix import CanonicalMatrix
+from cie.questions import Answers, question
 from contracts.codec import canonical, digest
-from contracts.search import Excluded, Judgment, Question, SearchSpec, SharedDefault, TaskSpec
+from contracts.search import Excluded, Question, SearchSpec, SharedDefault, TaskSpec
 
 SOURCES = {
     "commission": "用户明确要求",
@@ -24,35 +25,26 @@ SOURCES = {
 class Candidates:
     tasks: tuple[TaskSpec, ...]
     excluded: tuple[Excluded, ...]
-    needs: tuple[Question, ...]
     truncated: int
 
 
 def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
     """同一默认、同一委托版本只对应一个问题 ID。"""
     content = {"id": item.id, "text": item.text, "source": item.source}
-    materials = (spec.commission_ref, digest(content))
-    return Question(
-        id="Q-" + digest(["shared_limit", item.id, materials])[:16],
-        kind="shared_limit",
-        subject=item.id,
-        text=f"“{item.text}”来自{SOURCES[item.source]}。它是否并非必要，且确实挡住了委托需要的可行选择？",
-        answer_by=spec.lead,
-        materials=materials,
-    )
+    text = f"“{item.text}”来自{SOURCES[item.source]}。它是否并非必要，且确实挡住了委托需要的可行选择？"
+    return question("shared_limit", item.id, text, spec, content)
 
 
-def _why_closed(spec, item: SharedDefault, answers: dict[str, Judgment]) -> str | Question | None:
-    """返回不能打开的原因；还缺判断时返回问题；可以打开时返回 None。"""
+def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
+    """返回不能打开的原因，可以打开时返回 None。还缺判断时问题记在 answers 里。"""
     for fixed in spec.fixed:
         if item.id in fixed.locks:
             return f"“{item.text}”是用户固定的要求（{fixed.id}），不能打开"
     if item.source not in ("template", "model"):
         return f"“{item.text}”属于{SOURCES[item.source]}，保留原边界"
-    question = limit_question(spec, item)
-    answer = answers.get(question.id)
+    answer = answers.get(limit_question(spec, item))
     if answer is None:
-        return question
+        return "等主责判断"
     if answer.answer != "confirmed":
         verdict = "不构成限制" if answer.answer == "rejected" else "未知"
         return f"主责对“{item.text}”的判断为{verdict}，保留原边界"
@@ -60,11 +52,10 @@ def _why_closed(spec, item: SharedDefault, answers: dict[str, Judgment]) -> str 
 
 
 def propose(
-    spec: SearchSpec, matrix: CanonicalMatrix, answers: dict[str, Judgment], direction_order: tuple[str, ...]
+    spec: SearchSpec, matrix: CanonicalMatrix, answers: Answers, direction_order: tuple[str, ...]
 ) -> Candidates:
     found: dict[str, tuple[tuple, TaskSpec]] = {}
     excluded: list[Excluded] = []
-    needs: dict[str, Question] = {}
     beyond = 0
     constraints = tuple(sorted(item.id for item in spec.fixed))
     for direction in matrix.directions:
@@ -73,9 +64,6 @@ def propose(
             limit = matrix.defaults[use.opens].priority if use.opens else None
             if use.opens:
                 closed = _why_closed(spec, matrix.defaults[use.opens], answers)
-                if isinstance(closed, Question):
-                    needs[closed.id] = closed
-                    continue
                 if closed:
                     excluded.append(Excluded(direction.id, use.op, closed))
                     continue
@@ -109,7 +97,7 @@ def propose(
                 found[key] = (rank, task)
     ordered = [task for _, task in sorted(found.values(), key=lambda pair: pair[0])]
     kept = sorted(ordered[: spec.max_candidates], key=lambda task: (task.direction, task.operator, task.id))
-    return Candidates(tuple(kept), tuple(excluded), tuple(needs.values()), beyond + len(ordered) - len(kept))
+    return Candidates(tuple(kept), tuple(excluded), beyond + len(ordered) - len(kept))
 
 
 def task_matches(task: TaskSpec, required) -> bool:

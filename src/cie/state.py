@@ -1,0 +1,209 @@
+"""C07 搜索状态，C08 下一步建议。
+
+状态是按对象身份记下的事实，覆盖、视图和建议每次都由它重新算出，所以重放不会重复计数。
+这里只提建议，不派发，也不改计划。
+"""
+
+from __future__ import annotations
+
+from dataclasses import fields, replace
+
+from cie.matrix import frozen
+from cie.observing import fits, weakest
+from cie.questions import answered
+from contracts.codec import ContractError, parse
+from contracts.review import (
+    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Progress, SearchStart, SearchState,
+)
+
+ORDER = ("pause", "repair", "stop", "exploit", "explore", "keep")
+TRIED = ("full", "partial")
+
+
+@answered(AdvanceResult)
+def advance(state, event) -> AdvanceResult:
+    """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。
+
+    合格判断只在它依据的就是当前特征时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
+    依据相同的几份判断，以及同一候选的几份特征，都以最后送达的为准，由调用方保证次序。
+    """
+    event = parse(Event, event)
+    given = [item.name for item in fields(event) if getattr(event, item.name) is not None]
+    if len(given) != 1:
+        raise ContractError(f"一个事件只能带一件事，实际是 {'、'.join(given) or '空'}")
+    if (state is None) != (given == ["start"]):
+        raise ContractError("第一个事件应是 start，且只能有一次")
+    if state is None:
+        state = _start(event.start)
+    else:
+        state = _update(parse(SearchState, state), event)
+    responses = _responses(state)
+    cells, aligned = _cells(state), _aligned(state, responses)
+    return AdvanceResult(
+        "OK", state, _coverage(state, responses, cells), cells, aligned["confirmed"],
+        tuple(sorted(_actions(state, responses, cells, aligned), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
+    )
+
+
+def _start(start: SearchStart) -> SearchState:
+    known = {task.id: task for task in start.plan.tasks}
+    tasks = {row.task_id: known[row.task_id] for row in start.plan.rows}
+    progress = {}
+    for row in start.plan.rows:
+        for number in range(1, known[row.task_id].outputs + 1):
+            position = f"{row.batch}/{row.opportunity}/s{number}"
+            progress[position] = Progress(position, row.task_id, "unsent")
+    effects = {key: relation.effects for key, relation in frozen(start.matrix, start.plan.matrix_ref).key_relations.items()}
+    return SearchState(tasks, effects, progress)
+
+
+def _update(state: SearchState, event: Event) -> SearchState:
+    if item := event.progress:
+        planned = state.progress.get(item.position)
+        if not planned or planned.task_id != item.task_id:
+            raise ContractError(f"位置 {item.position} 与任务 {item.task_id} 不在计划中")
+        progress = {**state.progress, item.position: item}
+        # 重出或作废后，被替换的候选不再计入。
+        current = {name for place in progress.values() for name in place.candidates}
+        return replace(
+            state, progress=progress, features={k: v for k, v in state.features.items() if k in current},
+            verdicts={k: v for k, v in state.verdicts.items() if k in current},
+        )
+    item = event.feature or event.verdict
+    if not any(item.candidate in place.candidates for place in state.progress.values()):
+        raise ContractError(f"候选 {item.candidate} 没有对应的返回")
+    if event.verdict:
+        if not fits(item, state.features.get(item.candidate)):
+            return state
+        return replace(state, verdicts={**state.verdicts, item.candidate: item})
+    if set(item.traits) != set(state.effects):
+        raise ContractError(f"候选 {item.candidate} 的特征没有恰好覆盖全部关键关系")
+    features = {**state.features, item.candidate: item}
+    return replace(state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))})
+
+
+def _responses(state: SearchState) -> dict[str, str]:
+    """候选 → 对任务的响应。没有核实送达时，没响应不能归因于创作，记为未知。"""
+    visible = {name for place in state.progress.values() if place.visible for name in place.candidates}
+    return {
+        key: item.response if item.response == "full" or key in visible else "unknown"
+        for key, item in state.features.items()
+    }
+
+
+def _cells(state: SearchState) -> tuple[Cell, ...]:
+    """每类作用下的候选。其中有文字主张的，整类按文字主张计。"""
+    cells = {(key, effect.id): Cell(key, effect.id, effect.text) for key, known in state.effects.items() for effect in known}
+    for name, item in sorted(state.features.items()):
+        verdict = state.verdicts.get(name)
+        group = "pending"
+        if verdict and verdict.verdict == "qualified":
+            group = "qualified"
+        elif verdict and verdict.develop:
+            group = "leads"
+        elif verdict and verdict.verdict == "rejected":
+            group = "rejected"
+        for relation, trait in item.traits.items():
+            if trait.effect not in (UNKNOWN, ABSENT):
+                cell = cells.get((relation, trait.effect)) or Cell(relation, trait.effect, trait.text)
+                cells[relation, trait.effect] = replace(
+                    cell, level=weakest(cell.level, trait.level), **{group: (*getattr(cell, group), name)})
+    return tuple(cell for _, cell in sorted(cells.items()))
+
+
+def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, ...]) -> Coverage:
+    def tasks(test) -> int:
+        return len({place.task_id for place in state.progress.values() if test(place)})
+
+    def tried(answer: str) -> set[str]:
+        return {state.tasks[state.features[name].task_id].relation for name, found in responses.items() if found == answer}
+
+    def by_level(test) -> dict[str, int]:
+        return {level: sum(cell.level == level and test(cell) for cell in cells) for level in ("confirmed", "claimed")}
+
+    return Coverage(
+        planned=len(state.tasks), sent=tasks(lambda p: p.sent), visible=tasks(lambda p: p.visible),
+        returned=tasks(lambda p: p.candidates), attempted=tuple(sorted(tried("full"))),
+        partly=tuple(sorted(tried("partial") - tried("full"))),
+        effects=by_level(lambda cell: True), effective=by_level(lambda cell: bool(cell.qualified)),
+    )
+
+
+def _aligned(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
+    """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
+
+    至少两项任务都确证才是跨任务趋同，只列确证的候选。不足两项的归入 claimed，只提示待取证。
+    """
+    groups: dict[tuple[str, str], list] = {}
+    for name, item in sorted(state.features.items()):
+        task = state.tasks[item.task_id]
+        for relation in {task.relation, *task.links} & set(item.traits):
+            if responses[name] in TRIED and item.traits[relation].effect not in (UNKNOWN, ABSENT):
+                groups.setdefault((relation, item.traits[relation].effect), []).append(item)
+    found = {"confirmed": (), "claimed": ()}
+    for (relation, effect), members in sorted(groups.items()):
+        sure = [item for item in members if item.traits[relation].level == "confirmed"]
+        for level, items in (("confirmed", sure), ("claimed", members)):
+            tasks = sorted({item.task_id for item in items})
+            if len(tasks) > 1:
+                shared = set.intersection(*(set(state.tasks[key].keeps) for key in tasks))
+                found[level] += (Convergence(
+                    relation, effect, tuple(tasks), tuple(item.candidate for item in items), tuple(sorted(shared)),
+                ),)
+                break
+    return found
+
+
+def _actions(state: SearchState, responses, cells, aligned):
+    waiting = {
+        "unclear": ("pause", "unclear", "结果不明", "先对账，仍查不清由用户决定。这期间不重发"),
+        "stopped": ("pause", "unsent", "已撤权或授权到期", "停止派发，等用户另行授权"),
+        "misdelivered": ("repair", "undelivered", "执行端收到的与实发不符，原返保留但作废",
+                         "修正送达后以原请求为前序再执行，不增加机会，也不归因创作"),
+        "incomplete": ("repair", "incomplete", "返回缺少关键内容，只作草稿", "只补所缺部分，不增加机会"),
+        "failed": ("repair", "incomplete", "执行失败", "在授权内以原请求为前序再执行，不增加机会"),
+        "unsent": ("explore", "unsent", "仍在计划内", "按原计划派发"),
+    }
+    finished = True
+    for position, place in state.progress.items():
+        if place.state in waiting:
+            kind, gap, fact, advice = waiting[place.state]
+            if place.barred and kind != "pause":
+                kind, advice = "pause", "执行保障现在不放行，先不派发"
+            finished = False
+            yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
+
+    placed = {name for place in state.progress.values() for name in place.candidates}
+    for name in sorted(placed):
+        item, verdict = state.features.get(name), state.verdicts.get(name)
+        if item:
+            if responses[name] == "none":
+                yield Action("keep", name, "没有响应指定的操作，不能据此说该操作无效。方案本身照常参加择优", "unresponsive", (name,))
+            unclear = sorted(key for key, trait in item.traits.items() if trait.effect == UNKNOWN)
+            if unclear or responses[name] == "unknown":
+                what = "、".join(unclear) or "对任务的响应"
+                yield Action("keep", name, f"{what}看不清或没有核实送达，先查原件。核清之前不作依赖它的合并或改派", "evidence", (name,))
+        if verdict and verdict.verdict == "pending":
+            yield Action("keep", name, f"关键依据不足，暂列待核：{verdict.basis}", "evidence", (name,))
+        if verdict and verdict.develop:
+            gap = None if verdict.verdict == "qualified" else "quality"
+            yield Action("exploit", name, f"值得深化，还缺：{verdict.develop}。须另有获准的深化机会，本次不自动执行", gap, (name,))
+        elif verdict and verdict.verdict == "rejected":
+            yield Action("keep", name, f"未达底线，原件保留，不因此换题：{verdict.basis}", "quality", (name,))
+
+    for item in aligned["claimed"]:
+        yield Action("keep", f"{item.relation}={item.effect}", (
+            "几项不同任务看来同向，但确证的不足两项，不算跨任务趋同，也不作合并或改派的依据"), "evidence", item.candidates)
+    for item in aligned["confirmed"]:
+        source = f"它们共同沿用 {'、'.join(item.shared_defaults)}，先查这些前提的来源" if item.shared_defaults else "没有共同沿用的默认前提"
+        yield Action("keep", f"{item.relation}={item.effect}", f"几项不同任务确证同向。{source}。预先规划模式不改派，同向的方案可作变体保留", None, item.candidates)
+
+    if finished:
+        if placed - set(state.features) or placed - set(state.verdicts):
+            rest = "还有候选等主责判断"
+        else:
+            missing = [f"{cell.relation}={cell.effect}" for cell in cells if not cell.qualified]
+            rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
+            if any(cell.qualified and cell.level == "claimed" for cell in cells):
+                rest += "，其中有的只有文字主张，没有都确证"
+        yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")

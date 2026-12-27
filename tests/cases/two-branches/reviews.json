@@ -1,0 +1,51 @@
+{
+  "schema": "reviews/1",
+  "observations": [
+    {
+      "question_id": "Q-b36ea4c2c4067b8a",
+      "response": "full",
+      "effects": {"layer_boundary": "hem_line", "cuff_exposure": "uneven"},
+      "by": "搭配主责", "stand_in": true,
+      "basis": "“衬衫作为外露主层，毛衣只覆盖上段”，分界随衬衫落到下摆。“左袖翻出两折，右袖平放”，两侧露出不同"
+    },
+    {
+      "question_id": "Q-e4ce1cc363c3b170",
+      "response": "full",
+      "effects": {"layer_boundary": "waist_line", "cuff_exposure": "uneven"},
+      "by": "搭配主责", "stand_in": true,
+      "basis": "“毛衣照常穿在外”，分界仍在毛衣下沿。“左侧翻出，右侧完全收入”，两侧露出不同"
+    }
+  ],
+  "appraisals": [
+    {
+      "question_id": "Q-49a8bd48cf784bc5",
+      "verdict": "qualified", "by": "搭配主责", "stand_in": true,
+      "basis": "改变了整身分界，两件商品都能实现，条件写明"
+    },
+    {
+      "question_id": "Q-83d95c10fe41436a",
+      "verdict": "qualified", "by": "搭配主责", "stand_in": true,
+      "basis": "整身分界没有改变，但袖口节奏清楚，商品可以实现"
+    }
+  ],
+  "rankings": [
+    {
+      "question_id": "Q-f5fac8d343a552e9",
+      "order": [["C-890ebad07ad40b59"], ["C-165f395b4640dd24"]],
+      "reasons": {
+        "C-890ebad07ad40b59": "直接给出委托要的新分界",
+        "C-165f395b4640dd24": "分界沿用原样，作为稳妥的对照"
+      },
+      "by": "搭配主责", "stand_in": true
+    },
+    {
+      "question_id": "Q-75df0820c7a801aa",
+      "order": [["C-165f395b4640dd24"], ["C-890ebad07ad40b59"]],
+      "reasons": {
+        "C-165f395b4640dd24": "停留点最集中",
+        "C-890ebad07ad40b59": "袖口与分界同时变化，焦点较分散"
+      },
+      "by": "搭配主责", "stand_in": true
+    }
+  ]
+}

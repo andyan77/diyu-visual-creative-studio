@@ -1,0 +1,191 @@
+"""C09 组织清单：按主责的合格判断、互换判断和方向内排序分组、限量，说明每个未展示项的原因。
+
+不改主责的次序，不跨方向打分，不触发生成。切层、改限量都从全部候选重新组织。
+"""
+
+from __future__ import annotations
+
+from itertools import combinations
+
+from cie.matrix import CanonicalMatrix, frozen
+from cie.observing import alike, fits
+from cie.questions import Answers, answered, question
+from contracts.codec import ContractError, parse, text_digest
+from contracts.review import (
+    ABSENT, UNKNOWN, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held, Interchange,
+    Placement, Ranking, Verdict,
+)
+from contracts.search import DeliveryDirection, SearchSpec
+
+
+@answered(DeliverResult)
+def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None) -> DeliverResult:
+    """返回交付清单，或还需要主责作出的互换判断与排序。
+
+    features 与 verdicts 应出自同一次 observe。判断依据的不是所给特征时返回 INVALID_INPUT，并指明候选。
+    同一候选给了几份特征或判断时，以最后一份为准。
+    """
+    spec = parse(SearchSpec, spec)
+    rules = frozen(matrix, spec.matrix_ref)
+    policy = parse(DeliveryPolicy, {} if policy is None else policy)
+    features = {item.candidate: item for item in parse(tuple[Feature, ...], features, "特征")}
+    verdicts = {item.candidate: item for item in parse(tuple[Verdict, ...], verdicts, "合格判断")}
+    if set(features) != set(verdicts):
+        raise ContractError(f"缺少特征或合格判断：{'、'.join(sorted(set(features) ^ set(verdicts)))}")
+    for name, item in features.items():
+        if set(item.traits) != set(rules.key_relations):
+            raise ContractError(f"候选 {name} 的特征没有恰好覆盖全部关键关系")
+    stale = sorted(name for name, item in verdicts.items() if not fits(item, features[name]))
+    if stale:
+        raise ContractError(f"候选 {'、'.join(stale)} 的合格判断依据的不是当前特征，请重新 observe 取得判断")
+    swaps = Answers(spec, parse(tuple[Interchange, ...], interchanges, "互换判断"))
+    ranks = Answers(spec, parse(tuple[Ranking, ...], rankings, "排序"))
+
+    tops, held, covered = {}, {}, set()
+    directions = _directions(rules, policy)
+    for direction in directions:
+        members, held[direction.id] = _members(direction, features, verdicts)
+        covered |= {*members, *held[direction.id]}
+        eligible = [name for name in members if verdicts[name].verdict == "qualified"]
+        joined = _joined(spec, direction, eligible, features, swaps)
+        ranking = ranks.get(_ranking(spec, direction, eligible, features)) if eligible else None
+        tops[direction.id] = _top(direction, eligible, joined, ranking, policy, held[direction.id]) if ranking else []
+    needs, used = (*swaps.needs, *ranks.needs), (*swaps.used, *ranks.used)
+    if needs:
+        return DeliverResult("NEEDS", needs=needs, used=used)
+    entries = _fill(directions, tops, held, policy)
+    shown = {entry.candidate for entry in entries}
+    return DeliverResult("OK", DeliveryList(
+        policy, entries,
+        tuple(
+            DirectionView(
+                d.id, d.level, tuple(name for name, _ in tops[d.id] if name in shown),
+                tuple(Held(name, reason) for name, reason in sorted(held[d.id].items())),
+            ) for d in directions
+        ),
+        tuple(Held(name, "不涉及所列的任何交付方向") for name in sorted(set(features) - covered)),
+    ), used=used)
+
+
+def _order(policy: DeliveryPolicy, names) -> list[str]:
+    """同级次序由记录的展示种子决定，与输入次序和 ID 大小无关。"""
+    return sorted(names, key=lambda name: text_digest(f"delivery:{policy.seed}:{name}"))
+
+
+def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[DeliveryDirection]:
+    """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。"""
+    known = rules.delivery
+    if not known:
+        raise ContractError("矩阵没有声明交付方向，不能组织清单")
+    if not policy.top or policy.total == 0:
+        raise ContractError("每方向上限和总限至少为 1")
+    levels = sorted({item.level for item in known.values()})
+    if policy.level not in levels:
+        raise ContractError(f"矩阵没有层级 {policy.level}，可用 {'、'.join(levels)}")
+
+    def path(item: DeliveryDirection) -> list[str]:
+        return [item.id, *(path(known[item.parent]) if item.parent else [])]
+
+    split = {name for item in known.values() if item.level <= policy.level for name in path(item)[1:]}
+    found = {key: path(item) for key, item in known.items() if item.level <= policy.level and key not in split}
+    if not policy.directions:
+        return [known[key] for key in _order(policy, found)]
+    chosen = []
+    for wanted in policy.directions:
+        inside = [key for key in _order(policy, found) if wanted in found[key]]
+        if not inside:
+            raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
+        chosen += [key for key in inside if key not in chosen]
+    return [known[key] for key in chosen]
+
+
+def _members(direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
+    """按实际作用归属，与来自哪项任务无关。返回归入的候选，和不参加排序的候选及原因。"""
+    members, held = [], {}
+    for name, item in sorted(features.items()):
+        effects = {key: item.traits[key].effect for key in direction.relations}
+        if any(effect not in (UNKNOWN, ABSENT) for effect in effects.values()):
+            members.append(name)
+            verdict = verdicts[name]
+            if verdict.verdict != "qualified":
+                held[name] = f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
+        elif UNKNOWN in effects.values():
+            held[name] = f"归属待核：{'、'.join(k for k, effect in effects.items() if effect == UNKNOWN)} 看不清"
+    return members, held
+
+
+def _joined(spec, direction, eligible, features, swaps: Answers) -> dict[str, tuple[str, ...]]:
+    """候选 → 可以共用一个展示代表的全组。只有同向成员才问能否互换，组内必须两两确认，否则整组都不合并。"""
+    links = {name: {name} for name in eligible}
+    for a, b in combinations(eligible, 2):
+        if not alike(features[a], features[b]):
+            continue
+        answer = swaps.get(question("interchange", f"{direction.id}:{a}:{b}", (
+            f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} 作用相同。用于这份委托时能否互换，"
+            "即条件相容，且都没有独立价值或必须保留的差异？"), spec, _premise(direction, {a: features[a].traits}), a, b))
+        if answer and answer.answer == "confirmed":
+            links[a].add(b)
+            links[b].add(a)
+    groups = {}
+    for name in eligible:
+        reach, queue = {name}, [name]
+        while queue:
+            more = links[queue.pop()] - reach
+            reach |= more
+            queue += more
+        whole = all(links[member] == reach for member in reach)
+        groups[name] = tuple(sorted(reach)) if whole else (name,)
+    return groups
+
+
+def _premise(direction: DeliveryDirection, traits: dict[str, dict]) -> list:
+    """回答所依据的方向，和候选的全部实际作用。任何一项更正后都是新问题，旧答案不再沿用。"""
+    return [direction.id, direction.level, direction.relations, traits]
+
+
+def _ranking(spec, direction, eligible, features):
+    return question("ranking", direction.id, (
+        f"在交付方向 {direction.label or direction.id} 上，把合格候选 {'、'.join(eligible)} 从最推荐开始排序，"
+        "可以并列。不推荐的不列入 order。每个候选都在 reasons 写明推荐或不推荐的理由"),
+        spec, _premise(direction, {name: features[name].traits for name in eligible}), *eligible)
+
+
+def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tuple[str, Placement]]:
+    """按主责次序取前几名，其余写明原因。组内排在最前的一个作代表。"""
+    where, ordered = f"{direction.id} 的排序", [name for tier in ranking.order for name in tier]
+    if len(set(ordered)) != len(ordered) or not set(ordered) <= set(eligible):
+        raise ContractError(f"{where}有重复，或含有不合格、不属于该方向的候选")
+    if set(ranking.reasons) != set(eligible):
+        wrong = sorted(set(ranking.reasons) ^ set(eligible))
+        raise ContractError(f"{where}须为每个合格候选写明理由，多出或漏掉：{'、'.join(wrong)}")
+    for name in set(eligible) - set(ordered):
+        held[name] = f"主责未推荐：{ranking.reasons[name]}"
+    picks, done = [], set()
+    for rank, tier in enumerate(ranking.order, 1):
+        for name in _order(policy, tier):
+            if name in done:
+                continue
+            others = tuple(other for other in joined[name] if other != name and other in ordered)
+            done |= {name, *others}
+            held.update({other: f"与 {name} 可互换，由它代表" for other in others})
+            if len(picks) < policy.top:
+                picks.append((name, Placement(
+                    direction.id, rank, ranking.reasons[name], ranking.by, ranking.stand_in, others)))
+            else:
+                held[name] = f"排在每方向最多 {policy.top} 个之外：{ranking.reasons[name]}"
+    return picks
+
+
+def _fill(directions, tops, held, policy) -> tuple[Entry, ...]:
+    """各方向轮流取第一名、第二名。同一候选只占一个总名额，已展示的补上全部归属。"""
+    entries: dict[str, list[Placement]] = {}
+    for turn in range(max(map(len, tops.values()), default=0)):
+        for direction in directions:
+            if turn >= len(tops[direction.id]):
+                continue
+            name, placement = tops[direction.id][turn]
+            if name not in entries and policy.total and len(entries) >= policy.total:
+                held[direction.id][name] = f"整份清单最多 {policy.total} 个，已满"
+                continue
+            entries.setdefault(name, []).append(placement)
+    return tuple(Entry(name, tuple(placements)) for name, placements in entries.items())

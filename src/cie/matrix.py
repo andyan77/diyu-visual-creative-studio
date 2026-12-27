@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, replace
 
-from contracts.codec import ContractError
-from contracts.search import Direction, Matrix, Relation, SharedDefault
+from contracts.codec import ContractError, digest, parse
+from contracts.review import ABSENT, UNKNOWN
+from contracts.search import DeliveryDirection, Direction, Matrix, Relation, SharedDefault
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
 OPERATORS = ("Vary", "Invert", "Relax", "Reframe", "Transfer", "Recombine")
@@ -25,6 +26,12 @@ class CanonicalMatrix:
     relations: dict[str, Relation]
     directions: tuple[Direction, ...]
     defaults: dict[str, SharedDefault]
+    delivery: dict[str, DeliveryDirection]
+
+    @property
+    def key_relations(self) -> dict[str, Relation]:
+        """声明了作用类的关系，候选之间只比较这些。"""
+        return {key: item for key, item in self.relations.items() if item.effects}
 
 
 def _index(items, kind: str) -> dict:
@@ -38,6 +45,14 @@ def _known(ids, table, where: str) -> None:
     missing = sorted(set(ids) - set(table))
     if missing:
         raise ContractError(f"{where} 引用了不存在的 {'、'.join(missing)}")
+
+
+def frozen(matrix, ref: str) -> CanonicalMatrix:
+    """各入口都从这里取矩阵，只认本次搜索冻结的那份。"""
+    matrix = parse(Matrix, matrix)
+    if digest(matrix) != ref:
+        raise ContractError("矩阵与本次搜索冻结的版本不一致")
+    return normalize(matrix)
 
 
 def normalize(matrix: Matrix) -> CanonicalMatrix:
@@ -72,6 +87,11 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
             target = canonical[item.same_as]
             if target.same_as or target.dimensions != canonical[item.id].dimensions:
                 raise ContractError(f"关系 {item.id} 与 {item.same_as} 的观察维度不同，不能声明等义")
+            if item.effects:
+                raise ContractError(f"关系 {item.id} 与 {item.same_as} 等义，作用类只在后者声明")
+        if {effect.id for effect in item.effects} & {UNKNOWN, ABSENT}:
+            raise ContractError(f"关系 {item.id} 的作用类不能叫 {UNKNOWN} 或 {ABSENT}")
+        _index(item.effects, f"关系 {item.id} 的作用类")
 
     for item in defaults.values():
         _known(item.directions, directions, f"共同默认 {item.id}")
@@ -98,7 +118,28 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
             for _, direction in sorted(directions.items())
         ),
         defaults=defaults,
+        delivery=_delivery(matrix, relations, canonical, name),
     )
+
+
+def _delivery(matrix, relations, canonical, name) -> dict[str, DeliveryDirection]:
+    found = _index(matrix.delivery_directions, "交付方向")
+    for item in found.values():
+        where = f"交付方向 {item.id}"
+        if len(item.level) != 2 or item.level[0] != "L" or not item.level[1].isdigit():
+            raise ContractError(f"{where} 的层级应写作 L1、L2 等，实际是 {item.level}")
+        if item.parent:
+            _known([item.parent], found, where)
+            if found[item.parent].level >= item.level:
+                raise ContractError(f"{where} 的层级应比上级 {item.parent} 更细")
+        _known(item.relations, relations, where)
+        bare = [key for key in item.relations if not canonical[name(key)].effects]
+        if bare or not item.relations:
+            raise ContractError(f"{where} 引用的关系须声明作用类：{'、'.join(bare) or '没有引用关系'}")
+    return {
+        key: replace(item, relations=tuple(sorted({name(relation) for relation in item.relations})))
+        for key, item in sorted(found.items())
+    }
 
 
 def _check_operator(direction, use, relations, defaults) -> None:
