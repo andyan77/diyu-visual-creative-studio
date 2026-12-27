@@ -7,6 +7,9 @@ import unittest
 
 from support import StudioCase, load
 
+import cie
+from studio import review
+
 SWAP, CUFF = "对调衬衫与毛衣的主次", "改变袖口露出的数量与节奏"
 
 
@@ -338,6 +341,65 @@ class TwoBranchesTest(ReviewCase):
         # 改回原来的观察就是原来的问题，旧答案照常有效。
         self.assertEqual(studio.deliver("r1", None, self.reviews)["delivery"], first["delivery"])
         self.assertEqual(len(self.texts()), 2)
+
+    def test_old_answers_sent_again_do_not_replace_the_new_verdict(self):
+        """更正作用并重新判断后，再交旧的合格判断：不采用，也不影响新判断。合格与不合格各验一遍。"""
+        # 同一项目会沿用已答过的问题，所以两种情形各更正成不同的作用。
+        for name, first, second, effect in (("旧合格", "qualified", "rejected", "even"), ("旧不合格", "rejected", "qualified", "not_applicable")):
+            with self.subTest(name):
+                self.grant["id"] = name
+                studio, old = self.begin(run_id=name), copy.deepcopy(self.reviews)
+                for item in old["appraisals"]:
+                    item.update(verdict=first, basis="旧判断")
+                studio.deliver(name, None, old)
+                seen = copy.deepcopy(self.reviews["observations"])
+                for item in seen:
+                    item["effects"]["cuff_exposure"] = effect
+                asked = studio.deliver(name, None, {"schema": "reviews/1", "observations": seen})["needs"]
+                self.assertEqual([item["kind"] for item in asked], ["appraisal"] * 2)
+                new = [{**judged(item), "verdict": second, "basis": "新判断"} for item in asked]
+                again = {"schema": "reviews/1", "appraisals": old["appraisals"]}
+
+                waiting = studio.deliver(name, None, again)
+                self.assertEqual((waiting["status"], {item["verdict"] and 1 for item in waiting["candidates"]}), ("NEEDS", {None}))
+                settled = studio.deliver(name, None, {"schema": "reviews/1", "appraisals": new})
+                after = studio.deliver(name, None, again)
+                self.assertEqual({**after, "unused_answers": []}, settled)
+                self.assertEqual(sorted(after["unused_answers"]), sorted(item["question_id"] for item in old["appraisals"]))
+                views = after.get("candidates") or [*after["list"], *after["not_listed"]]
+                self.assertEqual([(v["verdict"]["verdict"], v["verdict"]["basis"]) for v in views], [(second, "新判断")] * 2)
+
+    def test_following_a_real_run_ignores_verdicts_on_corrected_effects(self):
+        """真实运行的计划、进展和判断：旧判断混在任何位置重放，状态都与只收新判断时相同。"""
+        for first, second in (("qualified", "rejected"), ("rejected", "qualified")):
+            with self.subTest(旧=first, 新=second):
+                self.grant["id"] = run = f"{first}-first"
+                studio = self.begin(run_id=run)
+                spec, matrix, plan, _ = studio._saved(run)
+                pool = studio.harness.candidates(run)
+                places = review.progress(plan, pool, lambda task, slot: None)
+
+                def look(verdict, **effects):
+                    seen = [{**item, "effects": {**item["effects"], **effects}} for item in self.reviews["observations"]]
+                    needs = cie.observe(spec, matrix, plan.tasks, pool["candidates"], seen).needs
+                    given = [{**judged({"question_id": q.id, "answer_by": q.answer_by}), "verdict": verdict} for q in needs]
+                    return cie.observe(spec, matrix, plan.tasks, pool["candidates"], seen, given)
+
+                old, new = look(first), look(second, cuff_exposure="even")
+                features = [*old.features, *new.features]
+                expected = review.follow(plan, matrix, places, features, new.verdicts)
+                self.assertEqual({item.verdict for item in expected.state.verdicts.values()}, {second})
+                for verdicts in ([*old.verdicts, *new.verdicts], [*new.verdicts, *old.verdicts], [*old.verdicts, *new.verdicts, *old.verdicts]):
+                    self.assertEqual(review.follow(plan, matrix, places, features, verdicts), expected)
+                self.assertEqual(review.follow(plan, matrix, places, features, old.verdicts).state.verdicts, {})
+
+    def test_what_the_verdict_rests_on_stays_out_of_the_users_view(self):
+        """依据摘要只供程序核对，不进清单，也不进待答时的候选。"""
+        studio, fields = self.begin(), {"verdict", "by", "stand_in", "basis", "develop"}
+        waiting = studio.deliver("r1", None, {**self.reviews, "rankings": []})
+        done = studio.deliver("r1", None, self.reviews)
+        for views in (waiting["candidates"], done["list"]):
+            self.assertEqual([set(view["verdict"]) for view in views], [fields] * 2)
 
     def test_the_lead_can_change_the_verdict_without_touching_the_observation(self):
         """观察没变，主责直接更正合格判断：不重问合格，按新判断重新组织。"""

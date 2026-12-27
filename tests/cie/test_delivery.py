@@ -1,10 +1,12 @@
 """C09：归属、合并、限量、切层与未展示原因。"""
 
 import unittest
+from dataclasses import replace
 
-from support import Desk, at_level, permutations, reasons, review_rules, shown
+from support import Desk, at_level, judged_again, permutations, reasons, review_rules, shown
 
-from cie import deliver
+from cie import advance, deliver
+from contracts.codec import dump
 
 FORM, COLOR, STUFF = "看ra", "看rb", "看rc"
 
@@ -112,8 +114,9 @@ class MergeTest(unittest.TestCase):
         seen = desk.observe()
         for levels, asked in (({}, 1), ({"甲": "claimed"}, 0), ({"乙": "claimed"}, 0)):
             with self.subTest(levels):
-                needs = deliver(desk.spec, desk.rules, at_level(seen.features, **levels), seen.verdicts, policy={"directions": [FORM]}).needs
-                self.assertEqual([q.kind for q in needs].count("interchange"), asked)
+                features = at_level(seen.features, **levels)
+                found = deliver(desk.spec, desk.rules, features, judged_again(features, seen.verdicts), policy={"directions": [FORM]})
+                self.assertEqual((found.status, [q.kind for q in found.needs].count("interchange")), ("NEEDS", asked))
 
     def test_interchange_holds_only_where_it_was_confirmed(self):
         both = {name: {"effects": {"ra": "e1", "rb": "e1"}} for name in "甲乙"}
@@ -144,6 +147,36 @@ class RankingPremiseTest(unittest.TestCase):
                 self.assertNotEqual(self.ranking(**change), first)
         self.assertEqual(self.ranking(丙={"effects": {"ra": "e2"}}), first, "不参评的候选不影响排序")
         self.assertEqual(self.ranking(甲={"develop": "再收一收"}), first, "作用没变")
+
+
+class StaleVerdictTest(unittest.TestCase):
+    def test_verdict_given_on_other_effects_is_refused_by_name(self):
+        """新特征配旧判断：不产出清单，说明是哪个候选、要重新 observe。合格与不合格都一样。"""
+        for verdict in ("qualified", "rejected"):
+            with self.subTest(verdict):
+                works = {"甲": {"effects": {"ra": "e1"}, "verdict": verdict}, "乙": {"effects": {"ra": "e2"}}}
+                desk = Desk(works)
+                old, works["甲"] = desk.observe(), {**works["甲"], "effects": {"ra": "e3"}}
+                new = desk.observe()
+                refused = deliver(desk.spec, desk.rules, new.features, old.verdicts)
+                self.assertEqual((refused.status, refused.delivery, refused.needs), ("INVALID_INPUT", None, ()))
+                self.assertIn("甲", refused.reasons[0])
+                self.assertIn("重新 observe", refused.reasons[0])
+                self.assertNotIn("乙", refused.reasons[0])
+                self.assertEqual(deliver(desk.spec, desk.rules, new.features, new.verdicts).status, "NEEDS")
+
+    def test_verdict_must_say_what_it_rests_on(self):
+        desk = Desk(alike("甲"))
+        seen = desk.observe()
+        silent = {key: value for key, value in dump(seen.verdicts[0]).items() if key != "premise"}
+        self.assertIn("缺少字段：premise", deliver(desk.spec, desk.rules, seen.features, [silent]).reasons[0])
+        self.assertIn("缺少字段：premise", advance(desk.follow().state, {"verdict": silent}).reasons[0])
+
+    def test_rewording_the_basis_keeps_the_verdict_usable(self):
+        desk = Desk(alike(*"甲乙"))
+        seen = desk.observe()
+        reworded = [replace(item, basis="换一处引文") for item in seen.features]
+        self.assertEqual(deliver(desk.spec, desk.rules, reworded, seen.verdicts), deliver(desk.spec, desk.rules, seen.features, seen.verdicts))
 
 
 class PolicyTest(unittest.TestCase):

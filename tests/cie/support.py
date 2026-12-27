@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from cie import advance, deliver, observe, plan
+from cie.observing import premise
 from contracts.codec import digest, parse
 from contracts.search import Commission, Matrix, SearchSpec
 
@@ -185,8 +186,9 @@ class Desk:
         seen, result = self.observe(), self.start()
         events = [{"progress": item} for item in places or self.places()]
         live = {name for item in places or self.places() for name in item["candidates"]}
-        events += [{"feature": item} for item in at_level(seen.features, **levels) if item.candidate in live]
-        events += [{"verdict": item} for item in seen.verdicts if item.candidate in live]
+        features = at_level(seen.features, **levels)
+        events += [{"feature": item} for item in features if item.candidate in live]
+        events += [{"verdict": item} for item in judged_again(features, seen.verdicts) if item.candidate in live]
         for event in [e for e in events for _ in range(1 + twice)]:
             result = advance(result.state, event)
             assert result.status == "OK", result.reasons
@@ -199,6 +201,12 @@ def at_level(features, **levels):
         replace(item, traits={key: replace(trait, level=levels.get(item.candidate, trait.level)) for key, trait in item.traits.items()})
         for item in features
     ]
+
+
+def judged_again(features, verdicts):
+    """主责看过改动后的特征，仍给出同样的判断。"""
+    seen = {item.candidate: premise(item) for item in features}
+    return [replace(item, premise=seen[item.candidate]) for item in verdicts]
 
 
 def shown(result):

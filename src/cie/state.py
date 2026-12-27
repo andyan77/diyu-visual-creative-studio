@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import fields, replace
 
 from cie.matrix import frozen
-from cie.observing import weakest
+from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
@@ -22,7 +22,11 @@ TRIED = ("full", "partial")
 
 @answered(AdvanceResult)
 def advance(state, event) -> AdvanceResult:
-    """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。"""
+    """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。
+
+    合格判断只在它依据的就是当前特征时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
+    依据相同的几份判断，以及同一候选的几份特征，都以最后送达的为准，由调用方保证次序。
+    """
     event = parse(Event, event)
     given = [item.name for item in fields(event) if getattr(event, item.name) is not None]
     if len(given) != 1:
@@ -69,14 +73,13 @@ def _update(state: SearchState, event: Event) -> SearchState:
     if not any(item.candidate in place.candidates for place in state.progress.values()):
         raise ContractError(f"候选 {item.candidate} 没有对应的返回")
     if event.verdict:
+        if not fits(item, state.features.get(item.candidate)):
+            return state
         return replace(state, verdicts={**state.verdicts, item.candidate: item})
     if set(item.traits) != set(state.effects):
         raise ContractError(f"候选 {item.candidate} 的特征没有恰好覆盖全部关键关系")
-    # 合格判断以看到的响应和作用为前提，看到的有更正，旧判断就不再计入。
-    before, verdicts = state.features.get(item.candidate), dict(state.verdicts)
-    if before and (before.response, before.traits) != (item.response, item.traits):
-        verdicts.pop(item.candidate, None)
-    return replace(state, features={**state.features, item.candidate: item}, verdicts=verdicts)
+    features = {**state.features, item.candidate: item}
+    return replace(state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))})
 
 
 def _responses(state: SearchState) -> dict[str, str]:

@@ -38,11 +38,22 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=()) -> 
         features.append(feature)
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
-            "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, [feature.response, feature.traits])):
-            verdicts.append(Verdict(item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, answer.develop))
+            "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
+            verdicts.append(Verdict(
+                item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, premise(feature), answer.develop))
     needs = (*seen.needs, *judged.needs)
     return ObserveResult(
         "NEEDS" if needs else "OK", tuple(features), tuple(verdicts), needs, used=(*seen.used, *judged.used))
+
+
+def premise(feature: Feature) -> str:
+    """合格判断的依据：响应、全部实际作用和证据级别。"""
+    return digest([feature.response, feature.traits])
+
+
+def fits(verdict: Verdict, feature: Feature | None) -> bool:
+    """合格判断所依据的就是当前特征，才可以采用。"""
+    return feature is not None and verdict.premise == premise(feature)
 
 
 def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVersion):

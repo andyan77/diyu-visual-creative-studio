@@ -94,6 +94,66 @@ class CoverageTest(unittest.TestCase):
                 self.assertIn(reason, refused.reasons[0])
 
 
+class StaleVerdictTest(unittest.TestCase):
+    """合格判断只在它所依据的特征就是当前特征时采用。迟到和重放都属正常，不报错。"""
+
+    def rounds(self):
+        """（旧特征，旧判断，新特征，新判断）：作用由 e1 更正为 e3，合格与不合格各验一遍。"""
+        found = []
+        for pair in (("qualified", "rejected"), ("rejected", "qualified")):
+            events = []
+            for effect, verdict in zip(("e1", "e3"), pair):
+                self.desk = Desk({"甲": {"effects": {"ra": effect}, "verdict": verdict}}, opportunities=1)
+                seen = self.desk.observe()
+                events += [{"feature": seen.features[0]}, {"verdict": seen.verdicts[0]}]
+            found.append(events)
+        return found
+
+    def take(self, *events):
+        result = self.desk.start()
+        for event in ({"progress": self.desk.places()[0]}, *events):
+            result = advance(result.state, event)
+            self.assertEqual(result.status, "OK", result.reasons)
+        return result
+
+    def in_force(self, *events):
+        """收下这些事件后生效的判断，状态和按作用查看须一致。"""
+        found = self.take(*events)
+        groups = {name: group for c in found.cells for group in ("qualified", "pending", "rejected") for name in getattr(c, group)}
+        verdict = {name: item.verdict for name, item in found.state.verdicts.items()}
+        self.assertEqual(groups, {"甲": verdict.get("甲", "pending")})
+        return verdict.get("甲")
+
+    def test_old_verdict_arriving_late_or_again_is_not_used(self):
+        for seen, judged, seen2, judged2 in self.rounds():
+            self.assertIsNone(self.in_force(seen, seen2, judged), "迟到")
+            self.assertIsNone(self.in_force(seen, judged, seen2, judged), "重放")
+            self.assertEqual(self.in_force(seen, judged, seen2, judged, judged2), judged2["verdict"].verdict)
+
+    def test_replayed_old_verdict_leaves_the_new_one_in_force(self):
+        for seen, judged, seen2, judged2 in self.rounds():
+            settled = self.take(seen, judged, seen2, judged2)
+            self.assertEqual(settled.state.verdicts, {"甲": judged2["verdict"]})
+            self.assertEqual(advance(settled.state, judged), settled)
+
+    def test_verdict_ahead_of_its_feature_waits_to_be_sent_again(self):
+        """先于所依据的特征到达的判断不采用，也不影响正在生效的。特征到了再送一次即可。"""
+        for seen, judged, seen2, judged2 in self.rounds():
+            self.assertIsNone(self.in_force(judged, seen))
+            self.assertEqual(self.in_force(judged, seen, judged), judged["verdict"].verdict)
+            early = self.take(seen, judged, judged2)
+            self.assertEqual(early.state.verdicts, {"甲": judged["verdict"]})
+            self.assertEqual(self.in_force(seen, judged, judged2, seen2, judged2), judged2["verdict"].verdict)
+
+    def test_rewording_the_basis_or_changing_the_verdict_itself_still_works(self):
+        for seen, judged, *_ in self.rounds():
+            reworded = {"feature": replace(seen["feature"], basis="换一处引文")}
+            self.assertEqual(self.in_force(seen, judged, reworded), judged["verdict"].verdict)
+            self.assertEqual(self.in_force(seen, reworded, judged), judged["verdict"].verdict)
+            changed = {"verdict": replace(judged["verdict"], verdict="pending", basis="再看依据不足")}
+            self.assertEqual(self.in_force(seen, judged, changed), "pending")
+
+
 class ActionTest(unittest.TestCase):
     def test_gaps_coexist_and_each_has_somewhere_to_go(self):
         """未发、未响应、证据不足、质量不足同时存在，各有去向。"""

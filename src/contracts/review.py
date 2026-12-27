@@ -116,11 +116,14 @@ class Feature:
 
 @dataclass(frozen=True)
 class Verdict:
+    """premise 是作出判断时所依据的响应、全部实际作用和证据级别的摘要，供下游核对，不给使用者看。"""
+
     candidate: str
     verdict: Literal["qualified", "rejected", "pending"]
     by: str
     stand_in: bool
     basis: str
+    premise: str
     develop: str | None = None
 
 

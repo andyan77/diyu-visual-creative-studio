@@ -8,7 +8,7 @@ from __future__ import annotations
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
-from cie.observing import alike
+from cie.observing import alike, fits
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, parse, text_digest
 from contracts.review import (
@@ -20,7 +20,11 @@ from contracts.search import DeliveryDirection, SearchSpec
 
 @answered(DeliverResult)
 def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None) -> DeliverResult:
-    """返回交付清单，或还需要主责作出的互换判断与排序。"""
+    """返回交付清单，或还需要主责作出的互换判断与排序。
+
+    features 与 verdicts 应出自同一次 observe。判断依据的不是所给特征时返回 INVALID_INPUT，并指明候选。
+    同一候选给了几份特征或判断时，以最后一份为准。
+    """
     spec = parse(SearchSpec, spec)
     rules = frozen(matrix, spec.matrix_ref)
     policy = parse(DeliveryPolicy, {} if policy is None else policy)
@@ -31,6 +35,9 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     for name, item in features.items():
         if set(item.traits) != set(rules.key_relations):
             raise ContractError(f"候选 {name} 的特征没有恰好覆盖全部关键关系")
+    stale = sorted(name for name, item in verdicts.items() if not fits(item, features[name]))
+    if stale:
+        raise ContractError(f"候选 {'、'.join(stale)} 的合格判断依据的不是当前特征，请重新 observe 取得判断")
     swaps = Answers(spec, parse(tuple[Interchange, ...], interchanges, "互换判断"))
     ranks = Answers(spec, parse(tuple[Ranking, ...], rankings, "排序"))
 
