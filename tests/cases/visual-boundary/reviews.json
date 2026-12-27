@@ -4,7 +4,7 @@
     {
       "by": "独立观察者",
       "goods": "灰毛衣，下沿露出蓝衬衫",
-      "question_id": "Q-219f7645178066db",
+      "question_id": "Q-18177d253bf88a22",
       "seen": {
         "cuff_exposure": "左侧露出很长，右侧很短",
         "layer_boundary": "分界在腰部"
@@ -14,7 +14,7 @@
     {
       "by": "独立观察者",
       "goods": "灰毛衣，下沿露出蓝衬衫",
-      "question_id": "Q-26435dd97700cfc5",
+      "question_id": "Q-fcd66c5fb9c1e99d",
       "seen": {
         "cuff_exposure": "左侧露出较长，右侧较短",
         "layer_boundary": "分界在腰部"
@@ -24,7 +24,7 @@
     {
       "by": "独立观察者",
       "goods": "蓝衬衫，六粒深色扣",
-      "question_id": "Q-68ef543f50d409af",
+      "question_id": "Q-f927d08260bf6fc6",
       "seen": {
         "layer_boundary": "分界在衬衫下摆"
       },
@@ -39,7 +39,7 @@
         "cuff_exposure": "uneven",
         "layer_boundary": "waist_line"
       },
-      "question_id": "Q-1a669e6bc88011f9",
+      "question_id": "Q-cc4e4af3d0102a9c",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -51,7 +51,7 @@
         "cuff_exposure": "uneven",
         "layer_boundary": "waist_line"
       },
-      "question_id": "Q-827b1c18b4c65fa6",
+      "question_id": "Q-031155998c00f91c",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -63,7 +63,7 @@
         "cuff_exposure": "unknown",
         "layer_boundary": "hem_line"
       },
-      "question_id": "Q-e334f7ced92c8d3f",
+      "question_id": "Q-ecc29160bbd9fa67",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -74,7 +74,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-0bb7c7684aa39539",
+      "question_id": "Q-155ecbaf78360d79",
       "stand_in": true,
       "verdict": "qualified"
     },
@@ -82,7 +82,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-142c1be544c01a50",
+      "question_id": "Q-f954c9a32d8d3e01",
       "stand_in": true,
       "verdict": "qualified"
     },
@@ -90,7 +90,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-ae05d355536bea43",
+      "question_id": "Q-ac1a211f66d822c7",
       "stand_in": true,
       "verdict": "qualified"
     }
@@ -100,14 +100,14 @@
       "answer": "confirmed",
       "basis": "看图比较",
       "by": "搭配主责",
-      "question_id": "Q-79b97ac7ab042c50",
+      "question_id": "Q-bc3691a08b45985b",
       "stand_in": true
     },
     {
       "answer": "rejected",
       "basis": "看图比较",
       "by": "搭配主责",
-      "question_id": "Q-82af5898110f4dfa",
+      "question_id": "Q-748c752fb97ec95c",
       "stand_in": true
     }
   ],
@@ -125,7 +125,7 @@
           "C-46d6f4f2324b8e04"
         ]
       ],
-      "question_id": "Q-5c036d98f0bc117b",
+      "question_id": "Q-19ab83607ab2cdab",
       "reasons": {
         "C-0d9b250b30b800e7": "左袖翻出两折更清楚",
         "C-46d6f4f2324b8e04": "一侧袖口外翻更清楚",
@@ -143,7 +143,7 @@
           "C-46d6f4f2324b8e04"
         ]
       ],
-      "question_id": "Q-7690d1da12631ba5",
+      "question_id": "Q-4185fc040a5389cc",
       "reasons": {
         "C-0d9b250b30b800e7": "左袖翻出两折更清楚",
         "C-46d6f4f2324b8e04": "一侧袖口外翻更清楚"

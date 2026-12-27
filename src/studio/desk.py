@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from contracts.codec import parse
-from contracts.search import Commission, Matrix
+from contracts.search import OPEN, Commission, Matrix
 from harness import Refused
 from harness.core import DRAWN
 from studio.app import Studio
@@ -26,7 +26,9 @@ class Desk:
     """stand_in 为真时是演练，页面上的确认和选定都记为替代数据，与正式的分开存取。"""
 
     def __init__(self, studio: Studio, run_id: str, stand_in: bool = False):
-        self.studio, self.harness, self.run_id, self.stand_in = studio, studio.harness, run_id, stand_in
+        self.studio, self.harness, self.run_id = studio, studio.harness, run_id
+        self.rehearsal = studio.rehearsal(run_id)
+        self.stand_in = stand_in or self.rehearsal
         inputs = self.harness.recorded(run_id, "input")
         self.commission, self.matrix = parse(Commission, inputs["commission"]), parse(Matrix, inputs["matrix"])
         if not self.matrix.views:
@@ -57,7 +59,7 @@ class Desk:
             content = self.studio.deliveries(self.run_id, self.stand_in).get(key)
             if not content:
                 raise Refused("NOT_FOUND", f"没有清单 {key}")
-            found = {"status": "OK", "delivery": key, **content, "receipt": Receiver(self.harness, self.run_id).check(content),
+            found = {"status": "OK", "delivery": key, **content, "feedback": None, "receipt": Receiver(self.harness, self.run_id).check(content),
                      "choices": self.studio.choices(self.run_id, self.stand_in), "offers": []}
         else:
             policy = {
@@ -69,6 +71,9 @@ class Desk:
                 raise Refused(found["status"], found["reasons"][0])
         listed, rest = found.get("list", []), found.get("not_listed", found.get("candidates", []))
         chosen = found["choices"] if "choices" in found else self.studio.choices(self.run_id, self.stand_in)
+        if any(item["direction"] == OPEN for item in found.get("directions", [])) and OPEN not in {d["id"] for d in common["directions"]}:
+            common["directions"].append({
+                "id": OPEN, "level": found["policy"]["level"], "parent": None, "label": "已列关系之外的新发现", "views": list(common["views"])})
         short = {item["candidate"]: item["reasons"] for item in found.get("receipt", {}).get("short", [])}
         return {
             **common, "status": found["status"], "delivery": found.get("delivery"), "saved": bool(key), "policy": found.get("policy"),
@@ -77,11 +82,23 @@ class Desk:
             "groups": [
                 {"direction": view["direction"], "level": view["level"], "shown": view["shown"]} for view in found.get("directions", [])],
             "waiting": len(found.get("needs", [])), "offers": found.get("offers", []), "receipt": found.get("receipt"),
+            "feedback": self._feedback(found.get("feedback")),
             "notices": found.get("notices", []),
             "choices": [
                 {name: item[name] for name in ("candidate", "delivery", "recheck", "stand_in")} for item in chosen],
             "history": self._history(),
         }
+
+    def _feedback(self, found: dict | None) -> dict | None:
+        """留作反馈改派的机会：还在等什么，等用户看图确认的是哪几版、看哪个视图。"""
+        if not found:
+            return None
+        views = {item.id: next(iter(item.views), None) for item in self.matrix.relations}
+        offers = [
+            {**{name: item[name] for name in ("question_id", "text", "members")}, "view": views[item["relation"]]} for item in found["offers"]]
+        if offers and self.stand_in and not self.rehearsal:
+            return {"sent": False, "next": f"{found['next']}。这是正式运行，改派须在不带 --rehearse 的页面上确认", "offers": []}
+        return {"sent": found["sent"], "next": found["next"], "offers": offers}
 
     def _card(self, item: dict) -> dict:
         def signed(found, *names):

@@ -16,7 +16,7 @@ from contracts.review import (
     ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held,
     Interchange, Placement, Ranking, Verdict,
 )
-from contracts.search import DeliveryDirection, SearchSpec
+from contracts.search import OPEN, DeliveryDirection, Question, SearchSpec
 
 
 @answered(DeliverResult)
@@ -44,7 +44,7 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     merges = Answers(None, parse(tuple[Confirmation, ...], confirmations, "用户确认"))
 
     tops, held, covered = {}, {}, set()
-    directions = _directions(rules, policy)
+    directions = _directions(rules, policy, OPEN not in rules.delivery and any(item.discovery for item in features.values()))
     for direction in directions:
         members, held[direction.id] = _members(rules, direction, features, verdicts)
         covered |= {*members, *held[direction.id]}
@@ -74,8 +74,12 @@ def _order(policy: DeliveryPolicy, names) -> list[str]:
     return sorted(names, key=lambda name: text_digest(f"delivery:{policy.seed}:{name}"))
 
 
-def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[DeliveryDirection]:
-    """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。"""
+def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool) -> list[DeliveryDirection]:
+    """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。
+
+    有方案提出了矩阵外的新关系时，另列一个只在本次使用的方向，让它按同样的规则择优，不因目录里没有就落选。
+    """
+    new = DeliveryDirection(OPEN, policy.level, (), label="已列关系之外的新发现")
     known = rules.delivery
     if not known:
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
@@ -91,20 +95,28 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[Delivery
     split = {name for item in known.values() if item.level <= policy.level for name in path(item)[1:]}
     found = {key: path(item) for key, item in known.items() if item.level <= policy.level and key not in split}
     if not policy.directions:
-        return [known[key] for key in _order(policy, found)]
+        return [*(known[key] for key in _order(policy, found)), *([new] if discovered else [])]
     chosen = []
     for wanted in policy.directions:
+        if wanted == OPEN and discovered:
+            continue
         inside = [key for key in _order(policy, found) if wanted in found[key]]
         if not inside:
             raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
         chosen += [key for key in inside if key not in chosen]
-    return [known[key] for key in chosen]
+    return [*(known[key] for key in chosen), *([new] if discovered and OPEN in policy.directions else [])]
 
 
 def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
     """按实际作用归属，与来自哪项任务无关。返回归入的候选，和不参加排序的候选及原因。"""
     members, held = [], {}
     for name, item in sorted(features.items()):
+        if direction.id == OPEN and not direction.relations:
+            if item.discovery:
+                members.append(name)
+                if verdicts[name].verdict != "qualified":
+                    held[name] = _unfit(verdicts[name])
+            continue
         effects = {key: item.traits[key].effect for key in direction.relations}
         sound = {found.view for found in item.evidence if not found.flaw}
         blind = [key for key, effect in effects.items() if effect != ABSENT and not set(rules.relations[key].views) <= sound]
@@ -113,12 +125,15 @@ def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str,
             held[name] = f"归属待核：{'、'.join(blind)} 还缺合格的图（{'、'.join(views)}）"
         elif any(effect not in (UNKNOWN, ABSENT) for effect in effects.values()):
             members.append(name)
-            verdict = verdicts[name]
-            if verdict.verdict != "qualified":
-                held[name] = f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
+            if verdicts[name].verdict != "qualified":
+                held[name] = _unfit(verdicts[name])
         elif UNKNOWN in effects.values():
             held[name] = f"归属待核：{'、'.join(k for k, effect in effects.items() if effect == UNKNOWN)} 看不清"
     return members, held
+
+
+def _unfit(verdict: Verdict) -> str:
+    return f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
 
 
 def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers) -> dict[str, tuple[str, ...]]:
@@ -143,10 +158,7 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
     def agreed(group: tuple[str, ...]) -> bool:
         if len(group) == 1 or not any(features[name].evidence for name in group):
             return True
-        answer = merges.get(question("merge", f"{direction.id}:{'+'.join(group)}", (
-            f"在交付方向 {direction.label or direction.id} 上，主责判定 {'、'.join(group)} 用于这份委托时可以互换。"
-            "看过原图后，是否同意只展示其中最推荐的一个，其余收在它下面？不回答就分开展示"),
-            spec, _premise(direction, {name: grounds(features[name]) for name in group}), *group, by=USER))
+        answer = merges.get(_merging(spec, direction, group, features))
         return answer is not None and answer.answer == "confirmed"
 
     for name in eligible:
@@ -158,6 +170,20 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
         whole = all(links[member] == reach for member in reach)
         groups[name] = tuple(sorted(reach)) if whole and agreed(tuple(sorted(reach))) else (name,)
     return groups
+
+
+def _merging(spec, direction, group: tuple[str, ...], features) -> Question:
+    return question("merge", f"{direction.id}:{'+'.join(group)}", (
+        f"在交付方向 {direction.label or direction.id} 上，主责判定 {'、'.join(group)} 用于这份委托时可以互换。"
+        "看过原图后，是否同意只展示其中最推荐的一个，其余收在它下面？不回答就分开展示"),
+        spec, _premise(direction, {name: grounds(features[name]) for name in group}), *group, by=USER)
+
+
+def merging(spec, matrix, asked, features) -> bool:
+    """请用户确认的这一组合并，按现在的特征重新问，还是不是同一个问题。作用或图有一处变了、打不开，就不是。"""
+    spec, asked, features = parse(SearchSpec, spec), parse(Question, asked), {item.candidate: item for item in features}
+    direction, group = frozen(matrix, spec.matrix_ref).delivery.get(asked.subject.partition(":")[0]), asked.materials[2:]
+    return bool(direction) and set(group) <= set(features) and _merging(spec, direction, group, features).id == asked.id
 
 
 def _premise(direction: DeliveryDirection, found: dict) -> list:

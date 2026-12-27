@@ -1,0 +1,62 @@
+{
+  "schema": "matrix/2",
+  "matrix": "styling-converge-demo",
+  "revision": "1",
+  "dimensions": [
+    {"id": "length", "type": "open", "label": "相对长度"},
+    {"id": "volume", "type": "open", "label": "体积"},
+    {"id": "cuff", "type": "open", "label": "袖口露出"}
+  ],
+  "views": [
+    {"id": "full", "label": "全身", "text": "全身正面，头顶到鞋底完整入画，双手自然下垂"},
+    {"id": "cuffs", "label": "袖口", "text": "两侧袖口近景，左右同时入画"}
+  ],
+  "relations": [
+    {"id": "layer_boundary", "label": "整身分界", "dimensions": ["length", "volume"], "observe": "全身视图中的上下分界与覆盖位置", "views": ["full"],
+     "effects": [
+       {"id": "waist_line", "text": "分界停在腰部横线"},
+       {"id": "hem_line", "text": "分界落到衬衫下摆"}
+     ]},
+    {"id": "cuff_exposure", "label": "袖口节奏", "dimensions": ["cuff"], "observe": "两侧袖口的露出量与节奏", "views": ["cuffs"],
+     "effects": [
+       {"id": "even", "text": "两侧袖口露出相同"},
+       {"id": "uneven", "text": "两侧袖口露出不同，形成停留点"}
+     ]}
+  ],
+  "shared_defaults": [
+    {"id": "waist", "text": "默认突出腰线", "source": "template", "directions": ["layer_roles", "length_play"]}
+  ],
+  "search_directions": [
+    {
+      "id": "layer_roles",
+      "relation": "layer_boundary",
+      "operators": [
+        {"op": "Invert", "text": "对调衬衫与毛衣的主次，让通常在内的一层成为外露主层", "scope": "上身两件的层次",
+         "parameters": {"abstraction": ["关系"]}},
+        {"op": "Transfer", "text": "借用幕布垂落的机制，让最长的一层决定整身的收尾", "scope": "整身",
+         "parameters": {"mechanism": ["垂落收尾"]}, "fills": [{"relation": "layer_boundary", "effect": "hem_line"}]}
+      ]
+    },
+    {
+      "id": "length_play",
+      "relation": "layer_boundary",
+      "operators": [
+        {"op": "Vary", "text": "改变毛衣与衬衫的长短比例，重新安排上下的分界", "scope": "上身两件的长度",
+         "parameters": {"radicality": ["显著"]}}
+      ]
+    },
+    {
+      "id": "cuff_rhythm",
+      "relation": "cuff_exposure",
+      "priority": 2,
+      "operators": [
+        {"op": "Vary", "text": "改变袖口露出的数量与节奏，形成新的视线停留点", "scope": "两侧袖口",
+         "parameters": {"radicality": ["显著"]}}
+      ]
+    }
+  ],
+  "delivery_directions": [
+    {"id": "form", "level": "L2", "relations": ["layer_boundary"], "label": "整身分界"},
+    {"id": "detail", "level": "L2", "relations": ["cuff_exposure"], "label": "细节节奏"}
+  ]
+}

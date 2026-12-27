@@ -45,6 +45,7 @@ def arguments() -> argparse.Namespace:
         for item in ("commission", "matrix", "grant"):
             command.add_argument(f"--{item}", type=Path, required=True)
         command.add_argument("--judgments", type=Path, help="主责已作出的判断")
+        command.add_argument("--rehearse", action="store_true", help="整次运行都是演练，之后的确认和选定都算替代数据。实际用量照常计入")
     command = commands.add_parser("deliver", help="把取回的方案组织成候选清单，缺主责判断时列出要问的问题。不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
@@ -118,7 +119,7 @@ def work(options: argparse.Namespace) -> dict:
         judgments = load(options.judgments) if options.judgments else []
         commission, paths = attach(load(options.commission), options.commission.resolve().parent)
         return studio.run(options.run, commission, load(options.matrix), load(options.grant),
-                          judgments, dispatch=options.command == "run", paths=paths)
+                          judgments, dispatch=options.command == "run", paths=paths, rehearse=options.rehearse)
     if options.command == "query":
         return studio.query(options.run, options.request, options.record)
     if options.command == "deliver":

@@ -6,14 +6,15 @@ statements 和 picture 列出必须原样送达的句子，express 负责排版�
 
 from __future__ import annotations
 
+import cie
 from contracts.execution import Segment
 from contracts.review import CandidateVersion
-from contracts.search import Matrix, SearchSpec, TaskSpec, View
+from contracts.search import OPEN, UNSPECIFIED, Matrix, SearchSpec, TaskSpec, View
 
 FIELDS = ("proposal", "key_relations", "conditions")
 OPERATORS = {
     "Vary": "变化", "Invert": "反转", "Relax": "解除假设",
-    "Reframe": "重构视角", "Transfer": "机制迁移", "Recombine": "关系重组",
+    "Reframe": "重构视角", "Transfer": "机制迁移", "Recombine": "关系重组", UNSPECIFIED: "不指定，由你自己选",
 }
 PARAMETERS = {
     "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
@@ -37,22 +38,28 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
     }
 
 
+def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
+    """这项任务的一份方案要出哪几个视图的选稿图。"""
+    needed = cie.needed(matrix, task)
+    return [view for view in matrix.views if view.id in needed]
+
+
 def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, list[str]]:
     """来源 → 必须原样送达的句子。"""
     defaults = {item.id: item.text for item in matrix.shared_defaults}
-    observe, needed = {item.id: item.observe for item in matrix.relations}, set()
-    for item in matrix.relations:
-        if item.id in (task.relation, *task.links):
-            needed |= set(item.views)
+    observe = {item.id: item.observe for item in matrix.relations}
     lines = [f"本次任务：{task.text}", f"操作：{OPERATORS[task.operator]}", f"作用范围：{task.scope}"]
     lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
     lines += [f"沿用默认前提：{defaults[name]}" for name in task.keeps]
     if task.opens:
         lines.append(f"本任务开放：不再要求“{defaults[task.opens]}”，可以改变它")
     lines += [f"同时考虑：{observe[name]}" for name in task.links]
+    if task.direction == OPEN:
+        lines += [f"已列的关系，新关系须在它们之外：{text}" for text in observe.values()]
+        lines.append("没有找到新关系也可以，照常交一份完整方案，在 key_relations 写明它靠的是哪项已列关系")
     lines.append(f"差别在这里观察：{task.observe}")
     # 不先说明，方案里写的取景会与选稿图对不上。
-    lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in matrix.views if view.id in needed]
+    lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
     return {
         **given(spec), f"task:{task.id}": lines,
         "returns": ["返回一个 JSON 列表，每项写明 proposal（怎么做）、key_relations（靠什么关系成立）、"
@@ -79,6 +86,15 @@ def picture(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View
         **({ISSUE: [f"上一张图有问题：{issue}", "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"]} if issue else {}),
         "returns": ["返回一个 JSON 列表，共 1 项，写明 caption（一句话说明画面里实际画出了什么）。"],
     }
+
+
+def contrast(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View, change: str) -> dict[str, list[str]]:
+    """一张对照图的待发内容：照这一版现在的图，只改一处。不说为什么要改，也不带别的方案。"""
+    wanted = picture(spec, matrix, item, view, None)
+    returns = wanted.pop("returns")
+    return {**wanted, "contrast": [
+        f"随附第 {len(spec.images) + 1} 张图：这一版现在的{view.label or view.id}图，照它改画",
+        f"只改这一处，其余与现在的图完全相同：{change}"], "returns": returns}
 
 
 def express(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> tuple[Segment, ...]:

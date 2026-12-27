@@ -11,6 +11,8 @@ from harness.images import inspect
 
 OPPORTUNITIES = 4
 MAX_CANDIDATES = 12
+# 反馈改派最多等多久。够一个人看完图再决定，又不至于忘了确认就拖过一天。
+WAIT_S = 4 * 3600
 
 
 def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
@@ -18,6 +20,7 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         return fallback if value is None else value
 
     opportunities = default(commission.opportunities, OPPORTUNITIES)
+    max_outputs = default(commission.max_outputs, opportunities)
     return SearchSpec(
         schema="search-spec/1",
         commission_ref=digest(commission),
@@ -29,14 +32,17 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         fixed=commission.fixed,
         open=commission.open,
         required=commission.required,
-        mode="PREPLAN",
+        mode=commission.mode,
         opportunities=opportunities,
-        max_outputs=default(commission.max_outputs, opportunities),
+        max_outputs=max_outputs,
         max_candidates=default(commission.max_candidates, MAX_CANDIDATES),
-        # 架构默认留 1 次开放发现。该能力在 I3 接入，此前默认按 0。
-        discovery=default(commission.discovery, 0),
+        # 没有写明就想留 1 次，放不放得下由规划按必保任务实际占用的机会、份数和资源判断。
+        discovery=default(commission.discovery, 1),
+        discovery_spare=commission.discovery is None,
         seed=commission.seed,
         images=commission.images,
+        wanted=commission.wanted,
+        wait_s=commission.wait_s if commission.mode == "PREPLAN" else default(commission.wait_s, WAIT_S),
     )
 
 

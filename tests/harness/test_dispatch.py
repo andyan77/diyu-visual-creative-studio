@@ -85,10 +85,10 @@ class AuthorityTest(HarnessCase):
         harness, other = self.open(), self.attach()
         send = harness._dispatch
 
-        def revoke_first(run, request_id):
+        def revoke_first(*given):
             self.clock.now += 1
             other.revoke("r1", "me", "停止")
-            send(run, request_id)
+            send(*given)
 
         harness._dispatch = revoke_first
         done = harness.submit(task())
@@ -101,9 +101,9 @@ class AuthorityTest(HarnessCase):
         harness = self.open()
         send = harness._dispatch
 
-        def wait_first(run, request_id):
+        def wait_first(*given):
             self.clock.now += 3600
-            send(run, request_id)
+            send(*given)
 
         harness._dispatch = wait_first
         done = harness.submit(task())

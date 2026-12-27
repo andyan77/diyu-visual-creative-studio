@@ -74,7 +74,7 @@ executor = ControlledExecutor(home + "/controlled", {"标题": "crash"} if momen
 harness = Harness(home, "me", "p", executor, lambda: 1000.0)
 harness.open_run("r1", "standalone", grant())
 if moment == "before":
-    harness._dispatch = lambda run, request_id: os._exit(9)
+    harness._dispatch = lambda *given: os._exit(9)
 if moment == "between":
     threading.Thread.start = lambda self: os._exit(9)
 if moment == "arrived":

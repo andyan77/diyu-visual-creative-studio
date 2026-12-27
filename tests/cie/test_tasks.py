@@ -31,7 +31,6 @@ class MatrixTest(unittest.TestCase):
             "hologram": (typed, {}),
             "Dream": (matrix([direction("a", {"op": "Dream", "text": "t", "scope": "s"})]), {}),
             "taste": (matrix([direction("a", vary(parameters={"taste": ["浓"]}))]), {}),
-            "开放发现": (matrix([direction("a", vary())]), {"discovery": 1}),
         }
         for message, (rules, changes) in cases.items():
             with self.subTest(message):

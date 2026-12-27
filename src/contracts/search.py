@@ -8,6 +8,10 @@ from typing import Literal
 from contracts.codec import added
 from contracts.execution import ImageInput
 
+# 开放发现不属于任何已列的方向和关系。不指定做法的一次，操作记为 UNSPECIFIED。
+OPEN, UNSPECIFIED = "open", "unspecified"
+Mode = Literal["PREPLAN", "FEEDBACK_REASSIGN"]
+
 
 @dataclass(frozen=True)
 class Fact:
@@ -33,8 +37,28 @@ class RequiredTask:
 
 
 @dataclass(frozen=True)
+class Aim:
+    """某项关系上的一类作用。"""
+
+    relation: str
+    effect: str
+
+
+@dataclass(frozen=True)
+class Want:
+    """委托需要的一类作用，和至少要几个合格的方案。"""
+
+    relation: str
+    effect: str
+    count: int = 1
+
+
+@dataclass(frozen=True)
 class Commission:
-    """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。"""
+    """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。
+
+    反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
+    """
 
     schema: Literal["commission/1"]
     id: str
@@ -54,6 +78,9 @@ class Commission:
     # 商品原图与参考图，按送达次序。shown 列出其中可以在选稿页面上给用户看的来源，没列的一律不外露。
     images: tuple[ImageInput, ...] = added(())
     shown: tuple[str, ...] = added(())
+    mode: Mode = added("PREPLAN")
+    wanted: tuple[Want, ...] = added(())
+    wait_s: int | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -70,13 +97,17 @@ class SearchSpec:
     fixed: tuple[FixedItem, ...]
     open: tuple[str, ...]
     required: tuple[RequiredTask, ...]
-    mode: Literal["PREPLAN"]
+    mode: Mode
     opportunities: int
     max_outputs: int
     max_candidates: int
     discovery: int
     seed: int
     images: tuple[ImageInput, ...] = added(())
+    wanted: tuple[Want, ...] = added(())
+    wait_s: int | None = added(None)
+    # 委托没有写明开放发现的次数，discovery 是缺省值：必保任务连同出图放得下之后才留。
+    discovery_spare: bool = added(False)
 
 
 @dataclass(frozen=True)
@@ -137,7 +168,11 @@ class SharedDefault:
 
 @dataclass(frozen=True)
 class OperatorUse:
-    """某方向允许的一种操作。text 是专业方提供的中性任务文本。"""
+    """某方向允许的一种操作。text 是专业方提供的中性任务文本。
+
+    fills 是专业方认为它适合尝试的作用，反馈改派只从写了 fills 的操作里找替代。
+    observe 只用于开放发现，写明在哪里观察差别。
+    """
 
     op: str
     text: str
@@ -149,6 +184,8 @@ class OperatorUse:
     outputs: int = 1
     cost: dict[str, int] = field(default_factory=dict)
     label: str | None = None
+    fills: tuple[Aim, ...] = added(())
+    observe: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -175,6 +212,8 @@ class DeliveryDirection:
 
 @dataclass(frozen=True)
 class Matrix:
+    """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。"""
+
     schema: Literal["matrix/2"]
     matrix: str
     revision: str
@@ -184,6 +223,7 @@ class Matrix:
     shared_defaults: tuple[SharedDefault, ...] = ()
     delivery_directions: tuple[DeliveryDirection, ...] = added(())
     views: tuple[View, ...] = added(())
+    discovery: tuple[OperatorUse, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -207,6 +247,7 @@ class TaskSpec:
     outputs: int
     cost: dict[str, int]
     priority: int
+    fills: tuple[Aim, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -214,7 +255,7 @@ class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。"""
 
     id: str
-    kind: Literal["shared_limit", "viewing", "observation", "appraisal", "interchange", "ranking", "merge"]
+    kind: Literal["shared_limit", "viewing", "observation", "appraisal", "interchange", "ranking", "merge", "finding", "reassign"]
     subject: str
     text: str
     answer_by: str
@@ -231,10 +272,13 @@ class Judgment:
 
 @dataclass(frozen=True)
 class PlanRow:
+    """replaces 只出现在现行计划里，是这个机会在封存计划中原来的任务。"""
+
     batch: str
     opportunity: str
     task_id: str
     task_ref: str
+    replaces: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -262,6 +306,8 @@ class OpenLimit:
 
 @dataclass(frozen=True)
 class TaskPlan:
+    """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。"""
+
     schema: Literal["task-plan/1"]
     spec_ref: str
     matrix_ref: str
@@ -274,6 +320,9 @@ class TaskPlan:
     unresolved_limits: tuple[OpenLimit, ...]
     truncated: int
     resources: dict[str, int]
+    mode: Mode = added("PREPLAN")
+    held: tuple[str, ...] = added(())
+    wanted: tuple[Want, ...] = added(())
 
 
 @dataclass(frozen=True)

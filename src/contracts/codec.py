@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import types
@@ -14,6 +15,10 @@ import typing
 
 # 外部给出的原文，照收照存，可以为空。
 Verbatim = typing.NewType("Verbatim", str)
+
+
+# 类型声明在运行中不变，解析一次就够。
+_hints = functools.cache(typing.get_type_hints)
 
 
 class ContractError(ValueError):
@@ -75,7 +80,7 @@ def parse(kind, data, path: str = ""):
             data = {f.name: getattr(data, f.name) for f in dataclasses.fields(kind)}
         if not isinstance(data, dict):
             raise ContractError(f"{where} 应为键值对象")
-        hints, fields = typing.get_type_hints(kind), dataclasses.fields(kind)
+        hints, fields = _hints(kind), dataclasses.fields(kind)
         unknown = sorted(set(data) - {f.name for f in fields})
         if unknown:
             raise ContractError(f"{where} 有未知或本版不支持的字段：{'、'.join(unknown)}")

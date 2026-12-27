@@ -3,51 +3,9 @@
 import json
 import unittest
 
-from visual import EFFECTS, ORDER, SEEN, VisualCase
-
-from contracts.execution import Receipt
-from harness.controlled import ControlledExecutor
+from visual import ORDER, Reader, VisualCase
 
 INVERT, RHYTHM, FOLD = ORDER
-
-
-class Reader(ControlledExecutor):
-    """收到看图判断时按图和全文作答，其余照旧。broken 是前几次要答坏的问题种类。"""
-
-    names, broken, blind = {}, [], False
-
-    def _answer(self, request, text, fault, pictures):
-        fields = request.returns.fields
-        if "字段如下" not in text or fault:
-            return super()._answer(request, text, fault, pictures)
-        kind = next(kind for kind, name in (("viewing", "goods"), ("observation", "response"), ("appraisal", "verdict"),
-                                            ("interchange", "answer"), ("ranking", "order")) if name in fields)
-        self.seen.append((kind, text, [self.names[ref] for ref in pictures]))
-        answer = getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])
-        if kind in self.broken:
-            self.broken.remove(kind)
-            answer = {name: "说不好" for name in fields}
-        return Receipt("completed", json.dumps([answer], ensure_ascii=False), received_digest=super()._answer(
-            request, text, None, pictures).received_digest, received_images=None if self.blind else tuple(pictures))
-
-    def viewing(self, text, fields, names):
-        facts = {f"seen_{k}" if k != "goods" else k: v for name in names for k, v in SEEN[name].items()}
-        return {name: facts[name] for name in fields}
-
-    def observation(self, text, fields, names):
-        boundary, cuff = next(found for work, found in EFFECTS.items() if work in text)
-        return {"response": "full", "effect_layer_boundary": boundary, "basis": ["下摆", "袖口"],
-                "effect_cuff_exposure": cuff if "flaw_cuffs" in fields else "unknown", **{n: "无" for n in fields if n.startswith("flaw_")}}
-
-    def appraisal(self, text, fields, names):
-        return {"verdict": "qualified", "basis": "成立", "develop": "无"}
-
-    def interchange(self, text, fields, names):
-        return {"answer": "rejected", "basis": "折法不同"}
-
-    def ranking(self, text, fields, names):
-        listed = [line.removeprefix("候选 ") for line in text.splitlines() if line.startswith("候选 C-")]
-        return {"order": ", ".join(listed), **{name: "理由" for name in fields if name.startswith("reason_")}}
 
 
 class JudgeTest(VisualCase):
@@ -70,6 +28,15 @@ class JudgeTest(VisualCase):
         self.assertEqual(self.drawn(), 5)
         calls = len(self.texts())
         self.assertEqual((studio.deliver("r1", judge=True)["delivery"], len(self.texts())), (done["delivery"], calls))
+
+    def test_the_brief_goes_with_every_judgment_even_without_product_pictures(self):
+        """委托没有附图时，除独立观察外，每个判断照样收到委托、商品事实和必须保持的条件。"""
+        self.commission = {key: value for key, value in self.commission.items() if key not in ("images", "shown")}
+        studio = self.prepare()
+        self.assertEqual(studio.deliver("r1", judge=True)["status"], "OK")
+        for kind, text, _ in Reader.seen:
+            told = [self.commission["text"] in text, "六粒深色扣子" in text, "必须保持：" in text]
+            self.assertEqual(told, [kind != "viewing"] * 3, kind)
 
     def test_viewer_gets_pictures_only(self):
         """独立观察只收到图：没有方案、任务、委托、商品原图和候选编号。"""

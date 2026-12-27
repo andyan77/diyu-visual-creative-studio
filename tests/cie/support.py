@@ -107,10 +107,14 @@ class Desk:
     def __init__(self, works, rules=None, swaps=None, ranks=None, temporary=(), **changes):
         self.works, self.rules, self.swaps, self.ranks = works, rules or review_rules(), swaps or {}, ranks or {}
         self.temporary = temporary
-        used = sorted({work.get("task", ("ra", "Vary")) for work in works.values()})
+        used = sorted({work.get("task", ("ra", "Vary")) for work in works.values()} - {("open", "unspecified")})
         required = [{"direction": name, "operator": operator} for name, operator in used]
         self.spec = spec(self.rules, **{"opportunities": 4, "required": required, **changes})
         found = plan(self.spec, self.rules, {}, {"calls": 99})
+        if found.status == "NEEDS":
+            # 规划时问到共同默认的，一律答不构成限制。
+            found = plan(self.spec, self.rules, {}, {"calls": 99}, [
+                {"question_id": item.id, "answer": "rejected", "by": "主责", "basis": "规划时看不出"} for item in found.needs])
         assert found.status == "OK", found.reasons
         self.plan = found.plan
         self.tasks = {(task.direction, task.operator): task for task in self.plan.tasks}
@@ -132,6 +136,7 @@ class Desk:
         base, work = {"question_id": question.id, "by": "主责", "stand_in": True}, self.works.get(question.subject, {})
         if question.kind == "observation":
             return {**base, "basis": "原文", "response": work.get("response", "full"), "temporary": self.temporary,
+                    **({"discovery": work["discovery"]} if work.get("discovery") else {}),
                     "effects": {key: work.get("effects", {}).get(key, "not_applicable") for key in self.relations()}}
         if question.kind == "appraisal":
             return {**base, "basis": "看过", "verdict": work.get("verdict", "qualified"), "develop": work.get("develop")}

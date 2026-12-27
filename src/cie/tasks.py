@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from cie.matrix import CanonicalMatrix
 from cie.questions import Answers, question
 from contracts.codec import canonical, digest
-from contracts.search import Excluded, Question, SearchSpec, SharedDefault, TaskSpec
+from contracts.codec import ContractError
+from contracts.search import OPEN, UNSPECIFIED, Excluded, OperatorUse, Question, SearchSpec, SharedDefault, TaskSpec
 
 SOURCES = {
     "commission": "用户明确要求",
@@ -19,6 +20,10 @@ SOURCES = {
     "model": "模型自行引入的假设",
     "unknown": "来源未知",
 }
+# 专业方没有声明开放发现的做法，或声明的不够用时，留给专家自己选切入点的一次。
+FREE = OperatorUse(
+    UNSPECIFIED, "从委托里还没有被已列关系解释的使用者、作用对象或使用过程出发，自己选一个切入点，提出一种已列关系之外的成立方式",
+    "整个委托", observe="由你写明新关系在哪里能看出来")
 
 
 @dataclass(frozen=True)
@@ -35,13 +40,20 @@ def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
     return question("shared_limit", item.id, text, spec, content)
 
 
-def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
-    """返回不能打开的原因，可以打开时返回 None。还缺判断时问题记在 answers 里。"""
+def firm(spec: SearchSpec, item: SharedDefault) -> str | None:
+    """按来源就不能打开的，返回原因。"""
     for fixed in spec.fixed:
         if item.id in fixed.locks:
             return f"“{item.text}”是用户固定的要求（{fixed.id}），不能打开"
     if item.source not in ("template", "model"):
         return f"“{item.text}”属于{SOURCES[item.source]}，保留原边界"
+    return None
+
+
+def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
+    """返回不能打开的原因，可以打开时返回 None。还缺判断时问题记在 answers 里。"""
+    if reason := firm(spec, item):
+        return reason
     answer = answers.get(limit_question(spec, item))
     if answer is None:
         return "等主责判断"
@@ -52,8 +64,9 @@ def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
 
 
 def propose(
-    spec: SearchSpec, matrix: CanonicalMatrix, answers: Answers, direction_order: tuple[str, ...]
+    spec: SearchSpec, matrix: CanonicalMatrix, answers: Answers, direction_order: tuple[str, ...], opened: str | None = None
 ) -> Candidates:
+    """opened 是假定已经可以打开的一项共同默认，只在反馈改派另行取得判断时使用。"""
     found: dict[str, tuple[tuple, TaskSpec]] = {}
     excluded: list[Excluded] = []
     beyond = 0
@@ -62,7 +75,7 @@ def propose(
         shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
         for use in sorted(direction.operators, key=canonical):
             limit = matrix.defaults[use.opens].priority if use.opens else None
-            if use.opens:
+            if use.opens and use.opens != opened:
                 closed = _why_closed(spec, matrix.defaults[use.opens], answers)
                 if closed:
                     excluded.append(Excluded(direction.id, use.op, closed))
@@ -89,7 +102,7 @@ def propose(
                     parameters=meaning["parameters"], scope=use.scope, constraints=constraints,
                     keeps=tuple(meaning["keeps"]), opens=use.opens, opens_priority=limit, links=use.links, text=use.text,
                     observe=matrix.relations[direction.relation].observe, mechanism=use.mechanism,
-                    outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=direction.priority,
+                    outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=direction.priority, fills=use.fills,
                 )
                 # 备选超出上限时，先留必保和能解除限制的行，再让各方向轮流进入。
                 must = any(task_matches(task, item) for item in spec.required)
@@ -98,6 +111,24 @@ def propose(
     ordered = [task for _, task in sorted(found.values(), key=lambda pair: pair[0])]
     kept = sorted(ordered[: spec.max_candidates], key=lambda task: (task.direction, task.operator, task.id))
     return Candidates(tuple(kept), tuple(excluded), beyond + len(ordered) - len(kept))
+
+
+def discover(spec: SearchSpec, matrix: CanonicalMatrix) -> tuple[TaskSpec, ...]:
+    """开放发现预留的任务：先用专业方声明的做法，按记录的种子排次序，不够时加一次不指定做法的。占用原有机会，不计方向。"""
+    found: dict[str, TaskSpec] = {}
+    for use in (*sorted(matrix.discovery, key=lambda use: digest([spec.seed, use])), FREE):
+        meaning = {
+            "relation": OPEN, "operator": use.op, "parameters": {name: sorted(values)[0] for name, values in sorted(use.parameters.items())},
+            "scope": use.scope, "constraints": tuple(sorted(item.id for item in spec.fixed)), "keeps": (), "opens": None, "links": use.links}
+        task = TaskSpec(
+            id="T-" + digest([meaning, use.text])[:12], direction=OPEN, opens_priority=None, text=use.text, observe=use.observe,
+            mechanism=use.mechanism, outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=0, **meaning)
+        # 含义相同的是同一项任务，不重复占机会。份数、资源或观察点不同就是自相矛盾，无从判断该按哪一条派发。
+        if found.setdefault(task.id, task) != task:
+            raise ContractError(f"矩阵为开放发现声明了两条含义相同的做法“{use.text}”，但份数、资源、机制或观察点不同，请合成一条，或用参数、范围写明区别")
+    if spec.discovery > len(found):
+        raise ContractError(f"矩阵为开放发现声明了 {len(found) - 1} 种不同的做法，加上一次不指定做法的，最多预留 {len(found)} 次")
+    return tuple(found.values())[:spec.discovery]
 
 
 def task_matches(task: TaskSpec, required) -> bool:
