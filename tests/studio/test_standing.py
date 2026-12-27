@@ -466,7 +466,7 @@ class ChanceTest(Chance):
         self.replaced()
         done = self.take()
         self.assertEqual((done["status"], self.got(), self.now.query("r2")["status"]), ("CONFLICT", (0, 0), "NOT_FOUND"))
-        self.assertIn("请在原运行执行 resume，或先撤回同意再接续", done["reasons"][0])
+        self.assertIn("先在选稿网页上撤回对这次改派的同意，再执行 extend", done["reasons"][0])
         self.now.resume("r1")
         self.assertEqual(self.got(), (0, 1))
 

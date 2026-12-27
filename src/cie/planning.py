@@ -97,7 +97,8 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
     """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务），drawn 是带来的图用到的视图。
 
     旧任务在新矩阵里的要求必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
-    带来的图是照原来的视图要求出的，所以带来的方案必须看的和已经有图的视图，要求也不能变。只改显示名称的和用不到的不算。
+    带来的判断是照原来的取证条件作的。带来的方案必须看的和已经有图的视图，只要新旧矩阵里有一项关系用到它，这项关系看哪些视图、
+    各按什么要求看就不能变。只改显示名称的和用不到的不算。
     """
     try:
         spec, before = parse(SearchSpec, spec), normalize(parse(Matrix, before))
@@ -107,9 +108,12 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
         for task in {task.id: task for task in (*(task for _, task in carried), *(item.task for item in spec.resumed))}.values():
             if _read(before, task) != _read(rules, task):
                 raise ContractError(f"新矩阵里，任务“{task.text}”的要求或要看的视图与当时派发的不同，不能直接接续。请用原来的矩阵，或不带这一项")
-        used = {*drawn, *(view for _, task in carried for view in before.needed(task))}
-        if changed := sorted(view for view in used if view not in rules.views or rules.views[view].text != before.views[view].text):
-            raise ContractError(f"新矩阵改了视图 {'、'.join(changed)} 的要求，带来的图是照原来的要求出的，不能直接接续。请用原来的矩阵，或不带用到它的方案")
+        used, old, new = {*drawn, *(view for _, task in carried for view in before.needed(task))}, before.sights(), rules.sights()
+        for key, seen in old.items():
+            now = new.get(rules.names.get(key), seen)
+            if now != seen and used & {view for view, _ in (*seen, *now)}:
+                raise ContractError(
+                    f"新矩阵改了“{rules.relations[rules.names[key]].label or key}”要看的视图或视图的要求，带来的图和判断是照原来的作的，不能直接接续。请用原来的矩阵，或不带用到它的方案")
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:
@@ -148,12 +152,11 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
     for (relation, effect), wished in Counter((item.relation, item.effect) for item in fill).items():
         if wished > (left := lacking_now.get((relation, effect), wished)):
             raise ContractError(f"{relation}={effect} 现在还缺 {left} 个，获准补的有 {wished} 个，请改成实际缺的数量")
-    closed = {rules.names[item.relation] for item in locks}
     held = tuple(item.id for item in locks)
     resumed = tuple(replace(item, task=rebound(item.task, held)) for item in spec.resumed)
     for item in resumed:
-        if touched := closed & {item.task.relation, *item.task.links}:
-            raise ContractError(f"续做的“{item.task.text}”会改动已锁定的 {'、'.join(sorted(touched))}")
+        if changed := rules.touched(item.task, locks):
+            raise ContractError(f"续做的“{item.task.text}”会改动已锁定的{'、'.join(f'“{lock.text}”（{lock.relation}）' for lock in changed)}，要先解除")
     order = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}")))
     pool, found = {item.task.id: item.task for item in resumed}, {}
     if fill:
@@ -161,7 +164,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
         if answers.needs:
             return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
         found = {"excluded": candidates.excluded, "truncated": candidates.truncated}
-        free = [task for task in candidates.tasks if not closed & {task.relation, *task.links}]
+        free = [task for task in candidates.tasks if not rules.touched(task, locks)]
         for item in fill:
             fit = [task for task in free if aims(task, item)]
             fresh = [task for task in fit if task.id not in spec.tried]
@@ -288,6 +291,11 @@ def holding(matrix, lock: Lock) -> FixedItem:
 def meaning(matrix, relation: str, effect: str) -> str | None:
     """一项关系上的一类作用在这份矩阵里的含义，写成校验值。两份矩阵得到的不同，说的就不是同一件事。"""
     return normalize(parse(Matrix, matrix)).meaning(relation, effect)
+
+
+def touched(matrix, task, locks) -> tuple[Lock, ...]:
+    """这项任务会改动哪几项锁定的关系，与接续规划时的拒绝用同一个判断。"""
+    return normalize(parse(Matrix, matrix)).touched(task, locks)
 
 
 def whole(rules, task: TaskSpec) -> dict[str, int]:

@@ -31,7 +31,7 @@ from studio.express import FIELDS, ISSUE, contrast, express, picture, segments, 
 from studio.intake import freeze
 from studio.judge import ModelJudge
 from studio.receive import CEA, Receiver, cea_id, dossier
-from studio.shelf import SHIFTED, onward, retained, stuck, traced
+from studio.shelf import SHIFTED, onward, refill, retained, stuck, traced
 
 # 问题种类 → 判断的记录种类和类型。
 ANSWERS = {
@@ -261,7 +261,7 @@ class Studio:
         """
         def work():
             with self.harness.lead(run_id, alone=True):
-                return send(self._again(run_id, request_id))
+                return send(self._again(run_id, request_id, True))
 
         def send(still):
             task, again = self.harness.follow_up(run_id, request_id, reason), {"predecessor": request_id, "reason": reason}
@@ -391,11 +391,12 @@ class Studio:
             pool, seen = self._pool(run_id), self._look(run_id)[0]
             chosen = self.choices(run_id, rehearsed)
             carry, view = self.harness.recorded(run_id, "input").get("continuation"), accepted(self.harness.query(run_id))
+            view["positions"] = self._told(run_id, view["positions"])
             return {
                 "status": "OK", "run_id": run_id, **({"parent": carry["parent"]} if carry else {}), "chosen": [item["candidate"] for item in chosen],
                 **retained(
                     spec, matrix, plan, parse(TaskPlan, saved) if saved else plan, pool, view, self._onward(run_id),
-                    self.deliveries(run_id, rehearsed), {item["candidate"] for item in chosen}, seen.verdicts)}
+                    self.deliveries(run_id, rehearsed), {item["candidate"] for item in chosen}, seen.verdicts, self._first(run_id, matrix, seen.locks))}
         return self._guard(run_id, work)
 
     def trace(self, run_id: str) -> dict:
@@ -419,7 +420,8 @@ class Studio:
     # ---- 循环内部 ----
 
     def _pool(self, run_id: str) -> dict:
-        return accepted(self.harness.candidates(run_id))
+        pool = accepted(self.harness.candidates(run_id))
+        return {**pool, "positions": self._told(run_id, pool["positions"])}
 
     # ---- 局部锁定 ----
 
@@ -462,9 +464,63 @@ class Studio:
         return spec.round > 1 and bool(ref) and set(self._look(run_id)[0].locks) != set(plan.locks)
 
     def _onward(self, run_id: str) -> dict[str, dict]:
-        """还没有派发的机会，为什么没有派发、怎样接着做。锁定的提示、查询、清单和留存都取这里。"""
-        view, plan = accepted(self.harness.query(run_id)), self._saved(run_id)[2]
-        return onward(run_id, plan, view, self._moved(run_id, view), self._shifted(run_id))
+        """还没有派发的机会，为什么没有派发、怎样接着做。锁定的提示、查询、清单和留存都取这里。
+
+        能不能做与执行时用同一个判断：原运行派不派得了问 Harness，会不会改动锁定问 CIE，同没同意改派看 _kept。
+        """
+        if not self.harness.recorded(run_id, "plan"):
+            return {}
+        view, (_, matrix, plan, _), kept = accepted(self.harness.query(run_id)), self._saved(run_id), self._kept(run_id)
+        locks, sealed = self._look(run_id)[0].locks if self._active(run_id) else (), parse(TaskPlan, self.harness.recorded(run_id, "plan")["plan"])
+        tasks = {task.id: task for task in sealed.tasks}
+        first = {place: self._first(run_id, matrix, locks, tasks[row.task_id], bool(kept and kept[0] == place and kept[2]))
+                 for row in sealed.rows for place in (f"{row.batch}/{row.opportunity}",)}
+        return onward(run_id, plan, view, self._moved(run_id, view), self._shifted(run_id), self.harness.barred(run_id, {}, "ideation"), kept, first)
+
+    @staticmethod
+    def _first(run_id: str, matrix, locks, task=None, agreed: bool = False) -> tuple[str, ...]:
+        """从这次运行接续之前先要做的：撤回同意，解除任务会改动的锁定，处理待复核的。"""
+        changed = cie.touched(matrix, task, locks) if task else ()
+        return (
+            *(["在选稿网页上撤回对这次改派的同意"] if agreed else []),
+            *(f"解除它会改动的锁定“{lock.text}”（lock --run {run_id} --candidate {lock.candidate} --relation {lock.relation} --release）" for lock in changed),
+            *(f"重新锁定待复核的“{lock.text}”（lock --run {run_id} --candidate {lock.candidate} --relation {lock.relation}），或加 --release 解除"
+              for lock in locks if lock.recheck and lock not in changed))
+
+    def _told(self, run_id: str, positions: list[dict]) -> list[dict]:
+        """各位置的下一步。Harness 只按执行情况写，这里换成按现在的计划和锁定走得通的。"""
+        waiting, closed = {place: item for place, item in self._onward(run_id).items() if item["reason"].startswith(SHIFTED)}, self.harness.barred(run_id, {})
+
+        def told(place: dict) -> str | None:
+            last = place["requests"][-1]
+            if found := waiting.get(place["position"].rpartition("/")[0]):
+                return found["next"]
+            if place["conditional"] and not place["barred"]:
+                return f"{place['next']}。{AGAIN[place['use']]}"
+            if not place["next"] or closed or place["state"] in ("reserved", "sent", "unknown") or last["run_id"] != run_id:
+                return place["next"]
+            request = self.harness.query(run_id, last["request_id"])["request"]
+            return self._stale(run_id, request, bool(place["barred"]) or place["state"] == "unresolved") or place["next"]
+        return [{**place, "next": told(place)} for place in positions]
+
+    def _stale(self, run_id: str, request: dict, same: bool) -> str | None:
+        """这一笔按现在的锁定不能照旧再发：为什么，怎样才能再做。能发就为空。same 表示只能照原来的内容发，不能按现在的锁定重写。"""
+        if not self._decided(run_id):
+            return None
+        if request["task"]["source"] and self._shifted(run_id):
+            _, matrix, plan, _ = self._saved(run_id)
+            row = next(row for row in plan.rows if row.opportunity == request["task"]["source"]["opportunity"])
+            task = next(task for task in plan.tasks if task.id == row.task_id)
+            return (f"{SHIFTED}，请求 {request['request_id']} 不照旧发。锁定回到封存时那样，才能在原运行再做。否则"
+                    f"{refill(run_id, row.fills, task, self._first(run_id, matrix, self._look(run_id)[0].locks, task))}")
+        if request["task"]["use"] != "preview":
+            return None
+        try:
+            if self._redone(run_id, request) == request["task"] or not same:
+                return None
+        except Refused as refusal:
+            return refusal.reason
+        return f"请求 {request['request_id']} 是按以前的锁定写的，不照旧发。锁定改回写它时那样，才能由用户决定再执行一次"
 
     def _decided(self, run_id: str) -> bool:
         """有过锁定的运行，没有被收下的构思和预览图发不发、发什么都按现在的锁定决定，不照存着的重发。"""
@@ -828,11 +884,18 @@ class Studio:
         aim = found.aim(result)
         return (set() if aim else {found.place}), aim and self._still(run_id, found, aim), refused
 
-    def unagreed(self, run_id: str, place: str) -> None:
-        """别的运行要接过这个机会原来的任务：用户已经同意改派、还没有派发的不能接。与 _settle 用同一个决定，只看不登记。"""
+    def _kept(self, run_id: str) -> tuple[str, str, bool] | None:
+        """留着等改派、还没有派发的机会：哪一个，接下来怎样，用户是不是已经同意改派。与 _settle 用同一个决定，只看不登记。"""
         found = self._weigh(run_id)
-        if found and found.place == place and self._amended(run_id, found, {})[0].change:
-            raise Refused("CONFLICT", f"运行 {run_id} 的机会 {place} 已经同意改派，还没有派发，不能转交原来的任务。请在原运行执行 resume，或先撤回同意再接续")
+        if not found or not found.place or found.sent:
+            return None
+        result = self._amended(run_id, found, {})[0]
+        return found.place, self._next(run_id, found, result), bool(result.change)
+
+    def unagreed(self, run_id: str, place: str) -> None:
+        """别的运行要接过这个机会原来的任务：用户已经同意改派、还没有派发的不能接。"""
+        if (kept := self._kept(run_id)) and kept[0] == place and kept[2]:
+            raise Refused("CONFLICT", f"运行 {run_id} 的机会 {place} 已经同意改派，还没有派发，不能转交原来的任务。{self._onward(run_id)[place]['next']}")
 
     def _still(self, run_id: str, found: Weighing, aim: tuple):
         """发出时再核：把同一个决定再算一次，结果不同就不放行。只看结果，不影响结果的变化不拦。
@@ -845,17 +908,14 @@ class Studio:
                 raise Refused("CONFLICT", f"机会 {number(found.place)} 的依据刚变过，须重新决定")
         return None if found.sure or (found.late and aim == PLANNED) else still
 
-    def _again(self, run_id: str, request_id: str):
+    def _again(self, run_id: str, request_id: str, redo: bool = False):
         """用户指明再执行一次的这一笔，属于留下的机会、又还没有派发的，须正是现在该做的那一项。返回发出时再核一次的办法，不属于的返回空。
 
-        有过锁定的运行里，存着的内容须合现在的锁定。
+        有过锁定的运行里，存着的内容须合现在的锁定。redo 表示重出：预览图按现在的锁定重写，不核旧内容，锁定待复核的由 _bound 拦。
         """
         request = accepted(self.harness.query(run_id, request_id))["request"]
-        if self._decided(run_id):
-            if request["task"]["use"] == "preview" and self._redone(run_id, request) != request["task"]:
-                raise Refused("CONFLICT", f"请求 {request_id} 是按以前的锁定写的，不照旧发")
-            if request["task"]["source"] and self._shifted(run_id):
-                raise Refused("CONFLICT", f"{SHIFTED}，请求 {request_id} 不照旧发")
+        if not (redo and request["task"]["use"] == "preview") and (told := self._stale(run_id, request, True)):
+            raise Refused("CONFLICT", told)
         found = self._weigh(run_id) if request["task"]["source"] and request["taken"] is False else None
         if not found or request["position"].rpartition("/")[0] != found.place:
             return None
@@ -1289,7 +1349,11 @@ class Studio:
         """
         spec, matrix, plan, plan_ref = self._saved(run_id)
         if self._shifted(run_id):
-            return [{"position": place, "status": "DENIED", "reason": item["next"]} for place, item in self._onward(run_id).items() if item["reason"] == SHIFTED]
+            waiting = {place: item["next"] for place, item in self._onward(run_id).items() if item["reason"].startswith(SHIFTED)}
+            # 一项任务要交几份、只收下了一部分的，其余几份也不照旧发。
+            waiting |= {item["position"]: item["next"] for item in self._told(run_id, self.harness.query(run_id)["positions"])
+                        if item["use"] == "ideation" and item["requests"][-1]["taken"] is False and item["position"].rpartition("/")[0] not in waiting}
+            return [{"position": place, "status": "DENIED", "reason": told} for place, told in waiting.items()]
         decided = self._decided(run_id)
         places = {item["position"]: item for item in self.harness.query(run_id)["positions"]}
         outputs = {task.id: task.outputs for task in plan.tasks}
@@ -1361,15 +1425,13 @@ class Studio:
         if report["plan"]:
             if feedback := self._feedback(run_id, None)[0]:
                 report["feedback"] = feedback
-        waiting = {place: item for place, item in self._onward(run_id).items() if item["reason"] == SHIFTED} if report["plan"] else {}
         report["positions"] = [
             {"position": p["position"], "use": p["use"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],
              "items": [item["item"] for item in p["items"]],
-             "next": waiting[place]["next"] if (place := p["position"].rpartition("/")[0]) in waiting else f"{p['next']}。{AGAIN[p['use']]}" if p["conditional"] and not p["barred"] else p["next"],
-             "note": p["requests"][-1]["note"], "running": p["running"],
+             "next": p["next"], "note": p["requests"][-1]["note"], "running": p["running"],
              # 别的运行为同一张图花的，不算在这次运行里。
              "settled": [r["settled"] for r in p["requests"] if r["run_id"] == run_id], "requests": [r["request_id"] for r in p["requests"]]}
-            for p in view["positions"]
+            for p in self._told(run_id, view["positions"])
         ]
         # 可用 query --record 调阅的候选和清单。
         kept = sorted(name for name in view["records"] if name.startswith(("candidate/", "delivery/", "cea/", "choice/", "rehearsal-", "assignment/", "probe/")))

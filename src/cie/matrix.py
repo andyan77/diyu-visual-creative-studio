@@ -54,6 +54,10 @@ class CanonicalMatrix:
         relation = self.relations[self.names[lock.relation]]
         return FixedItem(lock.id, f"{relation.label or relation.observe}已由用户锁定为“{lock.text}”，不能改变")
 
+    def touched(self, task: TaskSpec, locks) -> tuple[Lock, ...]:
+        """这项任务会改动哪几项锁定的关系。改得动就不能接着做，要先解除。"""
+        return tuple(lock for lock in locks if self.names.get(lock.relation) in {task.relation, *task.links})
+
     def sights(self) -> dict[str, list]:
         """每项关键关系要看哪些视图，各按什么要求看。显示名称不算。"""
         return {key: [[view, self.views[view].text] for view in item.views] for key, item in self.key_relations.items()}

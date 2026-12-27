@@ -76,7 +76,7 @@ class ShelfTest(CastingCase):
         waiting = [item for item in self.now.shelf("r1")["not_sent"] if item["kind"] == "planned"]
         self.assertEqual([item["opportunity"] for item in waiting], ["b1/o1", "b1/o2"])
         self.now.revoke("r1", "local-user", "先停")
-        self.assertEqual({item["reason"] for item in self.now.shelf("r1")["not_sent"] if item["kind"] == "planned"}, {"已撤权，没有派发"})
+        self.assertEqual({item["reason"] for item in self.now.shelf("r1")["not_sent"] if item["kind"] == "planned"}, {"没有派发，已撤权：先停"})
         self.ok(self.extend(resumed=[waiting[0]["opportunity"]]))
         self.assertEqual(self.got(use="idea"), 1)
 
@@ -219,7 +219,7 @@ class TraceTest(CastingCase):
         self.assertEqual(found, {"ref": content["judgments"][question], "runtime": None})
 
     def test_a_matrix_that_changes_how_pictures_are_taken_is_not_accepted(self):
-        """带来的图是照原来的视图要求出的：用到的视图要求变了、任务要看的视图多了，登记之前就拒绝。只改显示名称和用不到的照常。"""
+        """带来的图是照原来的视图要求出的：要求变了、关系要看的视图多了，登记之前就拒绝。只改显示名称的照常。"""
         self.begin()
 
         def text(matrix):
@@ -227,26 +227,43 @@ class TraceTest(CastingCase):
 
         def more(matrix):
             matrix["relations"][1]["views"] = ["full", "face"]
-        def refused(change, told, run_id="r2", parent="r1", **given):
+        for change in (text, more):
             matrix = self.upgraded()
             change(matrix)
-            done = self.extend(run_id, parent, matrix=matrix, **given)
-            self.assertEqual((done["status"], self.now.query(run_id)["status"]), ("INVALID_INPUT", "NOT_FOUND"))
-            self.assertIn(told, done["reasons"][0])
-        refused(text, "新矩阵改了视图 full 的要求")
-        self.ok(self.extend("r8", grant=self.another("g8", images=20), fill=aim("studio")))
-        self.now.deliver("r8")
-        # 摄影棚那一版只有全景：多要看近景的不能接，只改近景要求的不相干，照常接。
-        alone = {"grant": self.another("g9", images=20), "candidates": [self.of("studio", "r8")]}
-        refused(more, "要看的视图与当时派发的不同", "r9", "r8", **alone)
-        matrix = self.upgraded()
-        matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
-        self.ok(self.extend("r9", "r8", matrix=matrix, **alone))
+            done = self.extend(matrix=matrix)
+            self.assertEqual((done["status"], self.now.query("r2")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+            self.assertIn("“场景”要看的视图或视图的要求", done["reasons"][0])
         matrix, asked = self.upgraded(), len(self.asked)
         matrix["views"][0]["label"] = "远景"
         self.ok(self.extend(matrix=matrix))
         self.ok(self.now.deliver("r2"))
         self.assertFalse([item for item in self.asked[asked:] if item[0] == "observation"], "没有变的不重问")
+
+    def test_each_relation_is_judged_from_the_same_views_as_before(self):
+        """每项关系靠哪些视图取证也不能变：多看一个、两项互换，旧图旧判断都不算数，登记之前就拒绝。"""
+        self.begin()
+        for name, views in {"人物多看全景": {"cast": ["full", "face"]}, "人物场景互换": {"cast": ["full"], "scene": ["face"]}}.items():
+            with self.subTest(name):
+                matrix = self.upgraded()
+                for relation in matrix["relations"]:
+                    relation["views"] = views.get(relation["id"], relation["views"])
+                done = self.extend(matrix=matrix)
+                self.assertEqual((done["status"], self.now.query("r2")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+                self.assertIn("要看的视图或视图的要求", done["reasons"][0])
+
+    def test_a_view_that_is_not_used_does_not_stop_it(self):
+        """摄影棚那一版只有全景：场景或人物改成要靠别的视图看的不能接，只改近景要求的不相干，照常接。"""
+        self.begin()
+        self.ok(self.extend("r8", grant=self.another("g8", images=20), fill=aim("studio")))
+        self.now.deliver("r8")
+        given = {"grant": self.another("g9", images=20), "candidates": [self.of("studio", "r8")]}
+        for relation in (0, 1):
+            matrix = self.upgraded()
+            matrix["relations"][relation]["views"] = ["full", "face"]
+            self.assertEqual((self.extend("r9", "r8", matrix=matrix, **given)["status"], self.now.query("r9")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+        matrix = self.upgraded()
+        matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
+        self.ok(self.extend("r9", "r8", matrix=matrix, **given))
 
     def test_a_matrix_that_changes_the_old_task_is_not_accepted(self):
         """新版改了带来的任务的说法：拿新说法判断旧成果就不是当时派发的那一项，登记之前就拒绝。"""

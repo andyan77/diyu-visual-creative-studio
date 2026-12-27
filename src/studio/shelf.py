@@ -13,8 +13,8 @@ SHIFTED = "计划是按封存时的锁定做的，锁定后来变了"
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
 
 
-def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
-    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward）。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts, steps) -> dict:
+    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward），steps 是任何接续之前先要做的。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
     delivered, unshown = {}, {}
     for key, content in deliveries.items():
         for item in content["list"]:
@@ -49,7 +49,7 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, 
         "not_shown_for_limit": [item for name, item in unshown.items() if name not in listed],
         "drafts": [
             *(_draft(item, {place["position"]: place for place in pool["positions"]}) for item in pool["drafts"]),
-            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": "接续时用 --candidate 写明从它开始"}
+            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": route(view["run_id"], steps, f"--candidate {item.candidate}")}
               for item in verdicts if item.develop)],
         "not_sent": unsent,
         "unclear": [
@@ -68,33 +68,47 @@ def _draft(item: dict, places: dict[str, dict]) -> dict:
     return {"kind": "incomplete", **item, "next": place["next"]}
 
 
-def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool) -> dict[str, dict]:
-    """还没有派发的机会 → 为什么没有派发，怎样接着做。moved 是已由接续运行接过去的，shifted 表示锁定在封存之后变了。"""
-    revoked, found = {item["position"] for item in view["revoked"]}, {}
-    for place in (f"{row.batch}/{row.opportunity}" for row in plan.rows):
+def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: str | None, kept: tuple | None, first: dict[str, tuple[str, ...]]) -> dict[str, dict]:
+    """还没有派发的机会 → 为什么没有派发，怎样接着做。每条都照做得通。
+
+    moved 是已由接续运行接过去的，shifted 表示锁定在封存之后变了，closed 是原运行现在不能派发的原因。
+    kept 是留着等改派的机会和它接下来怎样。first 是各机会接续之前先要做的，由与执行时相同的判断给出。先要做的相同的写成一条命令。
+    """
+    revoked, found, groups, tasks = {item["position"] for item in view["revoked"]}, {}, {}, {task.id: task for task in plan.tasks}
+    for row in plan.rows:
+        place = f"{row.batch}/{row.opportunity}"
         if sent(view["positions"], place):
             continue
         if place in moved:
             run, name = moved[place]["run"], moved[place]["as"]
-            found[place] = {"reason": f"已由运行 {run} 接续，在那边是 {name}", "continued_by": moved[place], "next": (
-                f"到运行 {run} 查看。它在那边没有派发就被撤权的，从那次运行接续：--from {run} --resume {name}")}
+            found[place] = {"reason": f"已由运行 {run} 接续，在那边是 {name}", "continued_by": moved[place], "next": f"怎样接着做，用 shelf --run {run} 查看"}
         elif any(name.startswith(f"{place}/") for name in revoked):
-            found[place] = {"reason": "已由用户单独撤权，没有派发", "next": "不能原样续做。要做请在接续时用 --fill 写明要补的作用"}
-        elif "整个运行" in revoked:
-            found[place] = {"reason": "已撤权，没有派发", "next": f"接续时用 --resume {place} 写明续做"}
+            found[place] = {"reason": "已由用户单独撤权，没有派发", "next": f"不能原样续做。{refill(run_id, row.fills, tasks[row.task_id], first[place])}"}
         else:
-            found[place] = {"reason": SHIFTED if shifted else "计划了还没有派发", "next": f"在原运行执行 resume，或接续时用 --resume {place} 写明续做"}
-    if held := [place for place, item in found.items() if item["reason"] == SHIFTED]:
-        told = (
-            f"{SHIFTED}，{'、'.join(held)} 不再照旧发出，已经发出的照旧。待复核的先重新锁定或解除。锁定回到封存时那样，执行 resume 就接着发，"
-            f"否则从这次运行再接续：extend --run 新的运行 --from {run_id} --grant 授权文件 {' '.join(f'--resume {place}' for place in held)}")
-        found |= {place: {"reason": SHIFTED, "next": told} for place in held}
+            groups.setdefault((kept[1] if kept and kept[0] == place else None, first[place]), []).append(place)
+    for (waiting, steps), places in groups.items():
+        names = "、".join(places)
+        here = f"现在不能在原运行派发：{closed}" if closed else "锁定回到封存时那样，执行 resume 就接着发" if shifted else waiting or "可以在原运行执行 resume"
+        told = f"{f'{SHIFTED}，{names} 不再照旧发出，已经发出的照旧。' if shifted else ''}{here}。要另行接续 {names}：{route(run_id, steps, ' '.join(f'--resume {place}' for place in places))}"
+        found |= {place: {"reason": "；".join(filter(None, [SHIFTED if shifted else None, closed and f"没有派发，{closed}"])) or "计划了还没有派发", "next": told} for place in places}
     return found
+
+
+def route(run_id: str, steps, options: str) -> str:
+    """从这次运行接续要执行的命令，和在它之前先要做的。"""
+    return f"{'先'.join(['', *(f'{step}，' for step in steps)])}{'再' if steps else ''}执行 extend --run 新的运行 --from {run_id} --grant 授权文件 {options}"
+
+
+def refill(run_id: str, aim, task, steps) -> str:
+    """原来的任务不能照做时，另补一个同样作用的。"""
+    if not (aim := aim or next(iter(task.fills), None)):
+        return "要补就在接续时用 --fill 写明还缺的作用"
+    return f"还缺这项作用时，{route(run_id, steps, f'--fill {aim.relation}={aim.effect}')}"
 
 
 def stuck(waiting: dict[str, dict]) -> str | None:
     """锁定变了、不再照旧发出的那些机会怎样接着做，没有就为空。"""
-    return next((item["next"] for item in waiting.values() if item["reason"] == SHIFTED), None)
+    return "。".join(dict.fromkeys(item["next"] for item in waiting.values() if item["reason"].startswith(SHIFTED))) or None
 
 
 def _pick(item: dict) -> dict:
