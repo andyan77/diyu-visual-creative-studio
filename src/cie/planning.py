@@ -175,7 +175,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
 
     def spend(task: TaskSpec) -> dict[str, int]:
         return whole(rules, task)
-    left = {name: resources.get(name, 0) - beside.get(name, 0) for name in {*resources, *beside}}
+    left = {name: max(resources.get(name, 0) - beside.get(name, 0), 0) for name in {*resources, *beside}}
     chosen, dropped = choose(pool.values(), room, left, order, spend) if required else ([], {})
     if required and not chosen or lacking(beside, resources):
         first = [f"带来的方案获准补 {beside['images']} 张图，也从余量里出"] if beside.get("images") else []

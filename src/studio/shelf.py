@@ -59,7 +59,8 @@ def _draft(item: dict, places: dict[str, dict]) -> dict:
     """一份缺关键内容的草稿，和现在的下一步。这个位置后来补齐了的，原件照留，写明由哪一笔补齐。"""
     place = places[item["position"]]
     if place["lacking"] <= 0:
-        done = "、".join(dict.fromkeys(found["request_id"] for found in place["items"]))
+        made = dict.fromkeys(found["request_id"] for found in place["items"])
+        done = "、".join([key for key in made if key != item["request_id"]] or made)
         return {"kind": "incomplete", **item, "filled_by": done, "next": f"已由 {done} 补齐，不用再补。这份原件只供查看"}
     return {"kind": "incomplete", **item, "next": place["next"]}
 

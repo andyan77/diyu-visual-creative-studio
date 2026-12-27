@@ -53,6 +53,8 @@ class ExtendingTest(unittest.TestCase):
         self.assertEqual(enough.status, "OK")
         short = self.extend({"calls": 7, "images": 1}, fill=aim("studio"), beside={"calls": 1, "images": 1})
         self.assertEqual((short.status, short.reasons[0]), ("GAP", "带来的方案获准补 1 张图，也从余量里出"))
+        over = self.extend({"calls": 7, "images": 1}, fill=aim("studio"), beside={"calls": 2, "images": 2})
+        self.assertEqual(over.reasons[1:], ("images至少需要 1，可用 0",))
         alone = self.extend({"calls": 7, "images": 1}, beside={"calls": 2, "images": 2})
         self.assertEqual((alone.status, alone.reasons[1:]), ("GAP", ("images 需要 2，可用 1",)))
 
