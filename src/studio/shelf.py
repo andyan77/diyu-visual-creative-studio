@@ -10,8 +10,8 @@ from studio.carry import sent
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
 
 
-def retained(spec, matrix, plan, sealed, pool: dict, view: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
-    """四类留存，加上还说不清结果的位置。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, moved: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
+    """四类留存，加上说不清结果的和执行失败的位置。moved 是已由接续运行接过去的机会。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
     delivered, unshown = {}, {}
     for key, content in deliveries.items():
         for item in content["list"]:
@@ -39,9 +39,7 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, deliveries: dic
         if row.replaces:
             unsent.append(task(row.replaces, kind="replaced", opportunity=place, reason="这个机会按反馈换成了别的任务，原任务没有派发"))
         if not sent(view["positions"], place):
-            stopped = "整个运行" in revoked or any(name.startswith(f"{place}/") for name in revoked)
-            unsent.append(task(row.task_id, kind="planned", opportunity=place, reason="已撤权，没有派发" if stopped else "计划了还没有派发", next=(
-                f"接续时用 --resume {place} 写明续做" if stopped else f"在原运行执行 resume，或接续时用 --resume {place} 写明续做")))
+            unsent.append(task(row.task_id, kind="planned", opportunity=place, **_onward(place, revoked, moved.get(place))))
     unsent += [task(item.task_id, kind="unselected", reason=item.reason) for item in plan.unselected]
     return {
         "delivered_not_chosen": list(delivered.values()),
@@ -53,8 +51,20 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, deliveries: dic
         "not_sent": unsent,
         "unclear": [
             {"position": item["position"], "state": item["state"], "request_id": item["requests"][-1]["request_id"], "next": item["next"]}
-            for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned")],
+            for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned") or item["state"] == "failed" and not item["items"]],
     }
+
+
+def _onward(place: str, revoked: set[str], moved: dict | None) -> dict:
+    """还没有派发的机会，为什么没有派发，怎样接着做。"""
+    if moved:
+        return {"reason": f"已由运行 {moved['run']} 接续，在那边是 {moved['as']}", "continued_by": moved, "next": (
+            f"到运行 {moved['run']} 查看。它在那边没有派发就被撤权的，从那次运行接续：--from {moved['run']} --resume {moved['as']}")}
+    if any(name.startswith(f"{place}/") for name in revoked):
+        return {"reason": "已由用户单独撤权，没有派发", "next": "不能原样续做。要做请在接续时用 --fill 写明要补的作用"}
+    if "整个运行" in revoked:
+        return {"reason": "已撤权，没有派发", "next": f"接续时用 --resume {place} 写明续做"}
+    return {"reason": "计划了还没有派发", "next": f"在原运行执行 resume，或接续时用 --resume {place} 写明续做"}
 
 
 def _pick(item: dict) -> dict:

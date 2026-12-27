@@ -185,13 +185,69 @@ class ResumedTest(CastingCase):
         text = done["plan"]["rows"][0]["text"]
         self.studio().resume("r1")
         self.assertEqual((self.got(text), self.got(use="idea")), (1, 2))
-        self.assertIn("已交给接续运行 r2 续做", str(self.now.query("r1")["revoked"]))
+        told = self.now.query("r1")
+        self.assertEqual((told["revoked"], told["continued"]), ([], [{"opportunity": "b1/o2", "run": "r2", "as": "b2/o1"}]), "这不是撤权")
+        self.assertNotIn("撤权", str(self.now.deliver("r1")["actions"]))
+
+    def test_what_moved_can_always_be_found_again(self):
+        """接过去之后又被撤权：父运行指得出去了哪里，从那次运行还能再接着做，合计只做一次。"""
+        self.planned()
+        plan = self.now._dispatch
+        self.now._dispatch = lambda *given: []
+        self.ok(self.extend(resumed=["b1/o2"]))
+        self.now._dispatch = plan
+        self.now.revoke("r2", "local-user", "先不做")
+        waiting = {item["opportunity"]: item for item in self.now.shelf("r1")["not_sent"] if item["kind"] == "planned"}
+        self.assertEqual(waiting["b1/o2"]["continued_by"], {"run": "r2", "as": "b2/o1"})
+        self.assertNotIn("continued_by", waiting["b1/o1"])
+        there, = [item for item in self.now.shelf("r2")["not_sent"] if item["kind"] == "planned"]
+        self.assertEqual((there["opportunity"], there["task_id"]), ("b2/o1", waiting["b1/o2"]["task_id"]))
+        self.assertEqual(self.extend("r3", resumed=["b1/o2"])["status"], "CONFLICT")
+        self.assertEqual(self.now.query("r3")["status"], "NOT_FOUND", "登记之前就说明，不占用运行编号")
+        done = self.ok(self.extend("r3", "r2", resumed=["b2/o1"]))
+        self.assertEqual((done["plan"]["rows"][0]["origin"], self.got(use="idea")), ("r2/b2/o1", 1))
+
+    def test_what_failed_there_is_listed_there(self):
+        self.planned()
+        self.studio({"": "fail"})
+        self.ok(self.extend(resumed=["b1/o2"]))
+        lost, = self.now.shelf("r2")["unclear"]
+        self.assertEqual((lost["position"], lost["state"]), ("b2/o1/s1", "failed"))
+        self.assertIn("再执行", lost["next"])
+
+    def test_one_the_user_stopped_is_not_taken_up(self):
+        """用户单独撤掉的机会，不能借接续绕过去，留存里也照实写。"""
+        self.planned()
+        with self.now.harness.store.write() as db:
+            self.now.harness._withdraw(db, self.now.harness._run("r1"), "b1/o2/s1", "local-user", "这项不要了")
+        told = next(item for item in self.now.shelf("r1")["not_sent"] if item.get("opportunity") == "b1/o2")
+        self.assertIn("单独撤权", told["reason"])
+        done = self.extend(resumed=["b1/o2"])
+        self.assertEqual((done["status"], self.got(use="idea")), ("CONFLICT", 0))
+        self.assertIn("单独撤权", done["reasons"][0])
 
     def test_only_one_continuation_gets_it(self):
         self.planned()
         self.ok(self.extend(resumed=["b1/o2"]))
         self.assertEqual(self.extend("r3", resumed=["b1/o2"])["status"], "CONFLICT")
         self.assertEqual(self.got(use="idea"), 1)
+
+    def test_two_continuations_reach_for_it_at_the_same_moment(self):
+        """都通过了登记前的核对：保存计划的写事务里只放行一个，另一个的计划不存。"""
+        self.planned()
+        start, sessions = threading.Barrier(2), {name: self.studio() for name in ("r2", "r3")}
+
+        def go(name):
+            plan = sessions[name]._plan
+            sessions[name]._plan = lambda *given: (plan(*given), start.wait())[0]
+            return sessions[name].extend(name, "r1", self.another(name), resumed=["b1/o2"])
+        with ThreadPoolExecutor(2) as pool:
+            done = list(pool.map(go, sessions))
+        self.assertEqual(sorted(item["status"] for item in done), ["CONFLICT", "OK"], done)
+        won = next(item["run_id"] for item in done if item["status"] == "OK")
+        self.assertEqual((self.got(use="idea"), self.now.query("r1")["continued"][0]["run"]), (1, won))
+        lost = {"r2", "r3"} - {won}
+        self.assertEqual(self.now.harness.recorded(lost.pop(), "plan"), {})
 
     def test_the_parent_sends_it_first(self):
         """登记接续之后、封存计划之前，父运行先发了：接续不另做，计划也不存。"""
@@ -360,6 +416,84 @@ class SharedPictureTest(CastingCase):
             self.assertEqual(self.ok(self.now.resume(name))["gaps"], [])
             self.assertEqual(len(self.ok(self.now.deliver(name))["list"]), 2)
         self.assertEqual(self.drawn(), 1)
+
+    def flawed(self):
+        """r2 补出了那张图，主责看出画错了。r3 是同一父版的另一次接续。"""
+        gap = self.lacking()
+        self.ok(self.extend(grant=self.another("r2", images=8), views=[gap]))
+        name, view = gap.split("/")
+        self.wrong[f"{self.scheme(name)}-{view}"] = "方扣画成了圆扣"
+        self.now.deliver("r2")
+        return gap, self.mine("r2")[0]["request_id"]
+
+    def test_a_picture_known_to_be_wrong_brings_its_problem_along(self):
+        """有图但主责已判有问题：取来时问题一起来，不算合格，也不另起首发。重出接在最新一笔后面，复验过才算数。"""
+        gap, old = self.flawed()
+        self.studio(ask=None)
+        done = self.ok(self.extend("r3", grant=self.another("r3", images=8), views=[gap]))
+        item, = done["gaps"]
+        self.assertEqual((item["flaw"], item["request_id"], done["complete"], self.mine("r3")), ("方扣画成了圆扣", old, False, []))
+        self.assertEqual(self.drawn(), 1)
+        name, view = gap.split("/")
+        again = f"fixed-{self.scheme(name)}-{view}"
+        text = self.saved()[name]["proposal"]
+        self.pictures = {f"{text} & 上一张图有问题": [self.picture(again)], **self.pictures}
+        self.people[again] = "calm"
+        self.studio()
+        self.ok(self.now.redo("r3", old, "user_request"))
+        new, = self.mine("r3")
+        self.assertEqual(new["predecessor"], old)
+        self.assertTrue(any("方扣画成了圆扣" in text for key, text in self.texts() if key == new["request_id"]), "原问题须送到")
+        done = self.ok(self.now.deliver("r3"))
+        self.assertEqual((done["complete"], [item for item in done["actions"] if item["kind"] == "repair"]), (True, []))
+        self.assertEqual(self.ok(self.now.query("r3"))["gaps"], [])
+        # 另一次接续仍用自己判过的那张，知道后来重出过。
+        self.assertEqual(self.now.query("r2")["gaps"][0]["flaw"], "方扣画成了圆扣")
+        self.assertEqual(self.now.redo("r2", old, "user_request")["status"], "CONFLICT")
+        self.assertIn(new["request_id"], self.place("r2", gap)["next"])
+
+    def test_a_picture_whose_file_is_gone_is_not_redrawn_by_itself(self):
+        """有过图而原件打不开：照实写缺图，不自动重画，也不当成没有出过。恢复原件就能用。"""
+        gap = self.lacking()
+        self.ok(self.extend(grant=self.another("r2", images=8), views=[gap]))
+        name, view = gap.split("/")
+        ref = next(item["ref"] for item in self.now.harness.previews("r2")["previews"] if (item["candidate"], item["view"]) == (name, view))
+        fetch = self.now.harness.store.fetch_bytes
+
+        def lost(wanted):
+            if wanted == ref:
+                raise OSError("打不开")
+            return fetch(wanted)
+        self.studio(ask=None).harness.store.fetch_bytes = lost
+        done = self.ok(self.extend("r3", grant=self.another("r3", images=8), views=[gap]))
+        self.assertEqual((done["gaps"][0]["lost"], done["gaps"][0]["request_id"], self.mine("r3"), self.drawn()), (True, self.mine("r2")[0]["request_id"], [], 1))
+        self.studio()
+        self.assertEqual(self.ok(self.now.resume("r3"))["gaps"], [])
+
+    def test_a_revision_keeping_a_redrawn_picture_travels_alone(self):
+        """改版沿用的是上一版重出过的图，只带这一版接续：图照用，再要改时接在那张后面。"""
+        self.begin()
+        home = self.of("home")
+        old = self.place("r1", f"{home}/full")["request_id"]
+        self.pictures = {"坐在窗边 & 上一张图有问题": [self.picture("again-home-full")], **self.pictures}
+        self.studio()
+        self.ok(self.now.redo("r1", old, "user_request", "窗外太亮"))
+        self.now.deliver("r1")
+        kept = self.place("r1", f"{home}/full")["request_id"]
+        made = self.ok(self.now.revise("r1", {
+            "parent": home, "proposal": "人物坐在窗边，手提包放在膝上，坐姿更放松", "key_relations": ["窗光"], "conditions": [],
+            "by": "视觉主责", "stand_in": True, "basis": "调坐姿", "keeps": {"full": "取景没有变", "face": "人物没有变"}}))["candidate"]["id"]
+        self.ok(self.extend(candidates=[made]))
+        self.assertEqual({(item["candidate"], item["request_id"]) for item in self.now.harness.previews("r2")["previews"] if item["view"] == "full"}, {(made, kept)})
+        self.ok(self.now.deliver("r2"))
+        self.assertEqual((self.now.query("r2")["gaps"], self.mine("r2")), ([], []))
+
+    def test_the_bill_is_plain_before_anything_is_sent(self):
+        gap = self.lacking()
+        done = self.ok(self.extend(grant=self.another(images=5), views=[gap], dispatch=False))
+        self.assertEqual((done["project_images"], self.drawn()), ({"used": 3, "limit": 5, "left": 2}, 0))
+        short = self.extend("r3", grant=self.another("r3", images=4), fill=aim("studio", "stage"))
+        self.assertEqual((short["status"], short["project_images"]), ("GAP", {"used": 3, "limit": 4, "left": 1}))
 
     def test_it_is_not_drawn_without_leave(self):
         """没有写明获准补的图不出，缺口照报。"""

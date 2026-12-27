@@ -33,8 +33,8 @@ class CastingCase(StudioCase):
         drawn, self.pictures = drawing.prepare(self.shelf)
         self.commission, self.paths = attach({**self.commission, "images": drawn["images"]}, self.shelf)
         self.names = {hashlib.sha256((self.shelf / f"{name}.png").read_bytes()).hexdigest(): name for name in drawing.PICTURES}
-        # 近景里的人物，缺省都安静。verdicts 是主责对某个场景的合格判断。
-        self.people, self.verdicts, self.asked, self.shift, self.develop = {}, {}, [], 0, {}
+        # 近景里的人物，缺省都安静。wrong 是主责看出画错了的图。verdicts 是主责对某个场景的合格判断。
+        self.people, self.verdicts, self.asked, self.shift, self.develop, self.wrong = {}, {}, [], 0, {}, {}
 
     def picture(self, name):
         """另画一张，用来替换样例里的。"""
@@ -77,7 +77,8 @@ class CastingCase(StudioCase):
         if question.kind == "observation":
             name, shown = self.scheme(question.subject), self.shown(question.subject)
             face = self.names[shown["face"]] if "face" in shown else None
-            return {**base, "response": "full", "basis": "看图", "effects": {
+            flaws = [{"view": view, "text": self.wrong[self.names[ref]]} for view, ref in shown.items() if self.names[ref] in self.wrong]
+            return {**base, "response": "full", "basis": "看图", "flaws": flaws, "effects": {
                 "scene": name if "full" in shown else "unknown", "cast": self.people.get(face, "calm") if face else "unknown"}}
         if question.kind == "appraisal":
             name = self.scheme(question.subject)

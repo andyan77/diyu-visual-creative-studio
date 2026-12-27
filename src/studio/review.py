@@ -27,9 +27,10 @@ class Places:
     这一版没有看过的图，沿用上一版对它的结论。都没有看过，就是出图时要求改正的问题（asked）。
     对照图不占图位，能不能用也由 Harness 一并给出（contrasts），打不开的不在其中。
     接续带来的图（brought）从带来时的结论起头，不再追到父运行里的上一版。
+    别的运行为同一张图出的（rows 里写明 run_id），这里还没有看过之前，沿用那边看过的结论（elsewhere），原来的问题因此一起带来。
     """
 
-    def __init__(self, previews, positions, revisions: dict, candidates, looks: dict, asked, contrasts=None, brought=()):
+    def __init__(self, previews, positions, revisions: dict, candidates, looks: dict, asked, contrasts=None, brought=(), run_id=None, elsewhere=None):
         self.contrasts = contrasts or {}
         self.now = {(item["candidate"], item["view"]): item for item in previews}
         self.rows = {place["position"]: place["requests"] for place in positions if place["use"] == "preview"}
@@ -42,7 +43,11 @@ class Places:
             if image["request_id"] not in {row["request_id"] for row in self.rows.get(f"{image['candidate']}/{image['view']}", ())}}
         fixed = {item["candidate"] for item in brought}
         self.parents = {item.id: item.parent for item in candidates if item.id not in fixed}
-        self.looks, self.asked = looks, asked
+        self.asked, self.abroad = asked, {
+            f"{position.partition('/')[0]}/{row['request_id']}" for position, rows in self.rows.items() for row in rows if row["run_id"] != run_id}
+        # 几次运行都看过的，有问题的优先，其次取最近的。
+        found = elsewhere(self.abroad - set(looks)) if self.abroad and elsewhere else {}
+        self.looks = {**{key: next((look for look in reversed(seen) if look["flaw"]), seen[-1]) for key, seen in found.items()}, **looks}
 
     def pictures(self) -> tuple[Preview, ...]:
         return tuple(
@@ -56,6 +61,8 @@ class Places:
         """这一版看这张图之前就要复验的问题。"""
         if (name, request_id) in self.given:
             return self.given[name, request_id]
+        if (key := f"{name}/{request_id}") in self.abroad and key in self.looks:
+            return self.looks[key]["issue"]
         parent = self.parents.get(name)
         return self.unsettled(parent, request_id) if parent else self.asked(request_id)
 

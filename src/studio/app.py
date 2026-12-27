@@ -375,11 +375,11 @@ class Studio:
             saved = self.harness.recorded(run_id, "plan").get("plan")
             pool, seen = self._pool(run_id), self._look(run_id)[0]
             chosen = self.choices(run_id, rehearsed)
-            carry = self.harness.recorded(run_id, "input").get("continuation")
+            carry, view = self.harness.recorded(run_id, "input").get("continuation"), accepted(self.harness.query(run_id))
             return {
                 "status": "OK", "run_id": run_id, **({"parent": carry["parent"]} if carry else {}), "chosen": [item["candidate"] for item in chosen],
                 **retained(
-                    spec, matrix, plan, parse(TaskPlan, saved) if saved else plan, pool, accepted(self.harness.query(run_id)),
+                    spec, matrix, plan, parse(TaskPlan, saved) if saved else plan, pool, view, self._moved(run_id, view),
                     self.deliveries(run_id, rehearsed), {item["candidate"] for item in chosen}, seen.verdicts)}
         return self._guard(run_id, work)
 
@@ -480,7 +480,8 @@ class Studio:
                 continued = "continuation" in self.harness.recorded(run_id, "input")
                 return {
                     "status": result.status, "run_id": run_id, "reasons": list(result.reasons), "needs": self._needs(result),
-                    **({"due": self._due(run_id), "balance": self.harness.balance(run_id)} if continued else {})}
+                    **({"due": self._due(run_id), "balance": self.harness.balance(run_id),
+                        "project_images": accepted(self.harness.query(run_id))["project_images"]} if continued else {})}
             # 续做的机会随计划一起从父运行接过来，接不过来计划就不存。
             moved = any(row.origin for row in result.plan.rows)
             self.harness.record(run_id, "plan", "plan", result.plan, still=(lambda: self.harness.take_over(run_id)) if moved else None)
@@ -688,7 +689,8 @@ class Studio:
         if went and all(request["taken"] is None or request["state"] in LOST and request["state"] != "sent" for request in went):
             unclear = LOST.get(went[-1]["state"], "它已经停止，没有结果")
         revoked = any(item["position"] == "整个运行" or item["position"].startswith(f"{place}/") for item in view["revoked"])
-        closed = "已撤权" if revoked else "授权已到期" if self.harness.clock() >= view["expires_at"] else None
+        taken = next((item["run"] for item in view["continued"] if item["position"].startswith(f"{place}/")), None)
+        closed = f"已由运行 {taken} 接续" if taken else "已撤权" if revoked else "授权已到期" if self.harness.clock() >= view["expires_at"] else None
         assigned = self.harness.recorded(run_id, "assignment").get(place)
         # 登记了还没发的，占用随时可以让出，不算用掉。
         held = sum((Counter(request["reserved"]) for request in mine if request["state"] == "reserved"), Counter())
@@ -987,7 +989,8 @@ class Studio:
             drawn["previews"], accepted(self.harness.query(run_id))["positions"],
             self.harness.recorded(run_id, "revision"), candidates, self.harness.recorded(run_id, "look"),
             functools.cache(lambda key: self._issue(self.harness.query(run_id, key)["request"]["task"])), drawn["contrasts"],
-            (self.harness.recorded(run_id, "input").get("continuation") or {"candidates": ()})["candidates"])
+            (self.harness.recorded(run_id, "input").get("continuation") or {"candidates": ()})["candidates"],
+            run_id, lambda keys: self.harness.elsewhere(run_id, "look", keys))
 
     @staticmethod
     def _observe(spec, matrix, plan, candidates, places: review.Places, answers, locks=()):
@@ -1228,4 +1231,16 @@ class Studio:
         ]
         # 可用 query --record 调阅的候选和清单。
         kept = sorted(name for name in view["records"] if name.startswith(("candidate/", "delivery/", "cea/", "choice/", "rehearsal-", "assignment/", "probe/")))
-        return {**report, "refused": list(refused), "revoked": view["revoked"], "balance": view["balance"], "records": kept}
+        moved = [{"opportunity": place, **item} for place, item in self._moved(run_id, view).items()]
+        return {
+            **report, "refused": list(refused), "revoked": view["revoked"], **({"continued": moved} if moved else {}),
+            "balance": view["balance"], "project_images": view["project_images"], "records": kept}
+
+    def _moved(self, run_id: str, view: dict) -> dict[str, dict]:
+        """已由接续运行接过去的机会：哪次运行，在那边是哪个机会。"""
+        found = {}
+        for item in view["continued"]:
+            place = item["position"].rpartition("/")[0]
+            row = next(row for row in self.harness.current_plan(item["run"])[0].rows if row.origin == f"{run_id}/{place}")
+            found[place] = {"run": item["run"], "as": f"{row.batch}/{row.opportunity}"}
+        return found

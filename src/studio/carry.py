@@ -72,7 +72,12 @@ def _unsent(harness, parent: str, plan, place: str) -> Resumed:
     row = next((row for row in plan.rows if f"{row.batch}/{row.opportunity}" == place), None)
     if not row:
         raise Refused("NOT_FOUND", f"运行 {parent} 的计划里没有机会 {place}")
-    if sent(harness.query(parent)["positions"], place):
+    view = harness.query(parent)
+    if taken := next((item["run"] for item in view["continued"] if item["position"].startswith(f"{place}/")), None):
+        raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已由运行 {taken} 接续，要再接着做请从那次运行接续")
+    if any(item["position"].startswith(f"{place}/") for item in view["revoked"]):
+        raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已由用户单独撤权，不能原样续做")
+    if sent(view["positions"], place):
         raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做。先在那次运行里执行 resume")
     return Resumed(f"{parent}/{place}", next(task for task in plan.tasks if task.id == row.task_id))
 
