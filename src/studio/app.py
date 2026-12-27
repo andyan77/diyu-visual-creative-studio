@@ -96,7 +96,7 @@ class Weighing:
 
     sent 表示执行端可能已经收下它，不能再换，只核当初的依据还在不在。其中 sure 表示确有一份收下了，其余几份照做；
     unclear 不为空，是说不清到底收下没有、或收下之后没有下文，写明接下来怎么办。能证明从未收下的不算派发。
-    rest 表示还有几份没有交出去。over 表示没有一份确实收下、用户又放弃了说不清的一份，这个机会到此为止。
+    rest 表示还有几份没有交出去。over 不为空，是没有一份确实收下、用户又放弃了说不清的一份，其余几份不发，写明到此为止还是等另一份查清。
     assigned 是已登记的替换。closed 是现在一律不能再派发的原因。left 是决定时的余量。
     late 表示过了 until 还没有派发：只认那之前存下的回答，不再问也不再等。
     """
@@ -109,7 +109,7 @@ class Weighing:
     sure: bool
     unclear: str | None
     rest: bool
-    over: bool
+    over: str | None
     closed: str | None
     assigned: dict | None
     until: float
@@ -552,7 +552,13 @@ class Studio:
                 result, status="OK", change=None, waiting=(), needs=(), offers=(), members=(), relation=None, ablations=idle,
                 reasons=(*result.reasons, "等到时限，改派的依据还没有齐全") if change or result.waiting else result.reasons)
         sure = any(request["taken"] for request in went)
-        over = not sure and any(request["state"] == "abandoned" for request in went)
+        over = None
+        if not sure and any(request["state"] == "abandoned" for request in went):
+            # 停位之后才到的结果只用于对账，不会再算成收下，所以只等还没有停位的。
+            waiting = any(request["state"] in ("sent", "unknown") for request in went)
+            over = "用户已放弃说不清的一份，" + (
+                f"{'其余几份先不发。对账查明另一份已经收下，才会做完其余的；' if rest else '另一份还在对账，'}没有收下或到截止仍查不清，就到此为止。"
+                if waiting else f"{'其余几份不再发出，' if rest else ''}这个机会到此为止。")
         return Weighing(place, compute, kinds, left, sent, sure, unclear, rest, over, closed, assigned, until, late)
 
     def _settle(self, run_id: str) -> tuple[set[str], object, list[dict]]:
@@ -715,7 +721,7 @@ class Studio:
         if found.unclear:
             rest, lapsed = found.rest and not found.sure, ""
             if found.over:
-                lapsed = f"用户已放弃说不清的一份，{'其余几份不再发出，' if rest else ''}这个机会到此为止。"
+                lapsed = found.over
             elif stale:
                 lapsed = "改派的依据后来变了：还没收下的不会再收下，对账查明后按现在的依据重新决定；已经收下的来不及换回。" + (
                     "其余几份先不发，等这一份查清。" if rest else "")

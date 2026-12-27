@@ -147,7 +147,41 @@ class PartsTest(EffectCase):
                 self.assertEqual((view["gaps"], self.now.deliver("r1")["status"], len(self.now.deliver("r1")["list"])), ([], "OK", 2), "其他机会照常")
 
     def test_a_part_found_taken_brings_the_rest(self):
-        """放弃一份之后，对账查明另一份其实已经收下：这项任务已经派发，其余的照做。"""
+        """放弃一份之后，另一份还在对账：其余的先不发，照实写明在等它。查明已经收下就照做其余的，没有收下就到此为止。"""
+        for taken in (True, False):
+            with self.subTest(taken=taken):
+                self.setUp()
+                key = self.one_left()
+                if taken:
+                    self.found(key)
+                else:
+                    self.now.harness.executor.lookup = lambda name: Receipt("not_accepted", reason="从未受理") if name == key else None
+                for _ in range(2):
+                    # 对账按登记的先后进行，排在它前面的那份下一次才发。
+                    self.now.resume("r1")
+                view = self.now.query("r1")
+                self.assertEqual((self.got(), sorted(self.slots()), view["complete"]), (
+                    ((0, 1), ["abandoned", "received", "received"], False) if taken else ((0, 0), ["abandoned", "not_accepted", "not_accepted"], False)))
+                self.assertEqual("其余几份不再发出，这个机会到此为止" in view["feedback"]["next"], not taken)
+
+    def test_a_result_after_the_deadline_brings_nothing(self):
+        """放弃一份、另一份也到截止停位之后，才查到它的完整结果：只用于对账。其余的不发，说明不变。"""
+        key = self.one_left()
+        self.shift = 200
+        self.now.resume("r1")
+        self.quiet()
+        before = self.now.query("r1")["feedback"]["next"]
+        self.assertEqual((sorted(self.slots()), "其余几份不再发出，这个机会到此为止" in before), (["abandoned", "not_accepted", "unresolved"], True))
+        self.found(key)
+        for _ in range(2):
+            self.now.resume("r1")
+        self.assertTrue(self.now.harness.query("r1", key)["request"]["raw"], "结果确实到了")
+        view = self.now.query("r1")
+        self.assertEqual((self.got(), sorted(self.slots()), view["feedback"]["next"], view["complete"]),
+                         ((0, 0), ["abandoned", "not_accepted", "unresolved"], before, False))
+
+    def one_left(self):
+        """要 3 份：一份没有被受理，一份到截止由用户放弃，一份还在对账。返回还在对账的那一笔。"""
         self.of(3, 3)
         self.answered("confirmed")
         went = self.busy(1)
@@ -160,11 +194,10 @@ class PartsTest(EffectCase):
         self.quiet()
         self.now.resume("r1")
         self.assertEqual((self.got(), sorted(self.slots())), ((0, 0), ["abandoned", "not_accepted", "unknown"]))
-        self.found(later[0])
-        for _ in range(2):
-            # 对账按登记的先后进行，排在它前面的那份下一次才发。
-            self.now.resume("r1")
-        self.assertEqual((self.got(), sorted(self.slots()), self.now.query("r1")["complete"]), ((0, 1), ["abandoned", "received", "received"], False))
+        told = self.now.query("r1")["feedback"]["next"]
+        self.assertIn("其余几份先不发。对账查明另一份已经收下，才会做完其余的；没有收下或到截止仍查不清，就到此为止", told)
+        self.assertNotIn("不再发出", told)
+        return later[0]
 
     def found(self, key):
         """执行端查得到这一笔的完整结果。"""
