@@ -193,6 +193,15 @@ class RevisionTest(PreviewCase):
         new = harness.revise("s1", self.revision())["candidate"]["id"]
         self.assertEqual(self.attach().candidates("s1")["placed"]["b1/o1/s1"], [self.first, new])
 
+    def test_lost_original_is_told_apart_from_never_drawn(self):
+        """原件打不开的照列并写明，沿用它的改版也一样。打不开的不能再沿用。"""
+        harness = self.start()
+        harness.submit(self.shot(self.first, "cuffs"))
+        new = harness.revise("s1", self.revision())["candidate"]["id"]
+        (harness.store.originals / self.pictures(harness)[new, "cuffs"]["ref"]).unlink()
+        self.assertEqual({key: item.get("lost") for key, item in self.pictures(harness).items()}, {(self.first, "cuffs"): True, (new, "cuffs"): True})
+        self.assertEqual(harness.revise("s1", self.revision(proposal="另一版"))["status"], "INVALID_INPUT")
+
     def test_picture_that_does_not_exist_cannot_be_kept(self):
         harness = self.start()
         self.assertEqual(harness.revise("s1", self.revision())["status"], "INVALID_INPUT")

@@ -275,7 +275,7 @@ async function view(id, showing) {
         cea.verdict && block("是否合格", h("p", {}, ANSWERS[cea.verdict.verdict], "。", cea.verdict.basis), cea.verdict.develop && h("p", {class: "soft"}, "还可深化：", cea.verdict.develop), who(cea.verdict)),
         card.placements.length ? block("在哪些方向入选", card.placements.map(place => h("p", {}, h("button", {class: "link", onclick: () => { box.close(); change({direction: [place.direction]}); }}, `${title(place.direction)} 第 ${place.rank} 名`), "　", place.reason))) : null,
         cea.images.some(item => item.issue || item.reused || item.visibility !== "confirmed") ? block("图片说明", list(cea.images.flatMap(item => [
-          item.issue && `${data.views[item.view]}图是重出的，上一张的问题：${item.issue}`, item.reused && `${data.views[item.view]}图${item.reused}`,
+          item.issue && `${data.views[item.view]}图${item.reused ? "，上一版在这张图上记下的问题" : "是重出的，要改正的问题"}：${item.issue}`, item.reused && `${data.views[item.view]}图${item.reused}`,
           item.visibility !== "confirmed" && `${data.views[item.view]}图不能证明出图前收到了商品原图`]).filter(Boolean))) : null,
         block("委托", h("p", {}, cea.commission.text), list([...cea.commission.facts, ...cea.commission.fixed].map(item => item.text))),
         h("p", {class: "soft"}, `方案 ${cea.candidate.id} · CEA ${cea.key}`),

@@ -275,10 +275,12 @@ class Harness:
         saved = self.recorded(run_id, "candidate")
         if revision.parent not in saved:
             raise Refused("NOT_FOUND", f"运行 {run_id} 没有候选 {revision.parent}")
-        kept = {item["view"]: item for item in self.previews(run_id)["previews"] if item["candidate"] == revision.parent}
+        kept = {
+            item["view"]: item for item in self.previews(run_id)["previews"]
+            if item["candidate"] == revision.parent and not item.get("lost")}
         absent = sorted(set(revision.keeps) - set(kept))
         if absent:
-            raise Refused("INVALID_INPUT", f"上一版没有这些视图的图，不能沿用：{'、'.join(absent)}")
+            raise Refused("INVALID_INPUT", f"上一版没有这些视图的图，或原件打不开，不能沿用：{'、'.join(absent)}")
         found = revised(saved[revision.parent], revision)
         body = {**dump(revision), "previews": {view: kept[view] for view in revision.keeps}}
         refs = {kind: self.store.keep(canonical(content)) for kind, content in (("candidate", found), ("revision", body))}
@@ -291,7 +293,7 @@ class Harness:
     def previews(self, run_id: str) -> dict:
         """各候选目前采用的预览图，并登记为本项目可引用的图片，供看图判断使用。不触发任何生成。
 
-        原件打不开的当作没有这张图。改版沿用上一版的图，自己出过之后就不再沿用。
+        原件打不开的照列，写明 lost。改版沿用上一版的图，自己出过之后就不再沿用。
         """
         found, known = [], self.recorded(run_id, "image")
         for place in self._view(self._run(run_id), None)["positions"]:
@@ -313,7 +315,7 @@ class Harness:
             found += [
                 {**image, "candidate": name, "reused": f"沿用 {item['parent']} 的图：{item['keeps'][view]}"}
                 for view, image in item["previews"].items() if view not in drawn]
-        return {"previews": [image for image in found if self._intact(image["ref"])]}
+        return {"previews": [image if self._intact(image["ref"]) else {**image, "lost": True} for image in found]}
 
     def _intact(self, ref: str) -> bool:
         try:

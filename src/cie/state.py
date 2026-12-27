@@ -229,8 +229,17 @@ def _clause(text: str) -> str:
 
 def _fill(key: str, item: Gap) -> Action:
     """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。"""
-    fact = f"图有问题：{_clause(item.flaw)}" if item.flaw else "缺必要的图，保留待核，不凭文字淘汰"
+    before = f"以{f' {item.request_id} ' if item.request_id else '原请求'}为前序"
+    issue = item.flaw and f"图有问题：{_clause(item.flaw)}"
+    if item.unseen:
+        return Action("keep", key, f"{issue}。这个问题还没有复验，先看现在的这组图，仍有问题再{before}重出", "evidence", (item.candidate,))
+    fact = "。".join(filter(None, [item.lost and "图的原件打不开，保留待核", issue])) or "缺必要的图，保留待核，不凭文字淘汰"
     if item.barred:
         return Action("pause", key, f"{fact}。执行保障现在不放行，先不出图。{item.barred}", "evidence", (item.candidate,))
-    advice = "以原请求为前序重出这一张，并复验原来的问题" if item.flaw else "只补这一张"
+    if item.lost:
+        advice = f"不会自动重画。先恢复原件，或{before}重出这一张"
+    elif item.flaw:
+        advice = f"{before}重出这一张，并复验原来的问题"
+    else:
+        advice = f"{before}再执行，只补这一张" if item.request_id else "只补这一张"
     return Action("repair", key, f"{fact}。{advice}", "evidence", (item.candidate,))

@@ -55,8 +55,10 @@ class Revision:
 
 @dataclass(frozen=True)
 class Preview:
-    """某一版方案的一张预览图。issue 是重出时要改正的问题，须在新图上复验。reused 写明沿用自哪一版及依据。
+    """某一版方案的一张预览图。reused 写明沿用自哪一版及依据，lost 表示原件打不开。
 
+    issue 是这一版看它之前就要复验的问题：重出时要改正的，或上一版在同一张图上记下的。
+    flaw 是到现在还没有复验的问题，看过并且没有问题就为空。
     visibility 为 confirmed 才证明出图的一方收到了全部文字和商品原图。
     """
 
@@ -72,6 +74,8 @@ class Preview:
     visibility: Literal["confirmed", "unknown"]
     issue: str | None = None
     reused: str | None = None
+    flaw: str | None = added(None)
+    lost: bool = added(False)
 
 
 # ---- 观察与主责的判断 ----
@@ -203,12 +207,19 @@ class Evidence:
 
 @dataclass(frozen=True)
 class Gap:
-    """方案缺一张必要的图，或已有的图有问题（flaw）。barred 是执行保障现在不放行出图的原因。"""
+    """方案的一张必要的图还不能用：没有图，原件打不开（lost），或有问题没有复验（flaw）。
+
+    unseen 表示这组图还没有看过，先看图再决定要不要重出。request_id 是再出这一张时要接续的请求。
+    barred 是执行保障现在不放行出图的原因。
+    """
 
     candidate: str
     view: str
     flaw: str | None = None
     barred: Verbatim | None = None
+    lost: bool = added(False)
+    unseen: bool = added(False)
+    request_id: str | None = added(None)
 
 
 @dataclass(frozen=True)

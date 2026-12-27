@@ -76,7 +76,7 @@ def picture(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View
         f"view:{view.id}": [
             "按上面的方案出 1 张选稿预览图，画面以外的内容不要写进图里。", f"这一张的视图：{view.text}",
             *(f"画面里必须看得清：{spot}" for spot in spots)],
-        **({ISSUE: [f"上一张图有问题：{issue}", "这一张必须改正上面的问题，其余照方案不变。"]} if issue else {}),
+        **({ISSUE: [f"上一张图有问题：{issue}", "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"]} if issue else {}),
         "returns": ["返回一个 JSON 列表，共 1 项，写明 caption（一句话说明画面里实际画出了什么）。"],
     }
 

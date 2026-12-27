@@ -222,6 +222,31 @@ class GapActionTest(unittest.TestCase):
         blocked = self.follow(desk, {"candidate": "乙", "view": "full", "barred": "余量不足"})
         self.assertEqual([(a.kind, a.target) for a in blocked.actions if a.gap == "evidence" and "/" in a.target], [("pause", "乙/full")])
 
+    def test_known_problem_and_lost_original_stay_open_until_looked_at(self):
+        """还没有看的图，已知的问题照样算缺口。原件打不开就不提问，也不算没有出过。两张各报各的。"""
+        class Known(Eyes):
+            facts = {}
+
+            def previews(self):
+                return [{**item, **self.facts.get(item["view"], {})} for item in super().previews()]
+
+        desk = Known({"甲": AB})
+        desk.facts = {"full": {"flaw": "少了口袋"}}
+        found = desk.look()
+        self.assertEqual([(g.view, g.flaw, g.lost, g.unseen) for g in found.gaps], [("full", "少了口袋", False, True)])
+        self.assertEqual([q.kind for q in found.needs], ["viewing"])
+        (action,) = [a for a in self.follow(desk, *found.gaps).actions if a.target == "甲/full"]
+        self.assertEqual((action.kind, action.reason), ("keep", "图有问题：少了口袋。这个问题还没有复验，先看现在的这组图，仍有问题再以原请求为前序重出"))
+        # 看过没有问题，缺口随即撤下。
+        self.assertEqual(desk.observe().gaps, ())
+        desk.facts = {"full": {"flaw": "少了口袋", "lost": True}}
+        found = desk.look()
+        self.assertEqual([(g.view, g.flaw, g.lost, g.unseen) for g in found.gaps], [("full", "少了口袋", True, False)])
+        self.assertEqual(found.needs, ())
+        (action,) = [a for a in self.follow(desk, *found.gaps).actions if a.target == "甲/full"]
+        self.assertEqual((action.kind, action.reason), (
+            "repair", "图的原件打不开，保留待核。图有问题：少了口袋。不会自动重画。先恢复原件，或以原请求为前序重出这一张"))
+
     def test_new_standard_for_flaws_asks_again(self):
         """怎样算图有问题变了，按旧标准作的观察不再沿用。有意盖住的部分不算问题，这一条写在问题里。"""
         desk = Eyes({"甲": AB})

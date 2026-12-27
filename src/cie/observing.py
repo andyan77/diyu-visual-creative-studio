@@ -23,6 +23,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，还缺的图列在 gaps，已有的照常返回。
 
     先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用、证据级别和所依据的图为前提，有更正就重新问。
+    还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
     """
     spec = parse(SearchSpec, spec)
     rules = frozen(matrix, spec.matrix_ref)
@@ -37,24 +38,21 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         task = tasks.get(item.task_id)
         if not task or digest(task) != item.task_ref:
             raise ContractError(f"候选 {item.id} 引用的任务或版本不在本次计划中")
-        needed = rules.needed(task)
-        missing = [Gap(item.id, view) for view in needed if (item.id, view) not in given]
-        if missing:
-            gaps += missing
-            continue
+        needed, mine = rules.needed(task), {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
-        pictures = tuple(given[item.id, view] for view in rules.views_of(rules.key_relations) if (item.id, view) in given)
-        viewing = looked.get(_viewing(spec, rules, pictures)) if pictures else None
-        if pictures and not viewing:
+        pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
+        feature = viewing = None
+        ready = all(view in mine and not mine[view].lost for view in needed)
+        if ready:
+            viewing = looked.get(_viewing(spec, rules, pictures)) if pictures else None
+            answer = (viewing or not pictures) and seen.get(_observation(spec, rules, task, item, pictures, viewing))
+            feature = _feature(rules, item, answer, temporary, pictures, viewing) if answer else None
+        waiting = _waiting(item, needed, mine, feature, ready)
+        gaps += waiting
+        if not feature:
             continue
-        answer = seen.get(_observation(spec, rules, task, item, pictures, viewing))
-        if not answer:
-            continue
-        feature = _feature(rules, item, answer, temporary, pictures, viewing)
         features.append(feature)
-        flawed = [Gap(item.id, found.view, found.flaw) for found in feature.evidence if found.flaw and found.view in needed]
-        if flawed:
-            gaps += flawed
+        if waiting:
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
@@ -65,6 +63,17 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     return ObserveResult(
         "NEEDS" if needs else "OK", tuple(features), tuple(verdicts), needs,
         used=(*looked.used, *seen.used, *judged.used), gaps=tuple(gaps))
+
+
+def _waiting(item: CandidateVersion, needed, mine: dict[str, Preview], feature: Feature | None, ready: bool) -> list[Gap]:
+    """这一版还不能用的必要视图。看过的以看到的为准，没有看的以已知的问题为准。"""
+    flaws = {found.view: found.flaw for found in feature.evidence} if feature else {view: p.flaw for view, p in mine.items()}
+    found = []
+    for view in needed:
+        lost = view in mine and mine[view].lost
+        if view not in mine or lost or flaws.get(view):
+            found.append(Gap(item.id, view, flaws.get(view), lost=lost, unseen=ready and not feature))
+    return found
 
 
 def grounds(feature: Feature):
@@ -116,7 +125,8 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
     if not pictures:
         return question("observation", item.id, text, spec, item.id, basis)
     names = "、".join(f"{picture.view}={rules.views[picture.view].label or picture.view}" for picture in pictures)
-    again = "".join(f"。{picture.view} 是重出的，先复验原来的问题“{picture.issue}”是否已改正" for picture in pictures if picture.issue)
+    known = ((picture.view, picture.flaw or picture.issue) for picture in pictures)
+    again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in known if issue)
     return question("observation", item.id, (
         f"{text}。以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
         f"{FLAWS}{again}"),
