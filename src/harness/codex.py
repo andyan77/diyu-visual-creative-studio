@@ -26,12 +26,13 @@ from pathlib import Path
 from contracts.codec import dump, parse, text_digest
 from contracts.execution import Capabilities, ImageLimits, Outbound, Receipt, ReturnedImage
 
-# 与执行一项写定的任务无关的功能全部关掉：执行命令、读取其他文件、插件、联网、浏览器、派生代理和后台进程。
+# 与执行一项写定的任务无关的功能全部关掉：执行命令、读取其他文件、插件、联网、浏览器、派生代理、后台进程和跨任务记忆。
+# 记忆默认就是关的，这里防的是专用目录里被打开过：那会把旧任务的内容带给专家，还会另发请求去写记忆。
 OFF = (
     "shell_tool", "unified_exec", "shell_snapshot", "view_image", "sleep_tool", "apps", "plugins", "remote_plugin",
     "plugin_sharing", "tool_suggest", "hooks", "goals", "multi_agent", "browser_use", "browser_use_external",
     "browser_use_full_cdp_access", "in_app_browser", "computer_use", "skill_mcp_dependency_install",
-    "workspace_dependencies", "daemon_auto_start",
+    "workspace_dependencies", "daemon_auto_start", "memories",
 )
 SETTINGS = (
     "web_search=\"disabled\"", "agents.enabled=false", "skills.bundled.enabled=false", "skills.include_instructions=false",

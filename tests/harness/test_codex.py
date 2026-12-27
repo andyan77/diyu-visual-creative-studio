@@ -113,13 +113,14 @@ class DeliverTest(CodexCase):
         self.assertEqual(sent["clientUserMessageId"], done["request"]["request_id"])
         self.assertFalse([name for name in turn["env"] if "API_KEY" in name])
         self.assertNotIn("--disable=image_generation", turn["argv"])
+        self.assertIn("--disable=memories", turn["argv"])
         self.assertEqual(self.attach(executor=self.codex()).submit(given)["request"]["request_id"], done["request"]["request_id"])
         self.assertEqual(len(self.turns()), 1)
 
     def test_text_tasks_cannot_draw_or_act(self):
         done = self.start().submit(self.text_task())
         self.assertEqual((done["position"]["complete"], done["request"]["visibility"], done["balance"]), (True, "confirmed", {"calls": 8, "images": 9}))
-        for flag in ("--disable=image_generation", "--disable=shell_tool", "-cagents.enabled=false", '-cweb_search="disabled"'):
+        for flag in ("--disable=image_generation", "--disable=memories", "--disable=shell_tool", "-cagents.enabled=false", '-cweb_search="disabled"'):
             self.assertIn(flag, self.turns()[0]["argv"])
 
     def test_ownership_is_never_guessed(self):
