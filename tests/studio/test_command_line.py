@@ -129,7 +129,8 @@ class CommandLineTest(unittest.TestCase):
             name = fault.__name__
             with self.subTest(name):
                 chosen = self.home.parent / f"{name}.json"
-                chosen.write_text(json.dumps({**grant, "id": name}), encoding="utf-8")
+                # 前几种故障留下的执行没有确认停止，换授权也照样占并发，所以留足名额，两笔都能发出。
+                chosen.write_text(json.dumps({**grant, "id": name, "concurrency": 4}), encoding="utf-8")
                 inputs = [*self.inputs("two-chances")[:4], "--grant", str(chosen)]
                 planned, stuck = f"{name}-planned", f"{name}-stuck"
                 self.studio("--fault", "袖口=blind", "run", "--run", stuck, *inputs)
