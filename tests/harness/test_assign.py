@@ -333,7 +333,7 @@ class AssignTest(SearchCase):
         self.assertEqual(self.now(harness)[1][1], "T-2")
 
     def test_racing_a_dispatch_sends_exactly_one(self):
-        """同时登记替换和派发：无论谁先，都只发一次，发出的就是现行任务。"""
+        """同时登记替换和派发：无论谁先，执行端最多收下一次，收下的就是现行任务。"""
         self.race(withdraw=False)
 
     def test_racing_a_withdrawal_sends_exactly_one(self):
@@ -347,7 +347,7 @@ class AssignTest(SearchCase):
             harness = self.begin(run_id, limits={"calls": 99})
             if withdraw:
                 harness.assign(run_id, PLACE, self.other, {})
-            wanted = None if withdraw else self.other
+            wanted, before = None if withdraw else self.other, self.received()
             start, answers = threading.Barrier(3), {}
 
             def act(name, work):
@@ -360,13 +360,12 @@ class AssignTest(SearchCase):
                 thread.start()
             for thread in threads:
                 thread.join()
-            sent = [place for place in harness.query(run_id)["positions"]]
-            task_id = self.now(harness, run_id)[1][1]
-            self.assertLessEqual(len(sent), 1)
-            if sent:
-                request = sent[0]["requests"][-1]["request_id"]
-                self.assertEqual(harness.query(run_id, request)["request"]["task"]["task_id"], task_id, answers)
-                self.assertNotEqual((answers["原"], answers["替"]), ("OK", "OK"))
+            # 登记之后、收下之前换了任务的，那一笔留着记录，但执行端没有收下，不算发出。
+            requests = [item for place in harness.query(run_id)["positions"] for item in place["requests"]]
+            sent = [harness.query(run_id, item["request_id"])["request"]["task"]["task_id"] for item in requests if item["taken"] is not False]
+            self.assertEqual(len(sent), self.received() - before, answers)
+            self.assertIn(sent, ([], [self.now(harness, run_id)[1][1]]), answers)
+            self.assertNotEqual((answers["原"], answers["替"]), ("OK", "OK"))
             won.add((answers["换"], answers["原"], answers["替"]))
         self.assertTrue(won)
 
