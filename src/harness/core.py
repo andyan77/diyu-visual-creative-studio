@@ -24,19 +24,21 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import (
-    Decision, ExecutionTask, Executor, Grant, Outbound, Receipt, Reexecution, ReturnContract,
+    Decision, ExecutionTask, Executor, Grant, Outbound, OutboundImage, Receipt, Reexecution, ReturnContract,
 )
 from contracts.search import TaskPlan
 from harness.cea import content, form
+from harness.images import inspect
 from harness.packing import assemble
 from harness.returns import split
 from harness.store import Busy, Store, event, loads
 
 # 本版支持的用途：构思、普通文字任务。预览、正式制作和发布一律返回 UNSUPPORTED。
-USES = {"ideation", "text_task"}
+USES = {"ideation", "text_task", "image_task"}
 IN_FLIGHT = ("reserved", "sent", "unknown")
 # 停位或放弃之后才到的结果只用于对账。
 CLOSED = ("unresolved", "abandoned")
@@ -182,6 +184,41 @@ class Harness:
         with self.store.read() as db:
             rows = db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = ?", (run_id, kind)).fetchall()
         return {row["key"]: loads(self.store.fetch(row["ref"])) for row in rows}
+
+    @entry
+    def admit_image(self, run_id: str, path, source: str, version: str) -> dict:
+        """登记一张获准使用的图片：核文件完整、读出像素、存入原件库。任务只能引用本项目登记过的图。
+
+        同一来源的同一版本只对应一份文件，换了文件须换版本号。
+        """
+        self._run(run_id)
+        source, version = parse(str, source, "图片来源"), parse(str, version, "图片版本")
+        try:
+            data = Path(path).read_bytes()
+        except OSError as error:
+            raise Refused("INVALID_INPUT", f"读不到图片 {source}：{error.strerror}")
+        found = {"source": source, "version": version, **inspect(data), "bytes": len(data)}
+        found["ref"], key = self.store.keep(data), canonical([source, version])
+        known = self.recall("image", key)
+        if known and known != found:
+            raise Refused("CONFLICT", f"图片 {source} 的版本 {version} 已登记过不同的文件，新文件请换版本号")
+        self.record(run_id, "image", key, found)
+        return {"image": found}
+
+    @entry
+    def open_image(self, run_id: str, ref: str) -> dict:
+        """按校验值读回一张图。只能读本次运行登记或返回的图，不触发生成。"""
+        run = self._run(run_id)
+        known = [*self.recorded(run_id, "image").values()]
+        for row in self._rows(run, None):
+            known += (loads(row["result"]) or {}).get("images", [])
+        found = next((item for item in known if item.get("ref") == ref), None)
+        if not found:
+            raise Refused("NOT_FOUND", f"运行 {run_id} 没有图片 {ref[:12]}")
+        try:
+            return {"image": found, "data": self.store.fetch_bytes(ref)}
+        except OSError as error:
+            raise Refused("INVALID_INPUT", f"图片原件无法读回：{error}")
 
     @entry
     def candidates(self, run_id: str) -> dict:
@@ -360,6 +397,7 @@ class Harness:
             raise Refused("INVALID_INPUT", "calls 由 Harness 计入，不在 cost 中填写")
         if not task.returns.items:
             raise Refused("INVALID_INPUT", "返回约定至少为 1 项")
+        self._bind_images(task)
         if "/" in task.task_id + task.slot:
             raise Refused("INVALID_INPUT", "任务 ID 和输出位置不能含 /")
         if run["kind"] == "standalone":
@@ -383,6 +421,57 @@ class Harness:
         outputs = next(t.outputs for t in plan.tasks if t.id == task.task_id)
         if task.slot not in {f"s{i}" for i in range(1, outputs + 1)}:
             raise Refused("INVALID_INPUT", f"输出位置 {task.slot} 超出该行的 {outputs} 份上限")
+
+    def _bind_images(self, task: ExecutionTask) -> None:
+        """核收图和出图是否在执行端能力、用途和额度之内。做不到就拒绝，不改按文字任务执行。"""
+        if not task.images and not task.returns.images:
+            return
+        limits, wanted = self.executor.capabilities.images, task.returns.items * task.returns.images
+        if not limits:
+            raise Refused("UNSUPPORTED", f"执行端 {self.executor.name} 不能收图或出图")
+        if wanted and task.use != "image_task":
+            raise Refused("INVALID_INPUT", f"用途 {task.use} 不出图，要出图须用 image_task 并取得授权")
+        if task.cost.get("images", 0) < wanted:
+            raise Refused("INVALID_INPUT", f"约定出图 {wanted} 张，cost 里的 images 不能少于这个数")
+        most = limits.references if wanted else limits.inputs
+        if len(task.images) > most:
+            raise Refused("UNSUPPORTED", f"执行端一次最多收 {most} 张图，任务带了 {len(task.images)} 张")
+        self._outbound_images(task)
+
+    def _outbound_images(self, task: ExecutionTask) -> tuple[OutboundImage, ...]:
+        """逐张核对登记的版本、校验值、尺寸和原件，按任务写明的次序交给执行端。"""
+        found, limits = [], self.executor.capabilities.images
+        for number, image in enumerate(task.images, 1):
+            name = f"第 {number} 张图 {image.source} 版本 {image.version}"
+            known = self.recall("image", canonical([image.source, image.version]))
+            if not known:
+                raise Refused("DENIED", f"{name} 没有在本项目登记")
+            if (known["ref"], known["media_type"]) != (image.ref, image.media_type):
+                raise Refused("INVALID_INPUT", f"{name} 与登记的文件不符")
+            if max(known["width"], known["height"]) > limits.edge or known["width"] * known["height"] > limits.pixels:
+                raise Refused("UNSUPPORTED", f"{name} 为 {known['width']}×{known['height']}，超过执行端能原样接收的大小，请缩小后登记为新版本")
+            try:
+                self.store.fetch_bytes(image.ref)
+            except OSError as error:
+                raise Refused("INVALID_INPUT", f"{name} 的原件无法读回：{error}")
+            found.append(OutboundImage(image.ref, image.media_type, str(self.store.originals / image.ref)))
+        return tuple(found)
+
+    def _keep_images(self, receipt: Receipt) -> list[dict]:
+        """先把返回的每张图存成原件再核验。坏图也留下原件，写明原因。读不到的只记原因。"""
+        kept = []
+        for number, image in enumerate(receipt.images, 1):
+            entry = {"item": image.item}
+            try:
+                data = Path(image.path).read_bytes()
+                entry["ref"] = self.store.keep(data)
+                entry.update(inspect(data))
+            except OSError as error:
+                entry["reason"] = f"第 {number} 张返回图读不到：{error.strerror or error}"
+            except ContractError as error:
+                entry["reason"] = f"第 {number} 张返回图不可用：{error}"
+            kept.append(entry)
+        return kept
 
     def _mine(self, row) -> bool:
         """这笔请求是否由当前接入的执行端负责。"""
@@ -524,7 +613,7 @@ class Harness:
         """发送前再核一次授权，再把状态改为已发出，然后发送并等到完成或超时。"""
         row = self._rows(run, request_id)[0]
         task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
-        outbound = Outbound(request_id, self.store.fetch(row["sent_ref"]), task.returns)
+        outbound = Outbound(request_id, self.store.fetch(row["sent_ref"]), task.returns, self._outbound_images(task))
         with self.store.write() as db:
             row = self._row(db, request_id)
             if row["state"] != "reserved":
@@ -649,11 +738,16 @@ class Harness:
     def _receive(self, request_id: str, receipt: Receipt) -> None:
         """先存原返再拆分和结算。停位或放弃之后才到的，只留证据并更正费用。"""
         receipt = parse(Receipt, receipt)
-        raw_ref = None if receipt.raw is None else self.store.keep(receipt.raw)
+        raw_ref, images = None if receipt.raw is None else self.store.keep(receipt.raw), self._keep_images(receipt)
         with self.store.write() as db:
             row = self._row(db, request_id)
             if not row["running"]:
                 return
+            task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
+            if images and receipt.outcome == "stopped":
+                # 停止之前已经出好的图留作证据，费用按预留上界计。
+                db.execute("UPDATE requests SET result = ? WHERE request_id = ?",
+                           (canonical(split(None, task.returns, None, images)), request_id))
             late = row["state"] in CLOSED
             if receipt.outcome in ("cancelled", "stopped") or (receipt.outcome == "not_accepted" and row["stopping"]):
                 self._stopped(db, row, receipt.reason, receipt.outcome != "stopped")
@@ -661,15 +755,15 @@ class Harness:
             if receipt.outcome == "not_accepted":
                 self._end(db, row, row["state"] if late else "not_accepted", receipt.reason)
                 return
-            task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
             need = loads(row["need"])
-            # 没有报告的资源按预留上界结算。
+            # 没有报告的资源按预留上界结算。实际收到的图比报告的多时，按收到的计。
             actual = {**need, **(receipt.usage or {}), "calls": row["attempts"]}
-            result = split(receipt.raw if receipt.outcome == "completed" else None, task.returns, content if task.source else None)
+            if images:
+                actual["images"] = max(actual.get("images", 0), len(images))
+            result = split(
+                receipt.raw if receipt.outcome == "completed" else None, task.returns, content if task.source else None, images)
             state = "failed" if receipt.outcome == "failed" else "partial" if result["missing"] else "received"
-            visibility = "unknown"
-            if receipt.received_digest:
-                visibility = "confirmed" if receipt.received_digest == row["sent_ref"] else "mismatch"
+            visibility = self._visibility(row, task, receipt)
             db.execute(
                 "UPDATE requests SET raw_ref = ?, visibility = ?, result = ?, metered = ? WHERE request_id = ?",
                 (raw_ref, visibility, canonical(result), canonical(receipt.metered or {}), request_id),
@@ -679,8 +773,19 @@ class Harness:
                 db, row, row["state"] if late else state,
                 "停位或决定之后才到的结果，只用于对账，不采用" if late else receipt.reason, settled, settled, 0,
                 raw=raw_ref, visibility=visibility, usage=receipt.usage, metered=receipt.metered,
+                **({"received_images": receipt.received_images} if task.images else {}),
                 over={k: v for k, v in actual.items() if k != "calls" and v > need.get(k, 0)},
             )
+
+    @staticmethod
+    def _visibility(row, task: ExecutionTask, receipt: Receipt) -> str:
+        """执行端收到的文字和每张图是否与实发一致，包括次序。有一处不符即不符，有一处不能核实即未知。"""
+        pairs = [(receipt.received_digest or None, row["sent_ref"])]
+        if task.images:
+            pairs.append((receipt.received_images, tuple(image.ref for image in task.images)))
+        if any(got is not None and got != sent for got, sent in pairs):
+            return "mismatch"
+        return "unknown" if any(got is None for got, _ in pairs) else "confirmed"
 
     def _lookup(self, request_id: str, sending: bool) -> None:
         if not self.executor.capabilities.lookup:

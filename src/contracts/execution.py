@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from contracts.codec import Verbatim
+from contracts.codec import Verbatim, added
 
 
 @dataclass(frozen=True)
@@ -38,11 +38,23 @@ class Segment:
 
 
 @dataclass(frozen=True)
+class ImageInput:
+    """随任务送达的一张图。来源与版本须先在本项目登记，ref 是文件校验值。列表中的次序就是送达次序。"""
+
+    source: str
+    version: str
+    role: Literal["product", "reference"]
+    media_type: str
+    ref: str
+
+
+@dataclass(frozen=True)
 class ReturnContract:
-    """约定返回几项、每项必须有哪些字段。"""
+    """约定返回几项、每项必须有哪些字段、每项带几张图。"""
 
     items: int
     fields: tuple[str, ...]
+    images: int = added(0)
 
 
 @dataclass(frozen=True)
@@ -73,6 +85,7 @@ class ExecutionTask:
     returns: ReturnContract
     cost: dict[str, int] = field(default_factory=dict)
     source: SearchSource | None = None
+    images: tuple[ImageInput, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -93,10 +106,28 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class OutboundImage:
+    """交给执行端的一张图。path 是本机上已核过校验值的只读原件。"""
+
+    ref: str
+    media_type: str
+    path: str
+
+
+@dataclass(frozen=True)
 class Outbound:
     request_id: str
     text: str
     returns: ReturnContract
+    images: tuple[OutboundImage, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReturnedImage:
+    """执行端留在本机的一张返回图。item 是它所属的那一项在原返中的序号，说不清属于哪项的留空。"""
+
+    path: str
+    item: int | None = None
 
 
 @dataclass(frozen=True)
@@ -113,15 +144,29 @@ class Receipt:
     metered: dict[str, int] | None = None
     received_digest: Verbatim | None = None
     reason: Verbatim | None = None
+    # 已返回的图，和执行端实际收到的图的校验值（按收到的次序，不能核实的留空）。
+    images: tuple[ReturnedImage, ...] = added(())
+    received_images: tuple[str, ...] | None = added(None)
+
+
+@dataclass(frozen=True)
+class ImageLimits:
+    """执行端收图和出图的上限。inputs 为一次最多几张，要出图时改按 references。edge 为长边像素。"""
+
+    inputs: int
+    references: int
+    edge: int
+    pixels: int
 
 
 @dataclass(frozen=True)
 class Capabilities:
-    """每个执行端接入时登记的三件事。"""
+    """每个执行端接入时登记的三件事，以及能否收图和出图。"""
 
     idempotent: bool
     lookup: bool
     cancel: bool
+    images: ImageLimits | None = added(None)
 
 
 class Executor(Protocol):

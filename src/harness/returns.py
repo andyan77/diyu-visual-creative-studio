@@ -8,12 +8,15 @@ from contracts.codec import ContractError
 from contracts.execution import ReturnContract
 
 
-def split(raw: str | None, contract: ReturnContract, check=None) -> dict:
+def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> dict:
     """返回 complete、incomplete、surplus 和 missing（还缺几项）。
 
     check 核一项的内容，不足时抛出 ContractError。内容不足的不占名额，后面的完整项按原次序补上。
+    images 是已保存的返回图，全部留在结果里。约定带图的项，可用的图不够就算不完整，坏图写明原因。
     """
     result = {"complete": [], "incomplete": [], "surplus": [], "missing": contract.items}
+    if images:
+        result["images"] = list(images)
     if raw is None:
         return result
     try:
@@ -34,11 +37,19 @@ def split(raw: str | None, contract: ReturnContract, check=None) -> dict:
                 check(item)
             except ContractError as error:
                 reason = str(error)
+        pictures = {}
+        if contract.images:
+            own = [image for image in images if image["item"] == index]
+            sound = [image["ref"] for image in own if "reason" not in image]
+            pictures = {"images": sound[:contract.images]}
+            if len(sound) < contract.images and not reason:
+                broken = "".join(f"。{image['reason']}" for image in own if "reason" in image)
+                reason = f"应带 {contract.images} 张图，可用的只有 {len(sound)} 张{broken}"
         if reason:
-            result["incomplete"].append({"index": index, "reason": reason, "item": item})
+            result["incomplete"].append({"index": index, "reason": reason, "item": item, **pictures})
         elif len(result["complete"]) >= contract.items:
-            result["surplus"].append({"index": index, "item": item})
+            result["surplus"].append({"index": index, "item": item, **pictures})
         else:
-            result["complete"].append({"index": index, "item": item})
+            result["complete"].append({"index": index, "item": item, **pictures})
     result["missing"] = contract.items - len(result["complete"])
     return result

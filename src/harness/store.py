@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import sqlite3
@@ -122,14 +123,15 @@ class Store:
     def read(self):
         return self._connect("BEGIN")
 
-    def keep(self, text: str) -> str:
-        """写入原件并读回校验，成功后返回可登记的引用。"""
-        ref = text_digest(text)
+    def keep(self, content: str | bytes) -> str:
+        """写入原件并读回校验，成功后返回可登记的引用。文字和图片都按字节保存。"""
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        ref = hashlib.sha256(data).hexdigest()
         target = self.originals / ref
         if not target.exists():
             draft = self.originals / f".{ref}.{uuid.uuid4().hex}"
-            with open(draft, "w", encoding="utf-8", newline="") as file:
-                file.write(text)
+            with open(draft, "wb") as file:
+                file.write(data)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(draft, target)
@@ -138,15 +140,17 @@ class Store:
                 os.fsync(folder)
             finally:
                 os.close(folder)
-        self.fetch(ref)
+        self.fetch_bytes(ref)
         return ref
 
     def fetch(self, ref: str) -> str:
-        with open(self.originals / ref, encoding="utf-8", newline="") as file:
-            text = file.read()
-        if text_digest(text) != ref:
+        return self.fetch_bytes(ref).decode("utf-8")
+
+    def fetch_bytes(self, ref: str) -> bytes:
+        data = (self.originals / ref).read_bytes()
+        if hashlib.sha256(data).hexdigest() != ref:
             raise OSError(f"原件 {ref[:12]} 与登记的校验值不符")
-        return text
+        return data
 
 
 def event(db, run_id: str, request_id: str | None, kind: str, body, at: float) -> None:
