@@ -299,7 +299,7 @@ class Gap:
     """方案的一张必要的图还不能用：没有图，原件打不开（lost），或有问题没有复验（flaw）。
 
     unseen 表示这组图还没有看过，先看图再决定要不要重出。request_id 是再出这一张时要接续的请求。
-    barred 是执行保障现在不放行出图的原因。
+    barred 是执行保障现在不放行出图的原因。next 是这张图现在怎样接着做，与查询该位置得到的是同一句，为空就是接续 request_id 那一笔。
     """
 
     candidate: str
@@ -309,6 +309,7 @@ class Gap:
     lost: bool = added(False)
     unseen: bool = added(False)
     request_id: str | None = added(None)
+    next: Verbatim | None = added(None)
 
 
 @dataclass(frozen=True)

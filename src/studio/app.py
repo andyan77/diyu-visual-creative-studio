@@ -73,6 +73,7 @@ LOST = {
 
 
 # 从未被收下、发不发有条件的，由哪个入口再决定。
+UNASKED = "这次接续没有获准补这张图。要补请另开接续，用 --view 写明它"
 AGAIN = {
     "review": "仍要问时由 deliver --judge 再发", "probe": "仍要做时由不带请求号的 resume 再发",
     "ideation": "接下来发哪一项，由不带请求号的 resume 按现在的依据决定"}
@@ -491,17 +492,28 @@ class Studio:
         """各位置的下一步。Harness 只按执行情况写，这里换成按现在的计划和锁定走得通的。"""
         waiting, closed = {place: item for place, item in self._onward(run_id).items() if item["reason"].startswith(SHIFTED)}, self.harness.barred(run_id, {})
 
-        def told(place: dict) -> str | None:
+        def told(place: dict) -> dict:
             last = place["requests"][-1]
             if found := waiting.get(place["position"].rpartition("/")[0]):
-                return found["next"]
+                return {"next": found["next"], "barred": found["next"]}
             if place["conditional"] and not place["barred"]:
-                return f"{place['next']}。{AGAIN[place['use']]}"
+                return {"next": f"{place['next']}。{AGAIN[place['use']]}"}
             if not place["next"] or closed or place["state"] in ("reserved", "sent", "unknown") or last["run_id"] != run_id:
-                return place["next"]
+                return {}
             request = self.harness.query(run_id, last["request_id"])["request"]
-            return self._stale(run_id, request, bool(place["barred"]) or place["state"] == "unresolved") or place["next"]
-        return [{**place, "next": told(place)} for place in positions]
+            stale = self._stale(run_id, request, bool(place["barred"]) or place["state"] == "unresolved")
+            return {"next": stale, "barred": stale} if stale else {}
+        return [{**place, **told(place)} for place in positions]
+
+    def _advised(self, run_id: str, seen: ObserveResult, positions: list[dict] | None = None) -> tuple:
+        """还不能用的图各怎样接着做。查询的 gaps 和清单的建议都取这里，positions 是 _told 换过说法的，已经算过就直接给。"""
+        if not seen.gaps:
+            return ()
+        positions = self._told(run_id, accepted(self.harness.query(run_id))["positions"]) if positions is None else positions
+        doubts, told = {item.candidate: item.reason for item in seen.doubts}, {place["position"]: place["next"] for place in positions}
+        permitted = self._permitted(run_id)
+        return tuple(replace(gap, next=doubts.get(gap.candidate) or told.get(f"{gap.candidate}/{gap.view}") or (
+            None if gap.request_id or permitted(gap) else UNASKED)) for gap in seen.gaps)
 
     def _stale(self, run_id: str, request: dict, same: bool) -> str | None:
         """这一笔按现在的锁定不能照旧再发：为什么，怎样才能再做。能发就为空。same 表示只能照原来的内容发，不能按现在的锁定重写。"""
@@ -607,7 +619,7 @@ class Studio:
         if carried:
             _, matrix, *_ = self._saved(run_id)
             seen, view = self._look(run_id)[0], accepted(self.harness.query(run_id))
-            told = {**self._account(matrix, self._followed(run_id, seen)), "gaps": dump(seen.gaps), "balance": view["balance"],
+            told = {**self._account(matrix, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
                     "project_images": view["project_images"], **({"locks": held} if (held := self.locks(run_id, seen)) else {}), "refused": refused}
         reasons = [
             f"已锁定的“{lock.text}”（{lock.candidate} 的 {lock.relation}）待复核：{lock.recheck}。先不规划也不派发，请重新锁定或解除，再执行 resume"
@@ -736,11 +748,12 @@ class Studio:
         result, answers = self._resolve(run_id, {**kinds, mode("merge", stand_in): Confirmation}, compute, supplied, model)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
             return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
-        held = stuck(self._onward(run_id))
+        # 这次交回的更正可能让锁定待复核，所以存下之后再取各位置的下一步。
+        held, pool = stuck(self._onward(run_id)), self._pool(run_id)
         seen, progress = observe(tuple(answers.values())), review.progress(
             plan, pool, lambda task, slot: held or self.harness.barred(run_id, self._share(task, slot)))
         barred = self.harness.barred(run_id, {"images": 1}, "preview") if seen.gaps else None
-        gaps, pictures = [gap if gap.unseen else replace(gap, barred=barred) for gap in seen.gaps], places.usable()
+        gaps, pictures = [gap if gap.unseen else replace(gap, barred=barred) for gap in self._advised(run_id, seen)], places.usable()
         found = review.follow(plan, matrix, progress, seen.features, seen.verdicts, gaps, seen.doubts)
         if found.status != "OK":
             raise ContractError(f"搜索状态与记录不一致：{found.reasons[0]}")
@@ -1193,7 +1206,7 @@ class Studio:
             if key in places and places[key]["requests"][-1]["run_id"] != run_id and not places[key]["items"] and not places[key]["follow"]]
         permitted = self._permitted(run_id)
         others += [
-            {"position": f"{gap.candidate}/{gap.view}", "status": "DENIED", "reason": "这次接续没有获准补这张图。要补请另开接续，用 --view 写明它"}
+            {"position": f"{gap.candidate}/{gap.view}", "status": "DENIED", "reason": UNASKED}
             for gap in gaps if not gap.request_id and not permitted(gap)]
         tasks, how = [], {}
         for gap, follow in wanted:
@@ -1399,6 +1412,7 @@ class Studio:
             seen = self._look(run_id)[0] if keep else ObserveResult("OK")
             account = self._account(matrix, self._followed(run_id, seen, keep))
         view = accepted(self.harness.query(run_id))
+        positions = self._told(run_id, view["positions"])
         if "plan/plan" in view["records"]:
             saved = dump(self.harness.current_plan(run_id)[0])
             tasks = {task["id"]: task for task in saved["tasks"]}
@@ -1417,7 +1431,7 @@ class Studio:
         if seen:
             report |= account
             if matrix.views:
-                report["gaps"] = dump(seen.gaps)
+                report["gaps"] = dump(self._advised(run_id, seen, positions))
             if held := self.locks(run_id, seen):
                 report["locks"] = held
             if held := stuck(self._onward(run_id)):
@@ -1431,7 +1445,7 @@ class Studio:
              "next": p["next"], "note": p["requests"][-1]["note"], "running": p["running"],
              # 别的运行为同一张图花的，不算在这次运行里。
              "settled": [r["settled"] for r in p["requests"] if r["run_id"] == run_id], "requests": [r["request_id"] for r in p["requests"]]}
-            for p in self._told(run_id, view["positions"])
+            for p in positions
         ]
         # 可用 query --record 调阅的候选和清单。
         kept = sorted(name for name in view["records"] if name.startswith(("candidate/", "delivery/", "cea/", "choice/", "rehearsal-", "assignment/", "probe/")))

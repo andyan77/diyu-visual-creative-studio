@@ -222,6 +222,102 @@ class OnwardTest(StandingCase):
                 self.assertEqual(self.got(use="image"), before + 1)
 
 
+class ListedTest(StandingCase):
+    """清单 actions 里补稿、补图的下一步，与查询同一个位置说的是同一句，照做走得通。"""
+
+    def same(self, target, done=None):
+        """清单对这个位置写的建议。查询的位置和缺口说了怎样做的，清单里须原样有。"""
+        done, seen = done or self.now.deliver("r2"), self.now.query("r2")
+        action, = [item for item in done["actions"] if item["target"] == target]
+        told = [place["next"] for place in seen["positions"] if place["position"] == target]
+        told += [gap.get("next") for gap in seen["gaps"] if f"{gap['candidate']}/{gap['view']}" == target]
+        self.assertTrue(any(told))
+        for text in filter(None, told):
+            self.assertIn(text, action["reason"])
+        return action
+
+    def again(self, action):
+        request, reason = re.search(r"以 (\S+) 为前序再执行（(\w+)）", action["reason"]).groups()
+        return self.now.redo("r2", request, reason)
+
+    def test_an_idea_left_half_done(self):
+        for name in ("锁定没变", "锁定变了"):
+            with self.subTest(name):
+                self.setUp()
+                self.begin()
+                self.studio({"把场景换成舞台": "partial"})
+                self.ok(self.extend(grant=self.lend(), fill=aim("stage")))
+                self.studio()
+                if name == "锁定没变":
+                    self.ok(self.again(self.same("b2/o1/s1")))
+                    continue
+                self.ok(self.now.lock("r2", self.of("home"), "scene"))
+                action = self.same("b2/o1/s1")
+                self.assertEqual((action["kind"], "为前序" in action["reason"]), ("pause", False))
+                follow(self, "：" + action["reason"].partition("时，")[2])
+                self.assertTrue(self.told("r8"))
+
+    def test_an_idea_never_taken_when_the_lock_changed(self):
+        """不再照旧发出的，清单不同时说按原计划派发。"""
+        self.begin()
+        self.studio({"把场景换成舞台": "reject"})
+        self.ok(self.extend(grant=self.lend(), fill=aim("stage")))
+        self.studio()
+        self.ok(self.now.lock("r2", self.of("home"), "cast"))
+        action = self.same("b2/o1/s1")
+        self.assertEqual((action["kind"], "按原计划派发" in action["reason"]), ("pause", False))
+        follow(self, action["reason"][action["reason"].index("要另行接续"):])
+        self.assertTrue(all(HELD in text for text in self.told("r8")))
+
+    def test_a_picture_whose_lock_needs_review(self):
+        """缺图的、图有问题要重出的，要守的锁定待复核：先处理锁定，之后照清单重出。同一次交付里才更正的也算。"""
+        for name in ("缺图", "图有问题"):
+            with self.subTest(name):
+                self.setUp()
+                home = self.locked()
+                self.studio({"视图：全景": "no_image"} if name == "缺图" else None)
+                if name == "图有问题":
+                    self.wrong = {"studio-full": "方扣画成了圆扣"}
+                self.ok(self.extend(grant=self.lend(), fill=aim("studio")))
+                self.studio()
+                self.now.deliver("r2")
+                target = f"{self.of('studio', 'r2')}/full"
+                asked = self.now.harness.recorded("r2", "question")
+                item = next(item for key, item in self.now.harness.recorded("r2", "observation").items() if asked[key]["subject"] == home)
+                changed = {"schema": "reviews/1", "observations": [{**item, "effects": {**item["effects"], "cast": "active"}}]}
+                action, before = self.same(target, self.now.deliver("r2", None, changed)), self.got(use="image")
+                self.assertIn("请重新锁定或解除", action["reason"])
+                self.assertNotIn("为前序", action["reason"])
+                self.ok(self.now.lock("r2", home, "cast", locked=False))
+                action, = [item for item in self.now.deliver("r2")["actions"] if item["target"] == target]
+                request = re.search(r"以 (\S+) 为前序", action["reason"])[1]
+                self.ok(self.now.redo("r2", request, "fill_gap" if "fill_gap" in action["reason"] else "user_request"))
+                self.assertEqual(self.got(use="image"), before + 1)
+
+    def test_a_picture_never_taken(self):
+        """图没有被受理，有没有锁定都一样：写明用 resume，不叫人重出。照做只出一张。"""
+        for held in (False, True):
+            with self.subTest(held=held):
+                self.setUp()
+                self.locked() if held else self.begin()
+                self.studio({"视图：全景": "reject"})
+                self.ok(self.extend(grant=self.lend(), fill=aim("studio")))
+                self.studio()
+                action, before = self.same(f"{self.of('studio', 'r2')}/full"), self.got(use="image")
+                self.assertEqual(("resume 会沿用原身份重试" in action["reason"], "为前序" in action["reason"]), (True, False))
+                self.assertEqual((self.ok(self.now.resume("r2"))["gaps"], self.got(use="image")), ([], before + 1))
+
+    def test_a_picture_that_was_not_allowed(self):
+        """接续没有获准补的图：清单写明要另开接续并用 --view 写明，照做就补上。"""
+        self.grant = {**self.grant, "limits": {"calls": 40, "images": 3}}
+        self.begin()
+        gap, = self.now.query("r1")["gaps"]
+        self.ok(self.extend(grant=self.lend(), dispatch=False))
+        target = f"{gap['candidate']}/{gap['view']}"
+        self.assertIn("用 --view 写明它", self.same(target)["reason"])
+        self.assertEqual(self.ok(self.extend("r3", "r2", self.another("g3", images=20), views=[target]))["gaps"], [])
+
+
 class AgreedTest(Chance):
     def test_a_chance_the_user_agreed_to_change(self):
         """已同意改派还没有派发：在原运行恢复，或先撤回同意再接续。撤了权的只写后一种。照做都只做一次。"""
