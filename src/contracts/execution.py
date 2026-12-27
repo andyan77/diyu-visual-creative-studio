@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from contracts.codec import Verbatim
+from contracts.codec import Verbatim, added
 
 
 @dataclass(frozen=True)
@@ -38,11 +38,23 @@ class Segment:
 
 
 @dataclass(frozen=True)
+class ImageInput:
+    """随任务送达的一张图。来源与版本须先在本项目登记，ref 是文件校验值。列表中的次序就是送达次序。"""
+
+    source: str
+    version: str
+    role: Literal["product", "reference"]
+    media_type: str
+    ref: str
+
+
+@dataclass(frozen=True)
 class ReturnContract:
-    """约定返回几项、每项必须有哪些字段。"""
+    """约定返回几项、每项必须有哪些字段、每项带不带图。images 只能是 0 或 1，多个视图分成多项或多个请求。"""
 
     items: int
     fields: tuple[str, ...]
+    images: int = added(0)
 
 
 @dataclass(frozen=True)
@@ -73,6 +85,7 @@ class ExecutionTask:
     returns: ReturnContract
     cost: dict[str, int] = field(default_factory=dict)
     source: SearchSource | None = None
+    images: tuple[ImageInput, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -93,10 +106,28 @@ class Decision:
 
 
 @dataclass(frozen=True)
+class OutboundImage:
+    """交给执行端的一张图。path 是本机上已核过校验值的只读原件。"""
+
+    ref: str
+    media_type: str
+    path: str
+
+
+@dataclass(frozen=True)
 class Outbound:
     request_id: str
     text: str
     returns: ReturnContract
+    images: tuple[OutboundImage, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReturnedImage:
+    """执行端留在本机的一张返回图。item 是它所属的那一项在原返中的序号，说不清属于哪项的留空。"""
+
+    path: str
+    item: int | None = None
 
 
 @dataclass(frozen=True)
@@ -104,23 +135,38 @@ class Receipt:
     """执行端回执。usage 是实际消耗，缺失时按预留上界结算。metered 只计量。
 
     not_accepted 表示确认没有受理，可沿用原身份重试。cancelled 表示已被取消、不计费，该请求号不会再被受理。
+    stopped 表示核实执行已经停止、不会再有新动作，但没有结果，是否计费也不清楚：让出并发，费用按预留上界计。
     """
 
-    outcome: Literal["completed", "failed", "not_accepted", "cancelled"]
+    outcome: Literal["completed", "failed", "not_accepted", "cancelled", "stopped"]
     raw: Verbatim | None = None
     usage: dict[str, int] | None = None
     metered: dict[str, int] | None = None
     received_digest: Verbatim | None = None
     reason: Verbatim | None = None
+    # 已返回的图，和执行端实际收到的图的校验值（按收到的次序，不能核实的留空）。
+    images: tuple[ReturnedImage, ...] = added(())
+    received_images: tuple[str, ...] | None = added(None)
+
+
+@dataclass(frozen=True)
+class ImageLimits:
+    """执行端收图和出图的上限。inputs 为一次最多几张，要出图时改按 references。edge 为长边像素。"""
+
+    inputs: int
+    references: int
+    edge: int
+    pixels: int
 
 
 @dataclass(frozen=True)
 class Capabilities:
-    """每个执行端接入时登记的三件事。"""
+    """每个执行端接入时登记的三件事，以及能否收图和出图。"""
 
     idempotent: bool
     lookup: bool
     cancel: bool
+    images: ImageLimits | None = added(None)
 
 
 class Executor(Protocol):
@@ -133,10 +179,17 @@ class Executor(Protocol):
         """发送一次，应在 timeout_s 内结束。抛出异常按结果不明处理。
 
         收下请求这一步必须放在 with accepting() 之内，进入的时刻即受理时刻。授权已失效或已等到时，进入时会抛出异常，请求不得收下。
+        进入之前须先留下自己的记录，写明还没有收下。中断在两步之间时，lookup 据此才能证明没有受理。
         """
 
     def lookup(self, request_id: str) -> Receipt | None:
-        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted。查无记录不等于未受理，返回 None。"""
+        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted，能证明执行已经停止才返回 stopped。
 
-    def cancel(self, request_id: str) -> bool:
-        """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。没有该请求的记录时不能返回 True。"""
+        查无记录既不等于未受理，也不等于已停止，返回 None。
+        """
+
+    def cancel(self, request_id: str) -> Receipt | None:
+        """请求停止，不久等。确认已停止、且该请求即使随后才到达也不会被受理时返回回执：不计费的为 cancelled，
+
+        费用不清楚的为 stopped。不能确认、或没有该请求的记录时返回 None。
+        """

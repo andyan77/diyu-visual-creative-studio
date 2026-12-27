@@ -1,8 +1,8 @@
 # Diyu Visual Creative Studio
 
-**工作区入口 · CIE 架构设计 0.8 · 落地口径补全版 · 2026-12-26**
+**工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，执行端为本地模拟，专业判断为替代数据，尚无真实模型接入或生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。文档和示例不授权调用真实模型、出图或发布。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。专业判断为替代数据，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
 
 构建方从 [AGENTS.md](AGENTS.md) 进入。
 
@@ -20,7 +20,7 @@ I1 把一份委托和一张专业矩阵变成计划，隔离派发到模拟执�
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-1 --commission tests/cases/two-chances/commission.json --matrix tests/cases/two-chances/matrix.json --grant tests/cases/two-chances/grant.json
 ```
 
-三次机会，四个备选选三个。附上主责判断后，会选能打开“突出腰线”这一默认的 A′，再选 B、C，并说明 A 为什么落选。主责还没答过时去掉 `--judgments`，会先返回要问的问题，不派发。答过的问题在同一项目内沿用，不再追问：
+三次机会，四个备选选三个。附上主责判断后，会选能打开“突出腰线”这一默认的 A′，再选 B、C，并说明 A 为什么落选。主责还没答过时去掉 `--judgments`，会先返回要问的问题，不派发。同一项目内只沿用依据仍有效的判断：
 
 ```bash
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-2 --commission tests/cases/four-pick-three/commission.json --matrix tests/cases/four-pick-three/matrix.json --grant tests/cases/four-pick-three/grant.json --judgments tests/cases/four-pick-three/judgments.json
@@ -96,13 +96,56 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 矩阵要声明 `delivery_directions`，相关关系要声明 `effects`，才能组织清单。I1 的两个样例没有这些声明，`deliver` 会说明原因。
 
+## 图像通道与 Codex 适配端（I3.1）
+
+任务可带多张图。返回按项带图，每项最多一张，多个视图分成多项或多个请求。下面单独使用 Harness，不需要 CIE。把三处路径换成仓库外的位置，用 `PYTHONPATH=src` 运行：
+
+```python
+from harness import Harness
+from harness.controlled import ControlledExecutor
+
+data, coat, mood = "/仓库外/运行数据", "/仓库外/外套.png", "/仓库外/氛围.jpg"
+harness = Harness(data, "me", "p", ControlledExecutor(data + "/controlled"))
+harness.open_run("r1", "standalone", {
+    "schema": "grant/1", "id": "g1", "operator": "me", "project": "p", "uses": ["image_task"],
+    "limits": {"calls": 2, "images": 2}, "concurrency": 1, "request_timeout_s": 900, "reconcile_s": 600, "valid_s": 86400,
+})
+images = []
+for path, source, role in ((coat, "商品:外套", "product"), (mood, "参考:氛围", "reference")):
+    found = harness.admit_image("r1", path, source, "1")["image"]
+    images.append({"source": source, "version": "1", "role": role, "media_type": found["media_type"], "ref": found["ref"]})
+done = harness.submit({
+    "schema": "execution-task/1", "run_id": "r1", "project": "p", "operator": "me", "grant_id": "g1", "use": "image_task",
+    "executor": harness.executor.name, "task_id": "t1", "version": "1", "slot": "s1",
+    "segments": [{"source": "brief", "text": "第一张是商品，第二张是氛围参考。出一张海报，并写明标题。"}],
+    "visible": ["brief", "商品:外套", "参考:氛围"], "must_carry": ["出一张海报"], "images": images,
+    "returns": {"items": 1, "fields": ["title"], "images": 1}, "cost": {"images": 1},
+})
+print(done["request"]["state"], done["request"]["visibility"])
+for item in done["position"]["items"]:
+    print(item["item"]["title"], harness.open_image("r1", item["images"][0])["image"])
+```
+
+- **登记**　图片按来源和版本登记在项目内，换了文件须换版本号。别的项目不能引用，也不能读取。支持 PNG、JPEG、WebP。PNG 能查出任何损坏，JPEG 和 WebP 只能查出截断。
+- **送达**　`visibility` 为 `confirmed` 表示执行端收到的文字和每张图都与原件一致，次序也一致。漏图、错序为 `mismatch`，结果不采用。
+- **返回**　`returns` 里的 `images` 只能是 0 或 1，写更大的数会被拒绝。坏图、缺图只影响所属的那一项，可用 `fill_gap` 只补缺的，补回后放在原来的位置。`incomplete` 写明缺的是第几项（从 0 数起），各项内容不同时，补缺任务的文字要写明补哪一项。执行端给同一项带回多张时不猜用哪张，这一项算不完整。意外多出的图照样保存并计入消耗。
+- **尺寸**　图片长边不超过 6000 像素、总像素不超过 980 万，才能原样送达。更大的会被拒绝，请缩小后登记为新版本。
+
+改用 Codex 时，把执行端换成 `CodexExecutor(运行目录, 专用的 CODEX_HOME)`，从 `harness.codex` 导入，其余不变。**这会消耗账号的订阅额度**，次数和张数以授权文件写明的上限为准。使用前：
+
+1. 新建一个仓库外的空目录作为专用的 `CODEX_HOME`，不要用日常的 `~/.codex`。
+2. 本人执行 `CODEX_HOME=该目录 codex login`，用非免费版的 ChatGPT 账号登录。用 API key 登录不提供出图，会被拒绝。
+3. 官方提示出一张图可能要几分钟，实测一次约 15 秒，`request_timeout_s` 按张数留足。图片在本机的路径会随请求一起发给模型。
+
+超时或撤权时会结束本机的 Codex 进程，核实全部退出后才让出并发。服务端是否照常计费没有公开说明，费用按预留上界计。
+
 ## 设计入口
 
 - **搜索**（第 3、4 节）　专业矩阵声明知识切入点、专业关系与观察依据。CVF 提变量组合，任务组合器核语义，规划器选可行组合，专业适配组织指令，Harness 核权并派发。六类操作与八个起始参数维度各自可扩展，无需遍历。按原件核任务、关系、特征与有效覆盖。共同假设先查来源，未知不解除。已确认且可行的突破任务优先保留到实发。按有效覆盖核选择缺口。CIM 按版本追溯成果，QD 视图分列合格选项、可深化线索和待核证据。两者复用原记录。
 - **规划**（第 4.2.1、4.4 节）　两种策略均可配置。首版默认 PREPLAN 预先规划、隔离生成。反馈改派只改未发机会，同一任务内的重复不能充当跨任务趋同，经对照有效并由用户决定后才可改默认。按需消融，基础变异可选。交叉进化、复杂搜索算法和在线学习留待后续验证。
 - **生成**（第 2.2、4.2.2、7.2 节）　行内独立生成用作质量对照，批量生成单独核成本和趋同。专家只需表达方案、关键关系与成立条件，身份及原件引用由系统维护。
-- **选择**（第 4.5 节）　专家保留七维评价并在各方向独立排序，主责核跨专业兼容性。CIE 按层组织和限量。关键作用有差异的版本分开保留，方向内展示合并须有逐对可互换的专业依据。默认 L2 各方向最多 3 个，可调整、展开、留空或全退。当前先交短名单等用户选，用户指定看图选稿时附预览图，也可明确授权专家选或只交候选。
-- **制作与接续**（第 6 节）　从首次专业决定起核对深化和整合中的条件、修订及待复验问题。未完成的 IdeaDraft 可接续，完整 CandidateVersion 连同成立条件保存在 CEA。选定具体版本且取得正式制作授权后才签发 E，正式制作只接受当前有效 E。按冻结的 A 核实际制品，验证记录与判据分开。选稿预览图使用 Codex 宿主默认分辨率和尺寸，按单独授权和限额出图，不需要 E，也不能当成品。正式商业交付的尺寸由委托自定义。
+- **选择**（第 4.5 节）　视觉委托默认提供图片与同版 CEA，必要图证齐备后由专家按方向择优。展示、选稿和接续按[候选契约 1.0](专家创意候选与交互协作契约.md)。I2 的文字回放只验证组织逻辑。
+- **制作与接续**（第 6 节）　预览在项目范围内按需执行，不能代替正式制品。商业数量、规格和验收按[商业契约 1.0](商业产品与最终交付契约.md)。制作须有有效 E。未选、未展示、未深化和未执行的成果可按权限接续。
 - **保障与评测**（第 7、8 节）　Harness 管隔离、权限、预算、版本与恢复。未选、未展示、未深化和未执行均可按权限调回，只增量补缺。在线按本次证据行动。离线独立评测分别看最佳质量、覆盖与集中度、有效选择数（Yield）和资源效率。第 8.2 节列出六个独立验证问题，其中 Q5 用同一候选池找评价和筛选损失。评测结果不直接改变创作，策略更新经独立复验和用户批准。
 
 受托施工后，按工程方案核对授权与已完成增量，优先打通委托及矩阵到计划、派发、返回和恢复。真实模型、轻量示范矩阵和少量真图用于集成验收，另核实际用量与权限。后续正式专家、团队运行、商业作品和算法增益分别取证。

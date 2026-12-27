@@ -7,10 +7,11 @@ from contracts.execution import ExecutionTask
 
 
 def assemble(task: ExecutionTask) -> str:
-    foreign = sorted({s.source for s in task.segments} - set(task.visible))
+    carried = {s.source for s in task.segments} | {image.source for image in task.images}
+    foreign = sorted(carried - set(task.visible))
     if foreign:
         raise ContractError(f"待发内容含可见范围以外的来源：{'、'.join(foreign)}")
-    absent = sorted(set(task.visible) - {s.source for s in task.segments})
+    absent = sorted(set(task.visible) - carried)
     if absent:
         raise ContractError(f"应送达的来源没有进入待发内容：{'、'.join(absent)}")
     text = "\n\n".join(s.text for s in task.segments)

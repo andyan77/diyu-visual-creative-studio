@@ -56,10 +56,11 @@ class Gate:
         return None if self.sent else Receipt("not_accepted")
 
     def cancel(self, request_id):
-        return True
+        return Receipt("cancelled")
 
 
-# 在独立进程中执行到指定时刻后立即退出：before 登记后未发，between 已登记发出但未到达，after 已受理完成。
+# 在独立进程中执行到指定时刻后立即退出：before 登记后未发，between 已登记发出但未到达，
+# arrived 已到达但未收下，running 已收下还没有结果，after 已受理完成。
 CRASH = """
 import json, os, sys, threading
 sys.path[:0] = json.loads(sys.argv[1])
@@ -74,6 +75,11 @@ if moment == "before":
     harness._dispatch = lambda run, request_id: os._exit(9)
 if moment == "between":
     threading.Thread.start = lambda self: os._exit(9)
+if moment == "arrived":
+    save, saved = executor._save, []
+    executor._save = lambda *given: os._exit(9) if saved else saved.append(save(*given))
+if moment == "running":
+    executor._answer = lambda *given: os._exit(9)
 harness.submit(task())
 """
 

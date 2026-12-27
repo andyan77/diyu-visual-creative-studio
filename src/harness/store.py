@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import sqlite3
@@ -39,6 +40,10 @@ CREATE TABLE events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, request_id TEXT, kind TEXT NOT NULL,
   body TEXT NOT NULL, at REAL NOT NULL);
 """
+
+
+class Busy(Exception):
+    """等不到数据库的写入权，什么都没有写。"""
 
 
 class Lease:
@@ -93,24 +98,16 @@ class Store:
     def lease(self, run_id: str) -> Lease:
         return self._leases.setdefault(run_id, Lease(self.locks / f"{text_digest(run_id)}.lead"))
 
-    def gate(self, run_id: str, exclusive: bool):
-        """受理闸门，关闭返回的文件即放行。
-
-        发送方从核权到执行端收下请求期间共用，登记撤权时独占，所以撤权登记之后不再有新的受理。
-        执行端迟迟不收时最多等一个单次时长，放行之后也不再准许它收下。
-        已进入受理、但这一步自身跨过时长的，撤权可在它写完前登记，受理时刻仍早于撤权。
-        """
-        file = open(self.locks / f"{text_digest(run_id)}.gate", "w")
-        fcntl.flock(file, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
-        return file
-
     @contextmanager
     def _connect(self, begin: str):
         db = sqlite3.connect(self.home / "harness.sqlite3", timeout=30, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
-            db.execute(begin)
+            try:
+                db.execute(begin)
+            except sqlite3.OperationalError as error:
+                raise Busy(f"数据库一直被占用，这一步没有登记，请重试：{error}") from error
             try:
                 yield db
             except BaseException:
@@ -126,14 +123,15 @@ class Store:
     def read(self):
         return self._connect("BEGIN")
 
-    def keep(self, text: str) -> str:
-        """写入原件并读回校验，成功后返回可登记的引用。"""
-        ref = text_digest(text)
+    def keep(self, content: str | bytes) -> str:
+        """写入原件并读回校验，成功后返回可登记的引用。文字和图片都按字节保存。"""
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        ref = hashlib.sha256(data).hexdigest()
         target = self.originals / ref
         if not target.exists():
             draft = self.originals / f".{ref}.{uuid.uuid4().hex}"
-            with open(draft, "w", encoding="utf-8", newline="") as file:
-                file.write(text)
+            with open(draft, "wb") as file:
+                file.write(data)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(draft, target)
@@ -142,15 +140,17 @@ class Store:
                 os.fsync(folder)
             finally:
                 os.close(folder)
-        self.fetch(ref)
+        self.fetch_bytes(ref)
         return ref
 
     def fetch(self, ref: str) -> str:
-        with open(self.originals / ref, encoding="utf-8", newline="") as file:
-            text = file.read()
-        if text_digest(text) != ref:
+        return self.fetch_bytes(ref).decode("utf-8")
+
+    def fetch_bytes(self, ref: str) -> bytes:
+        data = (self.originals / ref).read_bytes()
+        if hashlib.sha256(data).hexdigest() != ref:
             raise OSError(f"原件 {ref[:12]} 与登记的校验值不符")
-        return text
+        return data
 
 
 def event(db, run_id: str, request_id: str | None, kind: str, body, at: float) -> None:
