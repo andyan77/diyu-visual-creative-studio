@@ -69,6 +69,10 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     ), used=used, offers=merges.needs)
 
 
+# 只因名额没有展示的，原因都以这两句之一开头。
+OVER_TOP, OVER_TOTAL = "排在每方向最多", "整份清单最多"
+
+
 def _order(policy: DeliveryPolicy, names) -> list[str]:
     """同级次序由记录的展示种子决定，与输入次序和 ID 大小无关。"""
     return sorted(names, key=lambda name: text_digest(f"delivery:{policy.seed}:{name}"))
@@ -220,7 +224,7 @@ def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tu
                 picks.append((name, Placement(
                     direction.id, rank, ranking.reasons[name], ranking.by, ranking.stand_in, others, ranking.model)))
             else:
-                held[name] = f"排在每方向最多 {policy.top} 个之外：{ranking.reasons[name]}"
+                held[name] = f"{OVER_TOP} {policy.top} 个之外：{ranking.reasons[name]}"
     return picks
 
 
@@ -233,7 +237,7 @@ def _fill(directions, tops, held, policy) -> tuple[Entry, ...]:
                 continue
             name, placement = tops[direction.id][turn]
             if name not in entries and policy.total and len(entries) >= policy.total:
-                held[direction.id][name] = f"整份清单最多 {policy.total} 个，已满"
+                held[direction.id][name] = f"{OVER_TOTAL} {policy.total} 个，已满"
                 continue
             entries.setdefault(name, []).append(placement)
     return tuple(Entry(name, tuple(placements)) for name, placements in entries.items())

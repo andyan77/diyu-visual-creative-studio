@@ -12,10 +12,13 @@ from harness.images import inspect
 from studio.express import FIELDS
 
 
+CEA = "cea/1"
+
+
 def dossier(spec, item, view: dict, pictures, unresolved) -> dict:
     """一版方案的 CEA：委托、方案与成立条件、图片、观察与评价、待复验的问题。"""
     return {
-        "schema": "cea/1", "commission": {
+        "schema": CEA, "commission": {
             "ref": spec.commission_ref, "text": spec.text, "facts": dump(spec.facts), "fixed": dump(spec.fixed), "open": list(spec.open)},
         "candidate": dump(item), "task": view["task"], "images": dump(pictures),
         "observed": view["observed"], "verdict": view["verdict"], "unresolved": list(unresolved),
@@ -30,7 +33,7 @@ class Receiver:
     def __init__(self, harness: Harness, run_id: str):
         self.harness, self.run_id = harness, run_id
         self.ceas = harness.recorded(run_id, "cea")
-        # 每张图是为哪一版的哪个视图出的，或经主责准许沿用到哪一版。
+        # 每张图是为哪一版的哪个视图出的，或经主责准许沿用到哪一版，或接续时随哪一版带来。
         self.owners: dict[str, set[str]] = {}
         for image in harness.recorded(run_id, "image").values():
             if image["source"].startswith(DRAWN):
@@ -38,6 +41,9 @@ class Receiver:
         for name, item in harness.recorded(run_id, "revision").items():
             for view, image in item["previews"].items():
                 self.owners.setdefault(image["ref"], set()).add(f"{name}/{view}")
+        for item in (harness.recorded(run_id, "input").get("continuation") or {"candidates": ()})["candidates"]:
+            for image in item["previews"]:
+                self.owners.setdefault(image["ref"], set()).add(f"{image['candidate']}/{image['view']}")
 
     def check(self, content: dict) -> dict:
         """入选几项、交齐几项，没交齐的写明原因。"""

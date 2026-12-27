@@ -81,6 +81,8 @@ class Desk:
             "listed": [item["id"] for item in listed], "rest": [item["id"] for item in rest],
             "groups": [
                 {"direction": view["direction"], "level": view["level"], "shown": view["shown"]} for view in found.get("directions", [])],
+            "due": [{name: item[name] for name in ("text", "count", "short")} for item in found.get("due", [])],
+            "locks": self._locks(found), "lockable": self.rehearsal or not self.stand_in,
             "waiting": len(found.get("needs", [])), "offers": found.get("offers", []), "receipt": found.get("receipt"),
             "feedback": self._feedback(found.get("feedback")),
             "notices": found.get("notices", []),
@@ -100,6 +102,11 @@ class Desk:
             return {"sent": False, "next": f"{found['next']}。这是正式运行，改派须在不带 --rehearse 的页面上确认", "offers": []}
         return {"sent": found["sent"], "next": found["next"], "offers": offers}
 
+    def _locks(self, found: dict) -> list[dict]:
+        """现在锁定着的局部决定。旧清单打开时也按现在的列。"""
+        held = found["locks"] if "locks" in found else self.studio.locks(self.run_id)
+        return [{name: item[name] for name in ("relation", "candidate", "text", "recheck")} for item in held]
+
     def _card(self, item: dict) -> dict:
         def signed(found, *names):
             return found and {**{name: found.get(name) for name in names}, "stand_in": found["stand_in"], "model": found.get("model")}
@@ -115,12 +122,12 @@ class Desk:
 
     @staticmethod
     def _name(item: dict) -> str:
-        """方案编号取自它在计划里的位置，换展示不会变。"""
+        """方案编号取自它在计划里的位置，换展示不会变。接续时新做的写明是第几批。"""
         place = min(item["positions"], default="")
-        _, _, rest = place.partition("/")
+        batch, _, rest = place.partition("/")
         opportunity, _, slot = rest.partition("/")
         number = opportunity.lstrip("o0") or opportunity
-        name = f"方案 {number}" + (f"-{slot[1:]}" if slot not in ("", "s1") else "")
+        name = (f"第 {batch[1:]} 批" if batch not in ("", "b1") else "") + f"方案 {number}" + (f"-{slot[1:]}" if slot not in ("", "s1") else "")
         return f"{name} 改版 {item['id'][2:6]}" if item.get("parent") else name
 
     def _history(self) -> list[dict]:
@@ -155,6 +162,8 @@ class Desk:
             done = self.studio.confirm(self.run_id, given.get("question"), given.get("answer"), self.stand_in)
         elif name == "choose":
             done = self.studio.choose(self.run_id, given.get("delivery"), given.get("candidate"), bool(given.get("chosen")), self.stand_in)
+        elif name == "lock":
+            done = self.studio.lock(self.run_id, given.get("candidate"), given.get("relation"), bool(given.get("locked")), self.stand_in)
         else:
             raise Refused("NOT_FOUND", "没有这个操作")
         if done["status"] != "OK":

@@ -93,6 +93,11 @@ class Lock:
     effect: str
     text: str
 
+    @property
+    def id(self) -> str:
+        """交给新任务照做的那条固定项的编号。"""
+        return f"{LOCK}{self.relation}:{self.candidate}:{self.effect}"
+
 
 @dataclass(frozen=True)
 class TaskSpec:

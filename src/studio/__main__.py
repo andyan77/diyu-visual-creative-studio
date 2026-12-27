@@ -28,6 +28,13 @@ def fault(text: str) -> tuple[str, str]:
     return fragment, kind
 
 
+def aim(text: str) -> dict[str, str]:
+    relation, _, effect = text.partition("=")
+    if not relation or not effect:
+        raise argparse.ArgumentTypeError("应写成 关系=作用，例如 layer_boundary=hem_line")
+    return {"relation": relation, "effect": effect}
+
+
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="studio", description=__doc__)
     parser.add_argument("--home", type=Path, help="运行数据目录，须在代码仓库外", default=Path(
@@ -46,6 +53,28 @@ def arguments() -> argparse.Namespace:
             command.add_argument(f"--{item}", type=Path, required=True)
         command.add_argument("--judgments", type=Path, help="主责已作出的判断")
         command.add_argument("--rehearse", action="store_true", help="整次运行都是演练，之后的确认和选定都算替代数据。实际用量照常计入")
+    command = commands.add_parser("extend", help="从一次已有的运行接续：开新运行，带来指定的方案和决定，只补获准的缺项")
+    command.add_argument("--run", required=True, help="新运行的 ID")
+    command.add_argument("--from", dest="parent", required=True, metavar="运行", help="从哪次运行接续，那次的记录不改")
+    command.add_argument("--grant", type=Path, required=True, help="这次用的授权，可以是原来那份")
+    command.add_argument("--candidate", action="append", help="从哪一版接着做，可写多次。不写就带来现在的全部方案")
+    command.add_argument("--fill", action="append", type=aim, default=[], metavar="关系=作用", help="补一个这类作用的方案，占一次机会。要补几个就写几次")
+    command.add_argument("--resume", action="append", default=[], metavar="批次/机会", help="续做那次计划里还没有派发的一项，例如 b1/o3")
+    command.add_argument("--view", action="append", default=[], metavar="方案/视图", help="准许给带来的方案补哪张图，写 all 表示缺的都补")
+    command.add_argument("--matrix", type=Path, help="改用新版矩阵。不写就沿用原来的")
+    command.add_argument("--judgments", type=Path, help="主责已作出的判断")
+    command.add_argument("--plan-only", action="store_true", help="只核对和规划，不派发")
+    command = commands.add_parser("lock", help="锁定某一版在一项关系上的作用，例如保留人物只换场景。之后改出的新版都要在图里看得见它")
+    command.add_argument("--run", required=True)
+    command.add_argument("--candidate", required=True)
+    command.add_argument("--relation", required=True)
+    command.add_argument("--release", action="store_true", help="解除这项锁定")
+    command.add_argument("--rehearse", action="store_true", help="演练。只有演练运行才收")
+    command = commands.add_parser("shelf", help="找回已交未选、没有展示、草稿和没有派发的，连同成立条件。只读，不生成")
+    command.add_argument("--run", required=True)
+    command.add_argument("--rehearse", action="store_true", help="按演练中的选定和清单列出")
+    command = commands.add_parser("trace", help="查这次运行当时实际用的矩阵、策略、程序版本和判断依据。没有留下的写未知")
+    command.add_argument("--run", required=True)
     command = commands.add_parser("deliver", help="把取回的方案组织成候选清单，缺主责判断时列出要问的问题。不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
@@ -99,7 +128,7 @@ def work(options: argparse.Namespace) -> dict:
     if in_repository(home):
         return {"status": "INVALID_INPUT", "reasons": ["运行数据目录在代码仓库内，请用 --home 指定仓库外的目录"]}
     starting = options.command in ("plan", "run")
-    if starting:
+    if starting or options.command == "extend":
         project = parse(Grant, load(options.grant)).project
     else:
         project = owner_project(home, options.operator, options.run)
@@ -120,6 +149,17 @@ def work(options: argparse.Namespace) -> dict:
         commission, paths = attach(load(options.commission), options.commission.resolve().parent)
         return studio.run(options.run, commission, load(options.matrix), load(options.grant),
                           judgments, dispatch=options.command == "run", paths=paths, rehearse=options.rehearse)
+    if options.command == "extend":
+        return studio.extend(
+            options.run, options.parent, load(options.grant), options.candidate, options.fill, options.resume,
+            None if "all" in options.view else options.view, load(options.matrix) if options.matrix else None,
+            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only)
+    if options.command == "lock":
+        return studio.lock(options.run, options.candidate, options.relation, not options.release, options.rehearse)
+    if options.command == "shelf":
+        return studio.shelf(options.run, options.rehearse)
+    if options.command == "trace":
+        return studio.trace(options.run)
     if options.command == "query":
         return studio.query(options.run, options.request, options.record)
     if options.command == "deliver":
@@ -153,7 +193,7 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError) as error:
         result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise") or result["complete"])
+    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise", "lock", "shelf", "trace") or result["complete"])
     return 0 if finished else 1
 
 

@@ -16,7 +16,7 @@ from contracts.review import (
     ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
-from contracts.search import LOCK, OPEN, UNSPECIFIED, Lock, Question, SearchSpec, TaskSpec
+from contracts.search import OPEN, UNSPECIFIED, Lock, Question, SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
@@ -54,7 +54,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
                 answer, settled = _observed(seen, item, *_observation(spec, rules, task, item, pictures, viewing))
             feature = _feature(rules, item, task, answer, temporary, pictures, viewing) if answer else None
             for lock in locks if feature else ():
-                if _under(lock, item, task, pool):
+                if under(lock, item, task, pool):
                     feature = _kept(rules, feature, lock)
         waiting = _waiting(item, needed, mine, feature, ready)
         gaps += waiting
@@ -74,10 +74,10 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         used=(*looked.used, *seen.used, *judged.used), gaps=tuple(gaps))
 
 
-def _under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, CandidateVersion]) -> bool:
+def under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, CandidateVersion]) -> bool:
     """这一版是不是要守住这项锁定：带着它派发的，或从锁定的那一版改出来的。锁定的那一版自己和无关的方案不受影响。"""
     while item and item.id != lock.candidate:
-        if f"{LOCK}{lock.relation}:{lock.candidate}" in task.constraints or item.parent == lock.candidate:
+        if lock.id in task.constraints or item.parent == lock.candidate:
             return True
         item = pool.get(item.parent)
     return False

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import Verbatim, added
-from contracts.search import Effect, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
+from contracts.search import Effect, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
@@ -179,6 +179,17 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Locking:
+    """用户锁定或解除一项局部决定。images 是当时确证它的图。同一项关系只有一项锁定有效。"""
+
+    lock: Lock
+    images: dict[str, str]
+    locked: bool
+    by: str
+    stand_in: bool
+
+
+@dataclass(frozen=True)
 class Ranking:
     """order 从最推荐开始，同一档并列。没有列入的即不推荐。reasons 为每个合格候选写明理由。"""
 
@@ -228,7 +239,10 @@ class Reviews:
 
 @dataclass(frozen=True)
 class Brought:
-    """接续时原样带来的一版方案：它在父运行的位置、当时派发的任务、原返来自哪次运行的哪笔请求，和现在用的预览图。"""
+    """接续时原样带来的一版方案：它在父运行的位置、当时派发的任务、原返来自哪次运行的哪笔请求，和现在用的预览图。
+
+    held 是它在父运行里就要守住的锁定（关系），锁定的那一版没有一起带来时仍然有效。
+    """
 
     candidate: str
     position: str
@@ -238,6 +252,7 @@ class Brought:
     executor: str
     visible: bool
     previews: tuple[Preview, ...] = ()
+    held: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

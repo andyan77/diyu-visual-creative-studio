@@ -102,18 +102,21 @@ def entry(method):
 class Harness:
     """绑定一个操作者和一个项目。其他项目或操作者的运行一律查不到。"""
 
-    def __init__(self, home, operator: str, project: str, executor: Executor, clock=time.time, runtime: dict | None = None):
-        """runtime 是调用方自己的版本信息，与执行保障和执行端的一起存成版本快照。"""
+    def __init__(self, home, operator: str, project: str, executor: Executor, clock=time.time):
         self.operator, self.project, self.executor, self.clock = operator, project, executor, clock
         self.store = Store(home)
-        self.runtime = {
-            **(runtime or {}), "schema": "runtime/1", "executor": {
-                "name": executor.name, "capabilities": dump(executor.capabilities), "settings": getattr(executor, "settings", {})},
-            "packages": {**{name: loaded(name) for name in ("contracts", "harness")}, **(runtime or {}).get("packages", {})}}
-        self._stamp = functools.cache(lambda: self.store.keep(canonical(self.runtime)))
+        self.describe({}, {})
         # 本会话内：同一请求的处理依次进行；执行端尚未返回的请求。
         self._turns: dict[str, threading.Lock] = {}
         self._sending: set[str] = set()
+
+    def describe(self, packages: dict, strategy: dict) -> None:
+        """写明现在用的是哪一版。packages 和 strategy 是调用方自己的包和策略，与执行保障、执行端的一起存成版本快照。"""
+        self.runtime = {
+            "schema": "runtime/1", "packages": {**{name: loaded(name) for name in ("contracts", "harness")}, **packages}, "strategy": strategy,
+            "executor": {
+                "name": self.executor.name, "capabilities": dump(self.executor.capabilities), "settings": getattr(self.executor, "settings", {})}}
+        self._stamp = functools.cache(lambda: self.store.keep(canonical(self.runtime)))
 
     @contextmanager
     def lead(self, run_id: str, wait_s: float | None = None):
@@ -145,7 +148,6 @@ class Harness:
 
         限额按授权 ID 累计，换运行 ID 不会得到新的额度。图片张数按项目累计，换授权也不会。
         inputs 里有 continuation 就是接续：copies 是从父运行原样带来的记录（种类，标识），只登记引用，父运行的记录不动。
-        续做的机会在同一个写事务里核它从未被收下，并停掉父运行的那个位置，所以两边最多做一次。
         """
         grant, run_id = parse(Grant, grant), parse(str, run_id, "运行 ID")
         if (grant.operator, grant.project) != (self.operator, self.project):
@@ -184,7 +186,7 @@ class Harness:
                 self._carry(db, run_id, carry, copies)
 
     def _carry(self, db, run_id: str, carry: Continuation, copies) -> None:
-        parent = self._run(carry.parent)
+        self._run(carry.parent)
         for kind, key in copies:
             row = db.execute("SELECT ref FROM records WHERE run_id = ? AND kind = ? AND key = ?", (carry.parent, kind, key)).fetchone()
             if not row:
@@ -194,16 +196,23 @@ class Harness:
         known = {row["key"] for row in db.execute("SELECT key FROM records WHERE run_id = ? AND kind = 'candidate'", (run_id,))}
         if missing := {item.candidate for item in carry.candidates} - known:
             raise Refused("INVALID_INPUT", f"接续的方案没有带来原件：{'、'.join(sorted(missing))}")
-        for place in carry.resumed:
-            if any(part is not False for part in self._parts(db, carry.parent, place)):
-                raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做")
-            plan = self._current(db, carry.parent)
-            row = plan and next((row for row in plan[0].rows if f"{row.batch}/{row.opportunity}" == place), None)
-            if not row:
-                raise Refused("INVALID_INPUT", f"运行 {carry.parent} 的计划里没有机会 {place}")
-            for number in range(1, next(task.outputs for task in plan[0].tasks if task.id == row.task_id) + 1):
-                if not self._withdraw(db, parent, f"{place}/s{number}", self.operator, f"已交给接续运行 {run_id} 续做"):
-                    raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已单独撤权，或已交给别的运行续做")
+
+    def take_over(self, run_id: str) -> None:
+        """接续运行封存计划时，从父运行接过获准续做的机会：核它从未被收下，并停掉父运行的那个位置，所以两边最多做一次。
+
+        应在保存计划的写事务里调用。不成立就抛出 Refused，计划也不保存。
+        """
+        with self.store.write() as db:
+            found = db.execute("SELECT ref FROM records WHERE run_id = ? AND kind = 'input' AND key = 'continuation'", (run_id,)).fetchone()
+            carry = parse(Continuation, loads(self.store.fetch(found["ref"])))
+            parent, plan = self._run(carry.parent), carry.resumed and self._current(db, carry.parent)[0]
+            for place in carry.resumed:
+                if any(part is not False for part in self._parts(db, carry.parent, place)):
+                    raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做")
+                row = next(row for row in plan.rows if f"{row.batch}/{row.opportunity}" == place)
+                for number in range(1, next(task.outputs for task in plan.tasks if task.id == row.task_id) + 1):
+                    if not self._withdraw(db, parent, f"{place}/s{number}", self.operator, f"已交给接续运行 {run_id} 续做"):
+                        raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已单独撤权，或已交给别的运行续做")
 
     def _withdraw(self, db, run, position: str, by: str, basis: str, request_id: str | None = None) -> bool:
         """在给定的写事务里登记撤权，停下还没有发出的。已经登记过的返回假。"""
@@ -469,7 +478,7 @@ class Harness:
         原件打不开的照列，写明 lost。改版沿用上一版的图，自己出过之后就不再沿用。接续带来的图也是这样。
         contrasts 是各次对照的图，能证明送达并且打得开的才列。
         """
-        found, contrasts, known = [], {}, self.recorded(run_id, "image")
+        found, contrasts, known, mine = [], {}, self.recorded(run_id, "image"), self.recorded(run_id, "candidate")
         for place in self._view(self._run(run_id), None)["positions"]:
             if place["use"] == "probe" and place["items"] and place["requests"][-1]["visibility"] == "confirmed":
                 ref = place["items"][0]["images"][0]
@@ -477,6 +486,9 @@ class Harness:
             if place["use"] != "preview" or not place["items"]:
                 continue
             (item,), (candidate, view) = place["items"], place["position"].split("/")
+            if candidate not in mine:
+                # 带来的图出自没有带来的上一版，下面随带来的那一版列出。
+                continue
             row = next(row for row in place["requests"] if row["request_id"] == item["request_id"])
             image = next(image for image in row["result"]["images"] if image["ref"] == item["images"][0])
             picture = {
@@ -541,6 +553,52 @@ class Harness:
     def query(self, run_id: str, request_id: str | None = None) -> dict:
         """按运行 ID 查询，可选请求 ID 查看实发全文、原返和事件。不触发任何生成。"""
         return self._view(self._run(run_id), request_id)
+
+    @entry
+    def trace(self, run_id: str) -> dict:
+        """这次运行的每次登记、发送和每条来源记录当时用的是哪一版。没有留下的记为空，不用现在的版本补。
+
+        runtimes 是版本快照的内容。records 逐条列出先后存过的各版，从父运行带来的写明 run，版本取当时那次运行记下的。
+        host 是执行端实际报告的程序和模型，与 runtimes 里请求时的设置分开。
+        """
+        run = self._run(run_id)
+        with self.store.read() as db:
+            opened, records, requests = None, {}, {}
+            for row in self._events(db, run_id):
+                body = loads(row["body"])
+                if row["kind"] == "run_opened":
+                    opened = {"at": row["at"], "runtime": body.get("runtime")}
+                elif row["kind"] in ("recorded", "revised", "carried"):
+                    records.setdefault(f"{body['kind']}/{body['key']}", []).append(self._origin(db, run_id, row["kind"], body, row["at"]))
+                elif row["request_id"]:
+                    found = requests.setdefault(row["request_id"], {"runtimes": [], "host": None})
+                    if row["kind"] == "sent":
+                        found["runtimes"].append(body.get("runtime"))
+                    found["host"] = body.get("host") or found["host"]
+            for row in db.execute("SELECT * FROM requests WHERE run_id = ? ORDER BY rowid", (run_id,)).fetchall():
+                requests[row["request_id"]] = {
+                    "position": row["position"], "task_ref": row["task_ref"], "sent_ref": row["sent_ref"], "raw_ref": row["raw_ref"],
+                    **requests.get(row["request_id"], {"runtimes": [], "host": None})}
+            inputs = {row["key"]: row["ref"] for row in db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = 'input'", (run_id,))}
+        used = {opened and opened["runtime"], *(ref for item in requests.values() for ref in item["runtimes"]),
+                *(item["runtime"] for items in records.values() for item in items)}
+        return {
+            "run_id": run_id, "grant_id": run["grant_id"], "opened": opened, "inputs": inputs, "requests": requests, "records": records,
+            "runtimes": {ref: loads(self.store.fetch(ref)) for ref in sorted(filter(None, used))}}
+
+    @staticmethod
+    def _events(db, run_id: str) -> list:
+        return db.execute("SELECT kind, request_id, body, at FROM events WHERE run_id = ? ORDER BY seq", (run_id,)).fetchall()
+
+    def _origin(self, db, run_id: str, kind: str, body: dict, at: float) -> dict:
+        """这一版记录最初由哪次运行、在什么版本下存下。带来的逐级回到当初存下它的那次。"""
+        if kind != "carried":
+            return {"ref": body["ref"], "run": run_id, "at": at, "runtime": body.get("runtime")}
+        for row in reversed(self._events(db, body["run"])):
+            known = loads(row["body"]) if row["kind"] in ("recorded", "revised", "carried") else {}
+            if (known.get("kind"), known.get("key"), known.get("ref")) == (body["kind"], body["key"], body["ref"]):
+                return self._origin(db, body["run"], row["kind"], known, row["at"])
+        return {"ref": body["ref"], "run": body["run"], "at": None, "runtime": None}
 
     @entry
     def resume(self, run_id: str, request_id: str | None = None, decision=None, still=None) -> dict:

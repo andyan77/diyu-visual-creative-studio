@@ -1,0 +1,96 @@
+"""留存与追溯：把已有的记录整理给人看。只读，不生成，不派发，不替用户否决。"""
+
+from __future__ import annotations
+
+from cie.delivery import OVER_TOP, OVER_TOTAL
+from contracts.codec import dump
+from studio.carry import sent
+
+# 清单里一版方案要一起留给人看的内容。
+SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
+
+
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
+    """四类留存，加上还说不清结果的位置。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+    delivered, unshown = {}, {}
+    for key, content in deliveries.items():
+        for item in content["list"]:
+            if item["id"] not in chosen:
+                delivered[item["id"]] = {**_pick(item), "deliveries": [*delivered.get(item["id"], {}).get("deliveries", []), key]}
+        for item in content["not_listed"]:
+            if any(OVER_TOP in reason or OVER_TOTAL in reason for reason in item["reasons"]):
+                unshown[item["id"]] = {
+                    **_pick(item), "reasons": item["reasons"], "deliveries": [*unshown.get(item["id"], {}).get("deliveries", []), key]}
+    listed = {item["id"] for content in deliveries.values() for item in content["list"]}
+    known = {item["id"]: item for item in pool["candidates"]}
+    tasks, defaults = {task.id: task for task in (*plan.tasks, *sealed.tasks)}, {item.id: item.text for item in matrix.shared_defaults}
+
+    def task(key: str, **more) -> dict:
+        item = tasks[key]
+        return {
+            "task_id": key, **{name: getattr(item, name) for name in ("text", "operator", "scope")}, "parameters": item.parameters,
+            "observe": item.observe, "cost": {**item.cost, "calls": item.outputs},
+            "conditions": [
+                *(fixed.text for fixed in spec.bound(item.constraints).fixed), *(f"沿用默认：{defaults[name]}" for name in item.keeps),
+                *([f"要先核实可以打开：{defaults[item.opens]}"] if item.opens else [])], **more}
+    revoked, unsent = {item["position"] for item in view["revoked"]}, []
+    for row in plan.rows:
+        place = f"{row.batch}/{row.opportunity}"
+        if row.replaces:
+            unsent.append(task(row.replaces, kind="replaced", opportunity=place, reason="这个机会按反馈换成了别的任务，原任务没有派发"))
+        if not sent(view["positions"], place):
+            stopped = "整个运行" in revoked or any(name.startswith(f"{place}/") for name in revoked)
+            unsent.append(task(row.task_id, kind="planned", opportunity=place, reason="已撤权，没有派发" if stopped else "计划了还没有派发", next=(
+                f"接续时用 --resume {place} 写明续做" if stopped else f"在原运行执行 resume，或接续时用 --resume {place} 写明续做")))
+    unsent += [task(item.task_id, kind="unselected", reason=item.reason) for item in plan.unselected]
+    return {
+        "delivered_not_chosen": list(delivered.values()),
+        "not_shown_for_limit": [item for name, item in unshown.items() if name not in listed],
+        "drafts": [
+            *({"kind": "incomplete", **item, "next": f"以 {item['request_id']} 为前序补缺（redo --reason fill_gap）"} for item in pool["drafts"]),
+            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": "接续时用 --candidate 写明从它开始"}
+              for item in verdicts if item.develop)],
+        "not_sent": unsent,
+        "unclear": [
+            {"position": item["position"], "state": item["state"], "request_id": item["requests"][-1]["request_id"], "next": item["next"]}
+            for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned")],
+    }
+
+
+def _pick(item: dict) -> dict:
+    return {name: item[name] for name in SHOWN if name in item}
+
+
+def traced(found: dict, inputs: dict, plan, content_of) -> dict:
+    """在 Harness 的版本记录上，写明这次运行的矩阵、规范、算法，每项任务和每份清单各用了哪一版、依据哪些判断。
+
+    没有留下版本的列入 unknown，一律不用现在的版本补。content_of(清单标识) 取清单内容。
+    """
+    matrix, records = inputs["matrix"], found["records"]
+    unknown = [] if (found["opened"] or {}).get("runtime") else ["登记运行时"]
+    unknown += [f"请求 {key} 的第 {n} 次发送" for key, item in found["requests"].items() for n, ref in enumerate(item["runtimes"], 1) if not ref]
+    unknown += [f"记录 {name}" for name, items in records.items() if any(not item["runtime"] for item in items)]
+    judged = {name.partition("/")[2]: items for name, items in records.items() if name.partition("/")[0] in JUDGED}
+    deliveries = {}
+    for name, items in records.items():
+        if name.partition("/")[0] in ("delivery", "rehearsal-delivery"):
+            key = name.partition("/")[2]
+            deliveries[key] = {
+                "runtime": items[-1]["runtime"], "judgments": {
+                    question: next(({"ref": ref, **{k: item[k] for k in ("run", "at", "runtime")}} for item in judged.get(question, ()) if item["ref"] == ref), {"ref": ref, "runtime": None})
+                    for question, ref in content_of(key)["judgments"].items()}}
+    rows = [
+        {"opportunity": f"{row.batch}/{row.opportunity}", "task_id": row.task_id, "task_ref": row.task_ref,
+         **({"origin": row.origin} if row.origin else {}), **({"replaces": row.replaces} if row.replaces else {}),
+         "requests": [key for key, item in found["requests"].items() if item["position"].startswith(f"{row.batch}/{row.opportunity}/")]}
+        for row in (plan.rows if plan else ())]
+    return {
+        "run_id": found["run_id"], "parent": (inputs.get("continuation") or {}).get("parent"), "grant_id": found["grant_id"],
+        "matrix": {"name": matrix["matrix"], "revision": matrix["revision"], "ref": found["inputs"].get("matrix")},
+        "spec_ref": found["inputs"].get("spec"), "commission_ref": found["inputs"].get("commission"), "algorithm": plan and plan.algorithm,
+        "plan": (records.get("plan/plan") or [None])[-1], "tasks": rows, "carried": dump(plan.carried) if plan else [],
+        "deliveries": deliveries, **{name: found[name] for name in ("opened", "requests", "records", "runtimes")}, "unknown": unknown}
+
+
+# 清单依据的判断和用户确认，各存在这些种类里。
+JUDGED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "finding", "merge", "rehearsal-merge", "reassign", "rehearsal-reassign")
