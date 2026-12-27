@@ -3,9 +3,9 @@
 import unittest
 from unittest.mock import patch
 
-from support import Desk, reasons, review_rules, shown
+from support import Desk, reasons, review_rules, shown, spec
 
-from cie import advance, deliver, observe
+from cie import advance, deliver, observe, plan
 from cie.observing import premise
 from contracts.review import OBSERVER
 
@@ -231,6 +231,37 @@ class GapActionTest(unittest.TestCase):
         self.assertEqual(desk.look(desk.seen, desk.judged, desk.looked).status, "OK")
         with patch("cie.observing.FLAWS", "另一套标准"):
             self.assertEqual([q.kind for q in desk.look(desk.seen, desk.judged, desk.looked).needs], ["observation"])
+
+    def test_corrected_viewing_is_a_new_premise(self):
+        desk = Eyes({"甲": AB})
+        first = desk.observe()
+        desk.looked[0] = {**desk.looked[0], "goods": "四粒扣"}
+        self.assertEqual([q.kind for q in desk.look(desk.seen, desk.judged, desk.looked).needs], ["observation"])
+        desk.seen = [desk.answer(q) for q in desk.look((), (), desk.looked).needs]
+        again = desk.look(desk.seen, desk.judged, desk.looked)
+        self.assertEqual(([q.kind for q in again.needs], again.features[0].traits), (["appraisal"], first.features[0].traits))
+
+    def test_visual_relation_must_name_its_views(self):
+        """矩阵用了视图，靠画面确证的关系就要写明看清它要哪些。漏写不照收，文字可证的须写明。"""
+        bare = rules()
+        bare["relations"][1]["views"] = []
+        found = plan(spec(bare), bare, {}, {"calls": 99})
+        self.assertEqual(found.status, "INVALID_INPUT")
+        self.assertIn("关系 rb 要靠画面确证，却没有写明看清它要哪些 views", found.reasons[0])
+        bare["relations"][1]["confirmed_by"] = "text"
+        self.assertEqual(Eyes({"甲": AB}, matrix=bare).look().status, "NEEDS")
+
+    def test_missing_picture_withdraws_the_appraisal(self):
+        """单独使用 CIE 时，合格之后送来缺图：撤下合格，重放旧判断也不恢复，重新看过才恢复。"""
+        desk = Eyes({"甲": AB})
+        found, state = desk.observe(), self.follow(desk).state
+        self.assertIn("甲", state.verdicts)
+        without = advance(state, {"gap": {"candidate": "甲", "view": "full"}})
+        self.assertEqual((without.state.verdicts, without.coverage.effective["confirmed"]), ({}, 0))
+        replayed = advance(without.state, {"verdict": found.verdicts[0]})
+        self.assertEqual(replayed.state.verdicts, {})
+        seen = advance(replayed.state, {"feature": found.features[0]})
+        self.assertIn("甲", advance(seen.state, {"verdict": found.verdicts[0]}).state.verdicts)
 
     def test_looking_again_settles_the_old_gap(self):
         desk = Eyes({"甲": AB}, flaws={("甲", "full"): "扣子画错"})

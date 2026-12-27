@@ -94,6 +94,8 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
         _known(item.views, views, f"关系 {item.id}")
         if item.views and (item.confirmed_by == "text" or not item.effects):
             raise ContractError(f"关系 {item.id} 写了 views，须同时声明作用类，并以画面确证")
+        if views and item.effects and not item.views and item.confirmed_by != "text":
+            raise ContractError(f"关系 {item.id} 要靠画面确证，却没有写明看清它要哪些 views。文字就能确证的，请写明 confirmed_by 为 text")
         canonical[item.id] = replace(item, dimensions=merged)
     for item in relations.values():
         if item.same_as:

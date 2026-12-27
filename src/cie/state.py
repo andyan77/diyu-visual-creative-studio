@@ -24,7 +24,7 @@ TRIED = ("full", "partial")
 def advance(state, event) -> AdvanceResult:
     """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。
 
-    合格判断只在它依据的就是当前特征时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
+    合格判断只在它依据的就是当前特征、且不缺图时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
     依据相同的几份判断，以及同一候选的几份特征，都以最后送达的为准，由调用方保证次序。
     """
     event = parse(Event, event)
@@ -74,9 +74,13 @@ def _update(state: SearchState, event: Event) -> SearchState:
     if not any(item.candidate in place.candidates for place in state.progress.values()):
         raise ContractError(f"候选 {item.candidate} 没有对应的返回")
     if event.gap:
-        return replace(state, gaps={**state.gaps, f"{item.candidate}/{item.view}": item})
+        # 缺图或图有问题时没有资格判断可言，补齐并重新看过之前也不再采用。
+        return replace(
+            state, gaps={**state.gaps, f"{item.candidate}/{item.view}": item},
+            verdicts={k: v for k, v in state.verdicts.items() if k != item.candidate})
     if event.verdict:
-        if not fits(item, state.features.get(item.candidate)):
+        waiting = any(gap.candidate == item.candidate for gap in state.gaps.values())
+        if waiting or not fits(item, state.features.get(item.candidate)):
             return state
         return replace(state, verdicts={**state.verdicts, item.candidate: item})
     if set(item.traits) != set(state.effects):

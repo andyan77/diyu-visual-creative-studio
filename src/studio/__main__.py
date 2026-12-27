@@ -53,6 +53,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
     command.add_argument("--direction", action="append", default=[], help="只看这些交付方向，按给出的次序")
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")
+    command.add_argument("--rehearse", action="store_true", help="按演练中的确认和选定组织，不读也不改正式的。主责的判断两边共用")
     command.add_argument("--judge", action="store_true", help="缺的判断交给执行端的模型作，结果标明未经校准")
     command = commands.add_parser("desk", help="在本机打开选稿网页。只读取和组织已有成果，不触发生成")
     command.add_argument("--run", required=True)
@@ -72,6 +73,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--request", required=True)
     command.add_argument("--reason", required=True, choices=("fill_gap", "packaging_error", "user_request"))
     command.add_argument("--issue", help="重出预览图时，写明原来的图有什么问题。不写就取看图时记下的")
+    command.add_argument("--candidate", help="这张图被几版共用时，写明要改哪一版")
     command = commands.add_parser("revise", help="收下主责改出的新版，写明哪些图可以沿用。其余的图用 resume 补")
     command.add_argument("--run", required=True)
     command.add_argument("--revision", type=Path, required=True)
@@ -122,12 +124,12 @@ def work(options: argparse.Namespace) -> dict:
     if options.command == "deliver":
         policy = {name: getattr(options, name) for name in ("level", "top", "total", "seed")}
         reviews = load(options.reviews) if options.reviews else None
-        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge)
+        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse)
     if options.command == "desk":
         serve(Desk(studio, options.run, stand_in=options.rehearse), options.port)
         return {"status": "OK", "complete": True}
     if options.command == "redo":
-        return studio.redo(options.run, options.request, options.reason, options.issue)
+        return studio.redo(options.run, options.request, options.reason, options.issue, options.candidate)
     if options.command == "revise":
         return studio.revise(options.run, load(options.revision))
     if options.command == "raise":

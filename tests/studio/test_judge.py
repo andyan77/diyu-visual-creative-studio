@@ -90,7 +90,8 @@ class JudgeTest(VisualCase):
     def test_unusable_answer_is_asked_once_more_then_left_to_a_person(self):
         once = self.prepare(broken=["observation"])
         self.assertEqual(once.deliver("r1", judge=True)["status"], "OK")
-        self.grant["id"], self.commission["version"] = "again", "2"
+        # 图片张数按项目累计，换授权也不重新起算，所以上限要含前一次用掉的 5 张。
+        self.grant["id"], self.commission["version"], self.grant["limits"]["images"] = "again", "2", 20
         Reader.broken = ["appraisal"] * 9
         studio = self.studio(executor=Reader, ask=None)
         self.start(studio, "r2")

@@ -149,13 +149,12 @@ class Confirmation:
 
 @dataclass(frozen=True)
 class Choice:
-    """用户选定或撤回某一版。standing 是选定时合格判断及其依据的摘要，之后有变就要复核。"""
+    """用户选定或撤回某一版。cea 就是选定的那一版，现在的 CEA 与它不同就要复核。"""
 
     candidate: str
     delivery: str
     cea: str
     images: dict[str, str]
-    standing: str
     chosen: bool
     by: str
     stand_in: bool
@@ -214,7 +213,10 @@ class Gap:
 
 @dataclass(frozen=True)
 class Feature:
-    """从原件认出的实际特征，与计划意图分开。traits 覆盖全部关键关系，evidence 是所依据的图。"""
+    """从原件认出的实际特征，与计划意图分开。traits 覆盖全部关键关系。
+
+    evidence 是所依据的图，viewing 是所依据的独立观察的摘要，都没有图时为空。
+    """
 
     candidate: str
     task_id: str
@@ -224,12 +226,13 @@ class Feature:
     stand_in: bool
     basis: str
     evidence: tuple[Evidence, ...] = added(())
+    viewing: str | None = added(None)
     model: str | None = added(None)
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """premise 是作出判断时所依据的响应、全部实际作用、证据级别和图的摘要，供下游核对，不给使用者看。"""
+    """premise 是作出判断时所依据的响应、全部实际作用、证据级别、图和独立观察的摘要，供下游核对，不给使用者看。"""
 
     candidate: str
     verdict: Literal["qualified", "rejected", "pending"]

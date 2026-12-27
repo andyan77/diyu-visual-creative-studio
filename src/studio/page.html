@@ -157,7 +157,7 @@ function draw() {
   $("top").replaceChildren(
     h("h1", {}, data.commission),
     h("p", {class: "soft"}, `运行 ${data.run} · 判断由${data.lead}负责 · 选定由你决定`),
-    data.rehearse && h("div", {class: "note"}, "演练模式：这里的确认和选定都记为替代数据，不算你的决定。"),
+    ...[data.rehearse && h("div", {class: "note"}, "演练模式：这里的确认和选定都记为替代数据，不算你的决定。")].filter(Boolean),
     controls());
   const groups = data.status === "OK" ? data.groups.map(group) : [pending()];
   $("page").replaceChildren(...[notices(), picked(), data.offers.map(offer), groups, rest()].flat().filter(Boolean));

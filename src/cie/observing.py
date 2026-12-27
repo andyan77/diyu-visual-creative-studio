@@ -50,7 +50,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         answer = seen.get(_observation(spec, rules, task, item, pictures, viewing))
         if not answer:
             continue
-        feature = _feature(rules, item, answer, temporary, pictures)
+        feature = _feature(rules, item, answer, temporary, pictures, viewing)
         features.append(feature)
         flawed = [Gap(item.id, found.view, found.flaw) for found in feature.evidence if found.flaw and found.view in needed]
         if flawed:
@@ -68,8 +68,8 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
 
 
 def grounds(feature: Feature):
-    """判断所依据的全部实际作用及证据级别。看过图的，连同每张图和其中的问题。"""
-    return [feature.traits, feature.evidence] if feature.evidence else feature.traits
+    """判断所依据的全部实际作用及证据级别。看过图的，连同每张图、其中的问题和所对照的独立观察。"""
+    return [feature.traits, feature.evidence, feature.viewing] if feature.evidence else feature.traits
 
 
 def premise(feature: Feature) -> str:
@@ -123,7 +123,7 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
         spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS)
 
 
-def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict, pictures) -> Feature:
+def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict, pictures, viewing) -> Feature:
     where, relations = f"对候选 {item.id} 的观察", rules.key_relations
     flaws = {flaw.view: flaw.text for flaw in answer.flaws}
     if len(flaws) != len(answer.flaws) or not set(flaws) <= {picture.view for picture in pictures}:
@@ -147,7 +147,8 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation
         proven = relation.confirmed_by == "text" or (relation.views and set(relation.views) <= sound)
         traits[key] = Trait(effect, "confirmed" if proven else "claimed", text)
     return Feature(
-        item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence, answer.model)
+        item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence,
+        digest(viewing) if viewing else None, answer.model)
 
 
 @answered(CompareResult)

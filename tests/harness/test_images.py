@@ -94,6 +94,14 @@ class InspectTest(unittest.TestCase):
 
 
 class DeliverTest(ImageCase):
+    def test_source_prefix_of_drawn_previews_is_reserved(self):
+        """来源以 preview: 开头的都是本系统出的预览图。外来素材用了这个名字会被当成可展示的，所以拒绝登记。"""
+        harness = self.open(uses=["image_task"], limits={"calls": 1, "images": 1})
+        path = self.home / "coat.png"
+        path.write_bytes(draw("外套", 40, 60))
+        self.assertEqual(harness.admit_image("r1", path, "preview:样衣", "1")["status"], "INVALID_INPUT")
+        self.assertEqual((harness.recorded("r1", "image"), harness.admit_image("r1", path, "样衣 preview:", "1")["status"]), ({}, "OK"))
+
     def test_images_go_out_in_order_and_come_back_readable_after_restart(self):
         harness = self.studio()
         done = harness.submit(self.picture_task(items=2))

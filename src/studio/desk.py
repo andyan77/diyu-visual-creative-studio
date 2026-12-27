@@ -17,12 +17,13 @@ from urllib.parse import parse_qs, urlsplit
 from contracts.codec import parse
 from contracts.search import Commission, Matrix
 from harness import Refused
+from harness.core import DRAWN
 from studio.app import Studio
 from studio.receive import Receiver
 
 
 class Desk:
-    """stand_in 为真时是演练，页面上的确认和选定都记为替代数据。"""
+    """stand_in 为真时是演练，页面上的确认和选定都记为替代数据，与正式的分开存取。"""
 
     def __init__(self, studio: Studio, run_id: str, stand_in: bool = False):
         self.studio, self.harness, self.run_id, self.stand_in = studio, studio.harness, run_id, stand_in
@@ -53,20 +54,21 @@ class Desk:
         }
         key = (wanted.get("delivery") or [None])[0]
         if key:
-            content = self.harness.recorded(self.run_id, "delivery").get(key)
+            content = self.studio.deliveries(self.run_id, self.stand_in).get(key)
             if not content:
                 raise Refused("NOT_FOUND", f"没有清单 {key}")
             found = {"status": "OK", "delivery": key, **content, "receipt": Receiver(self.harness, self.run_id).check(content),
-                     "choices": self.studio.choices(self.run_id), "offers": []}
+                     "choices": self.studio.choices(self.run_id, self.stand_in), "offers": []}
         else:
             policy = {
                 "level": (wanted.get("level") or ["L2" if "L2" in levels else levels[0]])[0],
                 "top": int((wanted.get("top") or [3])[0]), "directions": wanted.get("direction") or [],
                 "total": int(wanted["total"][0]) if wanted.get("total") else None}
-            found = self.studio.deliver(self.run_id, policy)
+            found = self.studio.deliver(self.run_id, policy, stand_in=self.stand_in)
             if found["status"] not in ("OK", "NEEDS"):
                 raise Refused(found["status"], found["reasons"][0])
         listed, rest = found.get("list", []), found.get("not_listed", found.get("candidates", []))
+        chosen = found["choices"] if "choices" in found else self.studio.choices(self.run_id, self.stand_in)
         short = {item["candidate"]: item["reasons"] for item in found.get("receipt", {}).get("short", [])}
         return {
             **common, "status": found["status"], "delivery": found.get("delivery"), "saved": bool(key), "policy": found.get("policy"),
@@ -77,7 +79,7 @@ class Desk:
             "waiting": len(found.get("needs", [])), "offers": found.get("offers", []), "receipt": found.get("receipt"),
             "notices": found.get("notices", []),
             "choices": [
-                {name: item[name] for name in ("candidate", "delivery", "recheck", "stand_in")} for item in found.get("choices", self.studio.choices(self.run_id))],
+                {name: item[name] for name in ("candidate", "delivery", "recheck", "stand_in")} for item in chosen],
             "history": self._history(),
         }
 
@@ -105,7 +107,7 @@ class Desk:
         return f"{name} 改版 {item['id'][2:6]}" if item.get("parent") else name
 
     def _history(self) -> list[dict]:
-        found = self.harness.recorded(self.run_id, "delivery")
+        found = self.studio.deliveries(self.run_id, self.stand_in)
         return [
             {"key": key, "level": item["policy"]["level"], "top": item["policy"]["top"], "total": item["policy"].get("total"),
              "directions": item["policy"]["directions"], "count": len(item["list"])} for key, item in found.items()]
@@ -113,7 +115,7 @@ class Desk:
     def image(self, ref: str) -> tuple[str, bytes]:
         """只给预览图和准许展示的素材，别的校验值一律当作不存在。"""
         shown = {image.ref for image in self.commission.images if image.source in self.commission.shown}
-        drawn = {item["ref"] for item in self.harness.recorded(self.run_id, "image").values() if item["source"].startswith("preview:")}
+        drawn = {item["ref"] for item in self.harness.recorded(self.run_id, "image").values() if item["source"].startswith(DRAWN)}
         opened = self.harness.open_image(self.run_id, ref) if ref in shown | drawn else None
         if not opened or opened["status"] != "OK":
             raise Refused("NOT_FOUND", "没有这张图")
@@ -128,8 +130,8 @@ class Desk:
         images = [{name: image.get(name) for name in ("view", "ref", "width", "height", "visibility", "issue", "reused")} for image in found["images"]]
         commission = {name: found["commission"][name] for name in ("text", "facts", "fixed", "open")}
         return {
-            "key": key, "commission": commission, "candidate": candidate, "task": found["task"], "images": images,
-            "observed": found["observed"], "verdict": found["verdict"], "unresolved": found["unresolved"]}
+            "key": key, "commission": commission, "candidate": candidate, "images": images,
+            "observed": found["observed"] and {name: item for name, item in found["observed"].items() if name != "viewing"}, "verdict": found["verdict"], "unresolved": found["unresolved"]}
 
     def act(self, name: str, given: dict) -> dict:
         if name == "confirm":

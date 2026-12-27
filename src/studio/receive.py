@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contracts.codec import digest, dump
 from harness import Harness
+from harness.core import DRAWN
 from harness.images import inspect
 from studio.express import FIELDS
 
@@ -21,8 +22,8 @@ def dossier(spec, item, view: dict, pictures, unresolved) -> dict:
     }
 
 
-def cea_id(content: dict) -> str:
-    return "A-" + digest(content)[:16]
+def cea_id(content: dict | None) -> str | None:
+    return content and "A-" + digest(content)[:16]
 
 
 class Receiver:
@@ -32,8 +33,8 @@ class Receiver:
         # 每张图是为哪一版的哪个视图出的，或经主责准许沿用到哪一版。
         self.owners: dict[str, set[str]] = {}
         for image in harness.recorded(run_id, "image").values():
-            if image["source"].startswith("preview:"):
-                self.owners.setdefault(image["ref"], set()).add(image["source"].removeprefix("preview:"))
+            if image["source"].startswith(DRAWN):
+                self.owners.setdefault(image["ref"], set()).add(image["source"].removeprefix(DRAWN))
         for name, item in harness.recorded(run_id, "revision").items():
             for view, image in item["previews"].items():
                 self.owners.setdefault(image["ref"], set()).add(f"{name}/{view}")
@@ -52,6 +53,8 @@ class Receiver:
             found.append(f"打开的 CEA 属于 {mine['id']}，不是这一版")
         if {image["view"]: image["ref"] for image in cea["images"]} != item["images"]:
             found.append("图片与 CEA 登记的不是同一组")
+        if any(cea[name] != item[name] for name in ("observed", "verdict")):
+            found.append("观察或评价与 CEA 登记的不一致")
         if not item["images"]:
             found.append("没有图片")
         for view, ref in item["images"].items():

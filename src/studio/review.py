@@ -62,7 +62,7 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
         "observed": feature and {
             "response": feature.response, "effects": {key: dump(trait) for key, trait in feature.traits.items()},
             "basis": feature.basis, "by": feature.by, "stand_in": feature.stand_in,
-            **({"model": feature.model} if feature.model else {}),
+            **({"viewing": feature.viewing} if feature.viewing else {}), **({"model": feature.model} if feature.model else {}),
         },
         "verdict": verdict and {key: value for key, value in dump(verdict).items() if key not in ("candidate", "premise")},
     }

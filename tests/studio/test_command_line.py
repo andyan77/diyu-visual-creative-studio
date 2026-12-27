@@ -94,7 +94,8 @@ class CommandLineTest(unittest.TestCase):
             page.send_signal(signal.SIGINT)
             left, _ = page.communicate(timeout=20)
         self.assertEqual((page.returncode, json.loads(left)["status"]), (0, "OK"))
-        code, again = self.studio("deliver", "--run", "v1", "--top", "1")
+        self.assertEqual(self.studio("deliver", "--run", "v1", "--top", "1")[1]["choices"], [], "演练不算正式选定")
+        code, again = self.studio("deliver", "--run", "v1", "--top", "1", "--rehearse")
         self.assertEqual([(item["candidate"], item["recheck"]) for item in again["choices"]], [(mine, False)])
         self.assertEqual(again["delivery"] != listed["delivery"], True)
 

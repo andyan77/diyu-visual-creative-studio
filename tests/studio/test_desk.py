@@ -110,8 +110,16 @@ class PageTest(DeskCase):
         self.prepared()
         self.open()
         self.assertTrue(self.state()["rehearse"])
+        rehearsed = self.state()
+        self.get("confirm", {"question": rehearsed["offers"][0]["question_id"], "answer": "confirmed"})
+        merged = self.state()
+        self.get("choose", {"delivery": merged["delivery"], "candidate": merged["listed"][0], "chosen": True})
+        # 演练里确认和选定过，正式打开时仍是原样，看不到演练的清单。
         self.open(stand_in=False)
-        self.assertFalse(self.state()["rehearse"])
+        real = self.state()
+        self.assertEqual((real["rehearse"], real["choices"], len(real["offers"])), (False, [], 1))
+        self.assertEqual({item["key"] for item in real["history"]}, {rehearsed["delivery"]})
+        self.assertEqual(self.get(f"state?delivery={merged['delivery']}")[0], 404)
 
 
 class PrivacyTest(DeskCase):

@@ -1,6 +1,11 @@
 """预览图、看图判断、改版与增额：只在已登记的候选和问题上执行。不装 CIE，只用可控执行端。"""
 
+import json
+import signal
+import subprocess
+import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from support import SearchCase, task
 
@@ -8,6 +13,25 @@ from harness.controlled import draw
 
 IDEAS = {"标题一": [{"proposal": "衬衫在外", "key_relations": ["连续外露"], "conditions": []}],
          "标题二": [{"proposal": "毛衣在外", "key_relations": ["分界在腰"], "conditions": ["腰线可见"]}]}
+
+
+# 独立的进程，登记改版写到第几条记录时强行结束自己。
+KILLED = """
+import json, os, signal, sys
+sys.path[:0] = json.loads(sys.argv[1])
+from harness import Harness
+from harness.controlled import ControlledExecutor
+home, revision, left = sys.argv[2], json.loads(sys.argv[3]), int(sys.argv[4])
+note = Harness._note
+def dying(*given, **more):
+    global left
+    if not left:
+        os.kill(os.getpid(), signal.SIGKILL)
+    left -= 1
+    note(*given, **more)
+Harness._note = dying
+Harness(home, "me", "p", ControlledExecutor(home + "/controlled"), lambda: 1000.0).revise("s1", revision)
+"""
 
 
 class PreviewCase(SearchCase):
@@ -45,6 +69,9 @@ class PreviewTest(PreviewCase):
         for bad in (self.shot("C-没有"), self.shot(self.first, source=source), {**self.shot(self.first), "returns": two, "cost": {"images": 2}},
                     {**self.shot("Q-没有"), "use": "review", "returns": {"items": 1, "fields": ["basis"]}}):
             self.assertEqual(harness.submit(bad)["status"], "INVALID_INPUT")
+        self.assertEqual(self.received(), 2)
+        # 任务 ID 是一版，版本写成另一版，图就说不清是谁的。
+        self.assertEqual(harness.submit({**self.shot(self.first), "version": self.second})["status"], "INVALID_INPUT")
         self.assertEqual(self.received(), 2)
         alone = self.open("r1", id="g1", uses=["preview"], limits={"calls": 2, "images": 2})
         self.assertEqual(alone.submit({**self.shot(self.first), "run_id": "r1", "grant_id": "g1"})["status"], "INVALID_INPUT")
@@ -98,6 +125,33 @@ class PreviewTest(PreviewCase):
         self.open("r9", id="g9", limits={"calls": 1, "images": 1})
         self.assertEqual(harness.balance("r9")["images"], 1)
 
+    def test_same_raise_counts_once_from_any_run(self):
+        """同一授权、同一标识，换运行提交、几处同时提交都只算一次。换授权是另一次。"""
+        harness = self.start(images=8)
+        harness.open_run("other", "standalone", self.given)
+        with ThreadPoolExecutor(8) as pool:
+            answers = list(pool.map(lambda run: harness.raise_limits(run, "K1", {"images": 1}, "me", "加一张"), ["s1", "other"] * 4))
+        self.assertEqual({(a["status"], a["balance"]["images"]) for a in answers}, {("OK", 9)})
+        self.assertEqual(harness.raise_limits("other", "K1", {"images": 2}, "me", "加一张")["status"], "CONFLICT")
+        self.open("r9", id="g9", limits={"calls": 1, "images": 1})
+        self.assertEqual(harness.raise_limits("r9", "K1", {"images": 1}, "me", "加一张")["balance"]["images"], 2)
+
+    def test_pictures_add_up_across_grants_and_calls_do_not(self):
+        """图片张数按项目累计，换授权不重新起算，要继续须明确增额。次数仍按各授权计，别的项目不受影响。"""
+        harness = self.start(images=2)
+        for name in (self.first, self.second):
+            harness.submit(self.shot(name))
+        self.open("r2", id="g2", uses=["image_task"], limits={"calls": 5, "images": 2})
+        self.assertEqual(harness.balance("r2"), {"calls": 5, "images": 0})
+        draw_one = task("t1", "画一张", run_id="r2", grant_id="g2", use="image_task",
+                        returns={"items": 1, "fields": ["caption"], "images": 1}, cost={"images": 1})
+        self.assertEqual(harness.submit(draw_one)["reason"], "余量不足：images 需要 1，可用 0")
+        harness.raise_limits("r2", "一张", {"images": 1}, "me", "再要一张")
+        self.assertEqual((harness.submit(draw_one)["status"], harness.balance("r2")["images"]), ("OK", 0))
+        self.open("r3", id="g3", limits={"calls": 5})
+        self.assertEqual(harness.balance("r3"), {"calls": 5})
+        self.assertEqual(self.open("r1", id="g1", project="q", limits={"calls": 5, "images": 2}).balance("r1")["images"], 2)
+
     def test_stray_picture_is_counted_but_is_no_preview(self):
         """R4：创作调用意外带回图片。原件保留、计入消耗，不当作已核预览。"""
         harness = self.start({"标题一": "stray_image"})
@@ -125,6 +179,19 @@ class RevisionTest(PreviewCase):
         self.assertNotIn((new["id"], "full"), found)
         self.assertEqual(harness.candidates("s1")["placed"]["b1/o1/s1"], [self.first, new["id"]])
         self.assertEqual((harness.revise("s1", self.revision())["candidate"]["id"], self.received()), (new["id"], before))
+
+    def test_killed_while_revising_leaves_nothing_half_done(self):
+        """登记改版的进程在任何一条记录之前被 SIGKILL：什么都没有留下，照常查询，重来一次即可。"""
+        harness = self.start()
+        harness.submit(self.shot(self.first, "cuffs"))
+        for reached in (0, 1):
+            done = subprocess.run([sys.executable, "-B", "-c", KILLED, json.dumps(sys.path), str(self.home), json.dumps(self.revision()), str(reached)])
+            self.assertEqual(done.returncode, -signal.SIGKILL)
+            again = self.attach()
+            self.assertEqual([again.recorded("s1", kind) for kind in ("revision",)] + [len(again.recorded("s1", "candidate"))], [{}, 2])
+            self.assertEqual({again.candidates("s1")["status"], again.previews("s1")["status"], again.resume("s1")["status"]}, {"OK"})
+        new = harness.revise("s1", self.revision())["candidate"]["id"]
+        self.assertEqual(self.attach().candidates("s1")["placed"]["b1/o1/s1"], [self.first, new])
 
     def test_picture_that_does_not_exist_cannot_be_kept(self):
         harness = self.start()
