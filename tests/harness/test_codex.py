@@ -133,6 +133,24 @@ class DeliverTest(CodexCase):
         self.assertEqual((done["request"]["state"], done["position"]["items"]), ("partial", []))
         self.assertEqual([image["item"] for image in done["request"]["result"]["images"]], [None, None])
 
+    def test_conflicting_claims_belong_to_no_item(self):
+        """一项写了两张、一张写给了两项：说不清的图不归任何一项，归属明确的照常保留。图都留存并计入消耗。"""
+        harness = self.start(limits={"calls": 9, "images": 12})
+        for name, items, claims, kept in (
+            ("一项两张且重复", 2, [["call_1.png", "call_2.png"], ["call_2.png"]], []),
+            ("两项同一张", 3, [["call_1.png"], ["别的目录/call_1.png"], ["call_2.png"]], [(2, TWO)]),
+            ("约定一项却写了两项", 1, [["call_1.png"], ["call_1.png"]], []),
+            ("同一张写了两遍不算冲突", 2, [["call_2.png", "call_2.png"], ["call_1.png"]], [(0, TWO), (1, ONE)]),
+        ):
+            with self.subTest(name):
+                self.plan([ONE, TWO], text=answer(*({"title": str(n), "images": mine} for n, mine in enumerate(claims))))
+                before = harness.balance("r1")["images"]
+                done = harness.submit(self.picture_task(harness, name, items))
+                found = [(item["index"], harness.open_image("r1", item["images"][0])["data"]) for item in done["position"]["items"]]
+                self.assertEqual((found, done["position"]["complete"]), (kept, len(kept) == items))
+                self.assertEqual(len(done["request"]["result"]["images"]), 2)
+                self.assertEqual(before - done["balance"]["images"], 2)
+
     def test_what_codex_really_submitted_decides_visibility(self):
         """提交时被缩小算送达不符。会话记录读不出只算不能核实，结果照常采用。"""
         whole = answer({"title": "甲", "images": ["call_1.png"]})

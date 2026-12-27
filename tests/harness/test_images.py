@@ -147,7 +147,7 @@ class DeliverTest(ImageCase):
 
     def test_broken_or_missing_picture_only_costs_its_own_item(self):
         """坏图、缺图：只有那一项不完整，好的保留，坏图原件和原因可查，补缺只补一项。"""
-        for fault, reason in (("bad_image", "损坏或不完整"), ("no_image", "没有返回图")):
+        for fault, reason in (("bad_image", "损坏或不完整"), ("no_image", "没有归属明确的返回图")):
             with self.subTest(fault):
                 harness = self.studio(fault, project=fault, id=fault, faults={"各出一版": fault})
                 mine = {"run_id": fault, "grant_id": fault, "project": fault}
@@ -180,7 +180,7 @@ class DeliverTest(ImageCase):
         with mock.patch.object(harness.executor, "_answer", without_middle):
             first = harness.submit(self.picture_task(items=3))
         self.assertEqual([item["item"]["title"] for item in first["position"]["items"]], ["正面", "细节"])
-        self.assertEqual([(short["index"], short["reason"]) for short in first["request"]["result"]["incomplete"]], [(1, "应带 1 张图，没有返回图")])
+        self.assertEqual([(short["index"], short["reason"]) for short in first["request"]["result"]["incomplete"]], [(1, "应带 1 张图，没有归属明确的返回图")])
 
         gap = {**self.picture_task(), "segments": [{"source": "brief", "text": "只补背面"}], "must_carry": ["只补背面"]}
         done = harness.submit(gap, {"predecessor": first["request"]["request_id"], "reason": "fill_gap"})

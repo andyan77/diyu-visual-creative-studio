@@ -45,7 +45,7 @@ def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> d
             own = [image for image in images if image["item"] == index]
             pictures = {"images": [image["ref"] for image in own if "reason" not in image]}
             if len(own) != 1:
-                reason = reason or f"应带 1 张图，{f'返回了 {len(own)} 张' if own else '没有返回图'}"
+                reason = reason or f"应带 1 张图，{f'返回了 {len(own)} 张' if own else '没有归属明确的返回图'}"
             else:
                 reason = reason or own[0].get("reason")
         if reason:

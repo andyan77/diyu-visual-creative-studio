@@ -362,9 +362,13 @@ def schema(request: Outbound) -> dict:
     return closed({"items": {"type": "array", "items": closed(fields)}})
 
 
-def owners(raw: str | None) -> dict[str, int]:
-    """最终回答写明的归属：图片文件名 → 第几项。"""
+def owners(raw: str | None) -> dict[str, int | None]:
+    """最终回答写明的归属：图片文件名 → 第几项。一项写了几张，或一张写给了几项，都说不清属于谁，记为空，不猜。"""
     try:
-        return {Path(name).name: index for index, item in enumerate(json.loads(raw)["items"]) for name in item["images"]}
+        claims = [{Path(name).name for name in item["images"]} for item in json.loads(raw)["items"]]
     except (ValueError, KeyError, TypeError):
         return {}
+    named = [name for names in claims for name in names]
+    return {
+        name: index if len(names) == 1 and named.count(name) == 1 else None
+        for index, names in enumerate(claims) for name in names}
