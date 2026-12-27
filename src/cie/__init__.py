@@ -3,14 +3,15 @@
 plan 规划任务，inherit 给出接续的起点，observe 认出实际作用，compare 比较候选，advance 更新搜索状态并建议下一步，
 reassign 判断留下的机会要不要换任务，deliver 组织清单，merging 核对一组合并还是不是请用户确认的那一组，
 needed 列出看清一项任务的结果要哪些视图，brief 列出一项任务要求做什么。
+holding 把一项锁定写成任务要守的要求，meaning 给出一类作用在一份矩阵里的含义，供核对锁定是否还是原来的意思。
 """
 
 from cie.delivery import deliver, merging
 from cie.feedback import reassign
 from cie.observing import compare, observe
-from cie.planning import brief, inherit, needed, plan
+from cie.planning import brief, holding, inherit, meaning, needed, plan
 from cie.state import advance
 
 VERSION = "0.4.0"
 
-__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "inherit", "merging", "needed", "observe", "plan", "reassign"]
+__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "meaning", "merging", "needed", "observe", "plan", "reassign"]

@@ -45,7 +45,7 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, moved: dict, de
         "delivered_not_chosen": list(delivered.values()),
         "not_shown_for_limit": [item for name, item in unshown.items() if name not in listed],
         "drafts": [
-            *({"kind": "incomplete", **item, "next": f"以 {item['request_id']} 为前序补缺（redo --reason fill_gap）"} for item in pool["drafts"]),
+            *(_draft(item, {place["position"]: place for place in pool["positions"]}) for item in pool["drafts"]),
             *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": "接续时用 --candidate 写明从它开始"}
               for item in verdicts if item.develop)],
         "not_sent": unsent,
@@ -53,6 +53,15 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, moved: dict, de
             {"position": item["position"], "state": item["state"], "request_id": item["requests"][-1]["request_id"], "next": item["next"]}
             for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned") or item["state"] == "failed" and not item["items"]],
     }
+
+
+def _draft(item: dict, places: dict[str, dict]) -> dict:
+    """一份缺关键内容的草稿，和现在的下一步。这个位置后来补齐了的，原件照留，写明由哪一笔补齐。"""
+    place = places[item["position"]]
+    if place["lacking"] <= 0:
+        done = "、".join(dict.fromkeys(found["request_id"] for found in place["items"]))
+        return {"kind": "incomplete", **item, "filled_by": done, "next": f"已由 {done} 补齐，不用再补。这份原件只供查看"}
+    return {"kind": "incomplete", **item, "next": place["next"]}
 
 
 def _onward(place: str, revoked: set[str], moved: dict | None) -> dict:
@@ -80,15 +89,21 @@ def traced(found: dict, inputs: dict, plan, content_of) -> dict:
     unknown = [] if (found["opened"] or {}).get("runtime") else ["登记运行时"]
     unknown += [f"请求 {key} 的第 {n} 次发送" for key, item in found["requests"].items() for n, ref in enumerate(item["runtimes"], 1) if not ref]
     unknown += [f"记录 {name}" for name, items in records.items() if any(not item["runtime"] for item in items)]
-    judged = {name.partition("/")[2]: items for name, items in records.items() if name.partition("/")[0] in JUDGED}
+
+    def judged(question: str, ref: str, seq: int) -> dict:
+        """清单存下之前最近一次存着的那份判断。内容与清单记的对不上，就是没有留下，不拿别的顶替。"""
+        for kind in JUDGED:
+            last = next((item for item in reversed(records.get(f"{kind}/{question}", ())) if item["seq"] < seq), None)
+            if last and last["ref"] == ref:
+                return {"ref": ref, **{name: last[name] for name in ("run", "at", "runtime")}}
+        return {"ref": ref, "runtime": None}
     deliveries = {}
     for name, items in records.items():
         if name.partition("/")[0] in ("delivery", "rehearsal-delivery"):
             key = name.partition("/")[2]
             deliveries[key] = {
-                "runtime": items[-1]["runtime"], "judgments": {
-                    question: next(({"ref": ref, **{k: item[k] for k in ("run", "at", "runtime")}} for item in judged.get(question, ()) if item["ref"] == ref), {"ref": ref, "runtime": None})
-                    for question, ref in content_of(key)["judgments"].items()}}
+                "runtime": items[0]["runtime"], "judgments": {
+                    question: judged(question, ref, items[0]["seq"]) for question, ref in content_of(key)["judgments"].items()}}
     rows = [
         {"opportunity": f"{row.batch}/{row.opportunity}", "task_id": row.task_id, "task_ref": row.task_ref,
          **({"origin": row.origin} if row.origin else {}), **({"replaces": row.replaces} if row.replaces else {}),

@@ -213,7 +213,7 @@ function locked() {
   if (!data.locks.length) return null;
   return h("section", {}, h("div", {class: "head"}, h("h2", {}, "已锁定的局部"), h("span", {class: "soft"}, "之后改出的新版，图里都要看得见。锁定不等于选定整个方案")),
     h("div", {class: "picked"}, data.locks.map(item => h("span", {}, `${data.relations[item.relation]}：${item.text}（${data.cards[item.candidate]?.name || "来自没有带来的方案"}）`,
-      item.recheck && h("span", {class: "tag warn"}, "依据有变，需复核"), " ", data.lockable && h("button", {onclick: () => hold(item.candidate, item.relation, false)}, "解除")))));
+      item.recheck && h("span", {class: "tag warn"}, `需复核：${item.why}`), " ", data.lockable && h("button", {onclick: () => hold(item.candidate, item.relation, false)}, "解除")))));
 }
 const hold = (candidate, relation, on, after) => act("lock", {candidate, relation, locked: on}, after);
 function offer(item) {

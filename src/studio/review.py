@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import cie
 from contracts.codec import digest, dump, parse
 from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
+from contracts.search import LOCK
 
 # Harness 的请求状态 → 搜索看到的进展。
 STATES = {
@@ -137,12 +140,19 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
     return result
 
 
-def follow(plan, matrix, places, features, verdicts, gaps=()) -> AdvanceResult:
+def binding(spec, matrix, item: CandidateVersion, task, seen):
+    """这一版现在要守的固定项：所属任务的，加上现在有效、它又要守的锁定。派发时带着、后来解除的锁定不再算。"""
+    held = [cie.holding(matrix, lock) for lock in seen.locks if not lock.recheck and lock.id in seen.held.get(item.id, ())]
+    own = spec.bound([key for key in task.constraints if not key.startswith(LOCK)])
+    return replace(own, fixed=(*own.fixed, *held))
+
+
+def follow(plan, matrix, places, features, verdicts, gaps=(), doubts=()) -> AdvanceResult:
     """从计划开始逐个收下事件，得到当前搜索状态和建议。"""
     result = cie.advance(None, Event(start=SearchStart(plan, matrix)))
     events = [
         *(Event(progress=item) for item in places), *(Event(feature=item) for item in features),
-        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps),
+        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps), *(Event(doubt=item) for item in doubts),
     ]
     for event in events:
         if result.status == "OK":
@@ -166,8 +176,8 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
     }
 
 
-def waiting(matrix, gaps) -> dict[str, list[str]]:
-    """候选 → 还缺哪些图、哪些图有问题。"""
+def waiting(matrix, gaps, doubts=()) -> dict[str, list[str]]:
+    """候选 → 还缺哪些图、哪些图有问题、哪项锁定待复核。"""
     labels, found = {view.id: view.label or view.id for view in matrix.views}, {}
     for gap in gaps:
         lines = found.setdefault(gap.candidate, [])
@@ -175,6 +185,8 @@ def waiting(matrix, gaps) -> dict[str, list[str]]:
             lines.append(f"待补图：{labels[gap.view]}图的原件打不开" if gap.lost else f"待补图：缺{labels[gap.view]}图")
         if gap.flaw:
             lines.append(f"待复验：{labels[gap.view]}图有问题，{gap.flaw}")
+    for item in doubts:
+        found.setdefault(item.candidate, []).append(f"待复核：{item.reason}")
     return found
 
 
@@ -217,9 +229,13 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
     return lines
 
 
-def owed(item: dict) -> str:
-    """约定需要而还交不出的，写进清单的说明。"""
-    return f"约定要 {item['count']} 个“{item['text']}”，现在合格的有 {len(item['have'])} 个，还缺 {item['short']} 个"
+def owed(account: dict) -> list[str]:
+    """约定需要、或这次答应补而还交不出的，写进清单的说明。约定里已经写了的不重复。"""
+    due = {(item["relation"], item["effect"]): item for item in account.get("due", []) if item["short"]}
+    more = [item for item in account.get("promised", []) if item["short"] and (item["relation"], item["effect"]) not in due]
+    return [
+        f"{word}要 {item['count']} 个“{item['text']}”，现在合格的有 {len(item['have'])} 个，还缺 {item['short']} 个"
+        for word, items in (("约定", due.values()), ("这次接续答应", more)) for item in items]
 
 
 def reassigned(item: dict) -> str:

@@ -61,7 +61,7 @@ class ExtendedPageTest(Browser, CastingCase):
         found = self.state()
         self.assertEqual((sum(item["short"] for item in found["due"]), found["locks"], found["lockable"]), (3, [], True))
         self.assertEqual(self.get("lock", {"candidate": home, "relation": "cast", "locked": True})[0], 200)
-        self.assertEqual(self.state()["locks"], [{"relation": "cast", "candidate": home, "text": "人物安静看着商品", "recheck": False}])
+        self.assertEqual(self.state()["locks"], [{"relation": "cast", "candidate": home, "text": "人物安静看着商品", "recheck": False, "why": None}])
         self.assertEqual(self.get("lock", {"candidate": home, "relation": "没有", "locked": True})[0], 404)
         self.assertEqual(len(self.texts()), sent)
         self.studio()

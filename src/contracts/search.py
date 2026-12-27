@@ -86,12 +86,16 @@ class Commission:
 
 @dataclass(frozen=True)
 class Lock:
-    """用户锁定的一项局部决定：某一版在某项关系上的作用。之后从它改出或接续出的新版，都要在图里看得见同样的作用。"""
+    """用户锁定的一项局部决定：某一版在某项关系上的作用。之后从它改出或接续出的新版，都要在图里看得见同样的作用。
+
+    recheck 不为空就是待复核，写明依据为什么不再成立。这样的锁定不当成有效，也不能用来规划。
+    """
 
     relation: str
     candidate: str
     effect: str
     text: str
+    recheck: str | None = added(None)
 
     @property
     def id(self) -> str:
@@ -136,8 +140,8 @@ class SearchSpec:
     """本次搜索已冻结的唯一规范，所有默认值均已补齐。
 
     round 大于 1 是接续：只做 fill（获准补的缺项，一条占一次机会）和 resumed，不重新探索。
-    locks 是仍有效的局部决定，各自另有一条编号以 LOCK 开头的固定项，交给新任务照做。
-    tried 是前面各次运行派发过的任务。retired 是已经不再有效的锁定，只用来读懂当时带着它的旧任务。
+    tried 是前面各次运行派发过的任务。past 是带来的旧任务当时带着的锁定要求，只用来读懂它们，不表示现在还有效。
+    现在有效的锁定不在这里，封存计划时才写进计划。
     """
 
     schema: Literal["search-spec/1"]
@@ -164,13 +168,13 @@ class SearchSpec:
     round: int = added(1)
     fill: tuple[Aim, ...] = added(())
     resumed: tuple[Resumed, ...] = added(())
-    locks: tuple[Lock, ...] = added(())
     tried: tuple[str, ...] = added(())
-    retired: tuple[FixedItem, ...] = added(())
+    past: tuple[FixedItem, ...] = added(())
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
-        return replace(self, fixed=tuple(item for item in (*self.fixed, *self.retired) if item.id in constraints), retired=())
+        found = {item.id: item for item in (*self.fixed, *self.past) if item.id in constraints}
+        return replace(self, fixed=tuple(found.values()), past=())
 
 
 @dataclass(frozen=True)
@@ -358,7 +362,11 @@ class OpenLimit:
 
 @dataclass(frozen=True)
 class TaskPlan:
-    """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。"""
+    """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。
+
+    locks 是封存时有效的锁定，新任务都带着它们。promised 是获准补的缺项各要做到几个合格的，按封存时已有的加上要补的算。
+    unplanned 是答应了、还没有排进计划的，只出现在接续封存计划之前。
+    """
 
     schema: Literal["task-plan/1"]
     spec_ref: str
@@ -376,6 +384,9 @@ class TaskPlan:
     held: tuple[str, ...] = added(())
     wanted: tuple[Want, ...] = added(())
     carried: tuple[Carried, ...] = added(())
+    locks: tuple[Lock, ...] = added(())
+    promised: tuple[Want, ...] = added(())
+    unplanned: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from cie.questions import Answers, question
 from contracts.codec import canonical, digest
 from contracts.codec import ContractError
 from contracts.search import (
-    OPEN, UNSPECIFIED, Aim, Excluded, OperatorUse, Question, Resumed, SearchSpec, SharedDefault, TaskSpec, Want,
+    LOCK, OPEN, UNSPECIFIED, Aim, Excluded, OperatorUse, Question, Resumed, SearchSpec, SharedDefault, TaskSpec, Want,
 )
 
 SOURCES = {
@@ -133,11 +133,12 @@ def discover(spec: SearchSpec, matrix: CanonicalMatrix) -> tuple[TaskSpec, ...]:
     return tuple(found.values())[:spec.discovery]
 
 
-def constrained(task: TaskSpec, more) -> TaskSpec:
-    """同一项任务再加几条固定项。要求变了就是另一项任务，编号随之重算。"""
-    if not more:
+def rebound(task: TaskSpec, held) -> TaskSpec:
+    """同一项任务换上现在有效的锁定：解除的去掉，新增的加上。要求变了就是另一项任务，编号随之重算。"""
+    constraints = tuple(sorted({*(item for item in task.constraints if not item.startswith(LOCK)), *held}))
+    if constraints == task.constraints:
         return task
-    task = replace(task, constraints=tuple(sorted({*task.constraints, *more})))
+    task = replace(task, constraints=constraints)
     meaning = {name: getattr(task, name) for name in ("relation", "operator", "parameters", "scope", "constraints", "keeps", "opens", "links")}
     return replace(task, id="T-" + digest([meaning, task.text] if task.direction == OPEN else meaning)[:12])
 

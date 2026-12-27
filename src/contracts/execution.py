@@ -90,10 +90,13 @@ class ExecutionTask:
 
 @dataclass(frozen=True)
 class Reexecution:
-    """再执行必须写明前序请求。fill_gap 保留前序的完整项，另两种以新结果为准。"""
+    """再执行必须写明前序请求。fill_gap 保留前序的完整项，其余以新结果为准。
+
+    changed 只用在前序从未被收下、而要发的内容按现在的决定已经变了的时候，不算重发。
+    """
 
     predecessor: str
-    reason: Literal["fill_gap", "packaging_error", "user_request"]
+    reason: Literal["fill_gap", "packaging_error", "user_request", "changed"]
 
 
 @dataclass(frozen=True)

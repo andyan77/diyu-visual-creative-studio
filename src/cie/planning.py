@@ -9,11 +9,11 @@ from dataclasses import replace
 from cie.matrix import Unsupported, check_effect, frozen, normalize
 from cie.questions import Answers
 from cie.state import owing
-from cie.tasks import aims, constrained, discover, propose, satisfies
+from cie.tasks import aims, discover, propose, rebound, satisfies
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
 from contracts.search import (
-    LOCK, Aim, Carried, Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
+    LOCK, Aim, Carried, FixedItem, Judgment, Lock, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -25,10 +25,11 @@ def by_row(task: TaskSpec) -> tuple[str, str, str]:
     return task.direction, task.operator, task.id
 
 
-def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
+def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) -> PlanResult:
     """返回 TaskPlan、缺口或所需判断。resources 是各项资源的可用余量，calls 为执行次数。
 
     首次规划时 state 为空。接续（spec.round 大于 1）时，state 是带来的成果现在的搜索状态，由 inherit 给出的计划起头。
+    locks 是现在有效的锁定，beside 是带来的方案获准补的图还要用多少，两样都只用于接续。
     """
     try:
         spec = parse(SearchSpec, spec)
@@ -38,7 +39,11 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         wanted = _check(spec, rules, state)
         answers = Answers(spec.lead, judgments)
         if spec.round > 1:
-            return _extend(spec, rules, wanted, parse(SearchState, state), resources, answers)
+            return _extend(
+                spec, rules, wanted, parse(SearchState, state), resources, answers, parse(tuple[Lock, ...], locks, "锁定"),
+                parse(dict[str, int], beside or {}, "补图要用的"))
+        if locks or beside:
+            raise ContractError("锁定和获准补的图只用于接续")
         opens = discover(spec, rules)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
@@ -91,13 +96,18 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
 def inherit(spec, matrix, before, carried) -> PlanResult:
     """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务）。
 
-    旧任务在新矩阵里的要求和要看的视图必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
+    旧任务在新矩阵里的要求必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
+    带来的图是照原来的视图要求出的，所以每项关系看哪些视图、各按什么要求看，也不能变。只改显示名称的不算。
     """
     try:
         spec, before = parse(SearchSpec, spec), normalize(parse(Matrix, before))
         rules = frozen(matrix, spec.matrix_ref)
         carried = [(parse(str, position, "位置"), parse(TaskSpec, task)) for position, task in carried]
         wanted = _check(spec, rules, True)
+        old, new = before.sights(), rules.sights()
+        if changed := [key for key in old if carried and old[key] != new.get(key, old[key])]:
+            names = "、".join(rules.relations[key].label or key for key in changed)
+            raise ContractError(f"新矩阵改了“{names}”要看的视图或视图的要求，带来的图是照原来的要求出的，不能直接接续。请用原来的矩阵，或不带方案")
         for task in {task.id: task for task in (*(task for _, task in carried), *(item.task for item in spec.resumed))}.values():
             if _read(before, task) != _read(rules, task):
                 raise ContractError(f"新矩阵里，任务“{task.text}”的要求或要看的视图与当时派发的不同，不能直接接续。请用原来的矩阵，或不带这一项")
@@ -106,7 +116,8 @@ def inherit(spec, matrix, before, carried) -> PlanResult:
     except Unsupported as error:
         return PlanResult("UNSUPPORTED", reasons=(str(error),))
     return PlanResult("OK", _continued(spec, wanted, (), [task for _, task in carried], {}, tuple(
-        Carried(position, task.id, digest(task)) for position, task in carried)))
+        Carried(position, task.id, digest(task)) for position, task in carried),
+        unplanned=(*(f"{item.relation}={item.effect}" for item in spec.fill), *(item.origin for item in spec.resumed))))
 
 
 def _read(rules, task: TaskSpec):
@@ -123,26 +134,31 @@ def _continued(spec, wanted, rows, tasks, resources, carried, **found) -> TaskPl
         "tasks": tuple({task.id: task for task in tasks}.values()), "resources": resources, "wanted": wanted, "carried": carried})
 
 
-def _extend(spec, rules, wanted, state: SearchState, resources, answers) -> PlanResult:
+def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, beside) -> PlanResult:
     """只安排获准补的缺项和续做的任务，每条各占不同的一行，连同出图放得下才算可行。放不下就报缺口，不替用户减少。
 
-    已经够了的不补。锁定的关系不再改动。做过的任务，只在没有别的办法补这一项时才再做。
+    获准补的图（beside）与新任务合在一起核，差一张也是缺口。已经够了的不补。锁定的关系不再改动。
+    做过的任务，只在没有别的办法补这一项时才再做。
     """
+    if doubtful := next((item for item in locks if item.recheck), None):
+        raise ContractError(f"锁定“{doubtful.text}”待复核，不能据此规划：{doubtful.recheck}")
+    if unknown := next((item for item in locks if item.relation not in rules.names), None):
+        raise ContractError(f"锁定引用了不存在的关系 {unknown.relation}")
     fill = tuple(Aim(rules.names[item.relation], item.effect) for item in spec.fill)
     lacking_now = {(item.relation, item.effect): item.short for item in owing(state)}
     for (relation, effect), wished in Counter((item.relation, item.effect) for item in fill).items():
         if wished > (left := lacking_now.get((relation, effect), wished)):
             raise ContractError(f"{relation}={effect} 现在还缺 {left} 个，获准补的有 {wished} 个，请改成实际缺的数量")
-    closed = {rules.names[item.relation] for item in spec.locks}
-    held = tuple(item.id for item in spec.fixed if item.id.startswith(LOCK))
-    resumed = tuple(replace(item, task=constrained(item.task, held)) for item in spec.resumed)
+    closed = {rules.names[item.relation] for item in locks}
+    held = tuple(item.id for item in locks)
+    resumed = tuple(replace(item, task=rebound(item.task, held)) for item in spec.resumed)
     for item in resumed:
         if touched := closed & {item.task.relation, *item.task.links}:
             raise ContractError(f"续做的“{item.task.text}”会改动已锁定的 {'、'.join(sorted(touched))}")
     order = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}")))
     pool, found = {item.task.id: item.task for item in resumed}, {}
     if fill:
-        candidates = propose(replace(spec, fill=fill), rules, answers, order)
+        candidates = propose(replace(spec, fill=fill, fixed=(*spec.fixed, *map(rules.holding, locks))), rules, answers, order)
         if answers.needs:
             return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
         found = {"excluded": candidates.excluded, "truncated": candidates.truncated}
@@ -159,16 +175,26 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers) -> Plan
 
     def spend(task: TaskSpec) -> dict[str, int]:
         return whole(rules, task)
-    chosen, dropped = choose(pool.values(), room, resources, order, spend) if required else ([], {})
-    if required and not chosen:
-        return PlanResult("GAP", used=answers.used, reasons=tuple(_explain_gap(list(pool.values()), room, resources, spend)))
+    left = {name: resources.get(name, 0) - beside.get(name, 0) for name in {*resources, *beside}}
+    chosen, dropped = choose(pool.values(), room, left, order, spend) if required else ([], {})
+    if required and not chosen or lacking(beside, resources):
+        first = [f"带来的方案获准补 {beside['images']} 张图，也从余量里出"] if beside.get("images") else []
+        reasons = _explain_gap(list(pool.values()), room, left, spend) if required and not chosen else lacking(beside, resources)
+        return PlanResult("GAP", used=answers.used, reasons=(*first, *reasons))
     origins = {item.task.id: item.origin for item in resumed}
     chosen.sort(key=lambda task: (task.priority, order.index(task.direction) if task.direction in order else len(order), task.id))
     rows = tuple(PlanRow(f"b{spec.round}", f"o{i}", task.id, digest(task), origin=origins.get(task.id)) for i, task in enumerate(chosen, 1))
     carried = tuple(Carried(key, item.task_id, digest(state.tasks[item.task_id])) for key, item in state.progress.items())
     return PlanResult("OK", _continued(
-        spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order,
+        spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order, locks=locks, promised=_targets(state, fill),
         unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()), **found), used=answers.used)
+
+
+def _targets(state: SearchState, fill) -> tuple[Want, ...]:
+    """获准补的各类作用要做到几个：现在已有的，加上这次要补的。约定之外的也一样算。"""
+    asked = Counter((item.relation, item.effect) for item in fill)
+    have = owing(state, tuple(Want(*key, len(state.verdicts)) for key in asked))
+    return tuple(Want(item.relation, item.effect, len(item.candidates) + asked[item.relation, item.effect]) for item in have)
 
 
 def _room_beside(chosen, opens, spec, rules, resources) -> bool:
@@ -203,15 +229,14 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
             raise ContractError("接续只补获准的缺项，不改派，不另留开放发现，也不重列必保任务")
         if spec.opportunities != len(spec.fill) + len(spec.resumed):
             raise ContractError("接续的机会数应等于获准补的缺项加上续做的任务数")
-    elif spec.fill or spec.resumed or spec.locks:
-        raise ContractError("fill、resumed 和 locks 只用于接续")
-    if {item.id for item in spec.fixed if item.id.startswith(LOCK)} != {item.id for item in spec.locks}:
+    elif spec.fill or spec.resumed:
+        raise ContractError("fill 和 resumed 只用于接续")
+    if any(item.id.startswith(LOCK) for item in spec.fixed):
         raise ContractError(f"固定项的编号不能以 {LOCK} 开头，这个前缀留给用户锁定的局部决定")
-    for item in (*spec.fill, *spec.locks):
+    for item in spec.fill:
         if item.relation not in rules.names:
             raise ContractError(f"接续引用了不存在的关系 {item.relation}")
-        if isinstance(item, Aim):
-            check_effect(rules.relations, replace(item, relation=rules.names[item.relation]), "fill")
+        check_effect(rules.relations, replace(item, relation=rules.names[item.relation]), "fill")
     if spec.mode == "FEEDBACK_REASSIGN" and not spec.wanted:
         known = "、".join(rules.key_relations) or "矩阵还没有声明作用类"
         raise ContractError(f"反馈改派缺 wanted：请写明需要哪类作用，每条写 relation 和 effect。可用的关系：{known}")
@@ -252,6 +277,16 @@ def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
 def brief(matrix, task: TaskSpec) -> tuple[str, ...]:
     """这项任务要求做什么，逐句列出。交给创作方的和请主责判断响应的都从这里取。"""
     return normalize(parse(Matrix, matrix)).brief(task)
+
+
+def holding(matrix, lock: Lock) -> FixedItem:
+    """一项锁定写成交给新任务照做的固定项。"""
+    return normalize(parse(Matrix, matrix)).holding(lock)
+
+
+def meaning(matrix, relation: str, effect: str) -> str | None:
+    """一项关系上的一类作用在这份矩阵里的含义，写成校验值。两份矩阵得到的不同，说的就不是同一件事。"""
+    return normalize(parse(Matrix, matrix)).meaning(relation, effect)
 
 
 def whole(rules, task: TaskSpec) -> dict[str, int]:

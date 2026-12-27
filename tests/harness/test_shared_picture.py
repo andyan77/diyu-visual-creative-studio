@@ -334,6 +334,36 @@ class CarryTest(SharedCase):
                 harness.open_run("s2", "search", grant(id="s2", uses=USES), inputs, wrong)
             self.assertEqual(harness.query("s2")["status"], "NOT_FOUND")
 
+    def test_a_copy_remembers_which_saving_it_came_from(self):
+        """带来的记录记下来源是哪一次存下的。父运行之后改过又改回，追到的仍是带来时的那一次。"""
+        harness, (inputs, copies) = self.attach(), self.carry()
+        harness.describe({"x": "1"}, {})
+        harness.record("s1", "note", "n", {"text": "原话"})
+        harness.open_run("s2", "search", grant(id="s2", uses=USES), inputs, [*copies, ("note", "n")])
+        first = harness.trace("s2")["records"]["note/n"]
+        harness.describe({"x": "2"}, {})
+        for text in ("改过", "原话"):
+            harness.record("s1", "note", "n", {"text": text}, revise=True)
+        self.assertEqual(harness.trace("s2")["records"]["note/n"], first)
+        old, _, back = harness.trace("s1")["records"]["note/n"]
+        self.assertEqual((first[0]["runtime"], old["ref"]), (old["runtime"], back["ref"]))
+        self.assertNotEqual(old["runtime"], back["runtime"])
+
+    def test_taking_a_chance_over_needs_the_right_to_do_it(self):
+        """接的一方没有用途、撤了权或余量不够：写事务里拒绝，父运行的机会不动。"""
+        self.search(IDEAS, {"标题一": "reject", "标题二": "reject"}, run_id="p", uses=USES, limits={"calls": 20, "images": 6})
+        for name, changes, status in (
+                ("n1", {"uses": ["preview"]}, "DENIED"), ("n2", {"limits": {"calls": 0, "images": 6}}, "LIMIT"), ("n3", {}, "DENIED")):
+            with self.subTest(name):
+                harness = self.attach()
+                inputs, copies = self.carry("p", [], ["b1/o1"])
+                harness.open_run(name, "search", grant(**{"id": name, "uses": USES, **changes}), inputs, copies)
+                if name == "n3":
+                    harness.revoke(name, "me", "不做了")
+                with self.assertRaises(Refused) as refused:
+                    harness.record(name, "plan", "plan", {"any": 1}, still=lambda: harness.take_over(name))
+                self.assertEqual((refused.exception.status, harness.query("p")["continued"], harness.recorded(name, "plan")), (status, [], {}))
+
     def test_the_parent_is_not_touched(self):
         before = self.parent.query("s1")
         harness = self.follow("s2")

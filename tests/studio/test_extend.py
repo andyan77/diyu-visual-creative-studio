@@ -328,8 +328,8 @@ class LockTest(CastingCase):
         # 从改版接着做，锁定的那一版没有一起带来，照样守住。
         self.people["home-face"] = "calm"
         self.ok(self.extend(candidates=[made], views=None))
-        self.assertEqual({lock.candidate for lock in self.now._locks("r2")}, {home})
-        self.assertEqual(self.now.harness.recorded("r2", "input")["continuation"]["candidates"][0]["held"], ["cast"])
+        self.assertEqual(self.now._look("r2")[0].held, {made: (f"lock:cast:{home}:calm",)})
+        self.assertEqual(self.now.harness.recorded("r2", "input")["continuation"]["candidates"][0]["held"], ["lock:cast:" + home + ":calm"])
         self.people["home-face"] = "active"
         done = self.now.deliver("r2")
         self.assertTrue(any("已锁定的“人物”" in item["reason"] for item in done["actions"]), done["actions"])
@@ -527,9 +527,9 @@ class SharedPictureTest(CastingCase):
     def test_a_worn_out_total_needs_the_users_word(self):
         gap = self.lacking()
         same = self.another("r2", images=3)
-        done = self.ok(self.extend(grant=same, views=[gap]))
-        self.assertEqual((self.mine("r2"), len(done["gaps"])), ([], 1))
-        self.assertIn("余量不足", str(done["refused"]))
+        done = self.extend(grant=same, views=[gap])
+        self.assertEqual((done["status"], self.mine("r2"), len(done["gaps"]), done["complete"]), ("GAP", [], 1, False))
+        self.assertIn("images 需要 1，可用 0", done["reasons"])
         self.ok(self.now.raise_limits("r2", "一张", {"images": 1}, "local-user", "补近景"))
         self.assertEqual(self.ok(self.now.resume("r2"))["gaps"], [])
         self.assertEqual((self.drawn(), self.now.query("r2")["balance"]["images"]), (1, 0))

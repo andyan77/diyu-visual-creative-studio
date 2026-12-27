@@ -93,6 +93,30 @@ class ShelfTest(CastingCase):
         self.assertFalse([part for part in ("快步走过", "纯色背景前", "追光") if part in told])
         self.assertEqual(self.now.shelf("r1"), before)
 
+    def test_a_draft_says_what_can_be_done_now(self):
+        """还缺的写现在的下一步。补齐之后原件照留，写明由哪一笔补齐，不再叫人去补。撤了权的不催补。"""
+        self.studio({"把场景放到街头": "partial"})
+        self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True))
+        draft, = self.now.shelf("r1")["drafts"]
+        self.assertEqual((draft["kind"], "filled_by" in draft), ("incomplete", False))
+        self.assertIn(f"{draft['request_id']} 为前序再执行（fill_gap）", draft["next"])
+        self.studio()
+        self.ok(self.now.redo("r1", draft["request_id"], "fill_gap"))
+        after, = self.now.shelf("r1")["drafts"]
+        later = self.mine("r1")
+        filled = next(row["request_id"] for row in later if row["predecessor"] == draft["request_id"])
+        self.assertEqual((after["item"], after["filled_by"]), (draft["item"], filled))
+        self.assertIn(f"已由 {filled} 补齐", after["next"])
+        self.assertEqual(self.now.redo("r1", draft["request_id"], "fill_gap")["status"], "OK", "照旧消息再补，取回同一笔")
+        self.assertEqual(len(self.mine("r1")), len(later))
+
+    def test_a_draft_that_cannot_be_filled_does_not_ask_for_it(self):
+        self.studio({"把场景放到街头": "partial"})
+        self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True))
+        self.ok(self.now.revoke("r1", "local-user", "不做了"))
+        draft, = self.now.shelf("r1")["drafts"]
+        self.assertIn("现在不能再执行", draft["next"])
+
     def test_nothing_is_called_rejected_for_not_being_picked(self):
         self.begin()
         self.assertEqual({item["verdict"]["verdict"] for item in self.now.shelf("r1")["delivered_not_chosen"]}, {"qualified"})
@@ -157,6 +181,63 @@ class TraceTest(CastingCase):
         judged = list(child["deliveries"].values())[-1]["judgments"].values()
         self.assertEqual({item["run"]: item["runtime"] is None for item in judged}, {"r1": True, "r2": False})
         self.assertIsNotNone(child["opened"]["runtime"])
+
+    def revise_judgment(self, run_id, kind, subject, *versions):
+        """主责先后改几次同一条判断。"""
+        asked = self.now.harness.recorded(run_id, "question")
+        key, item = next((k, v) for k, v in self.now.harness.recorded(run_id, kind).items() if asked[k]["subject"] == subject)
+        for changes in versions:
+            self.now.deliver(run_id, None, {"schema": "reviews/1", f"{kind}s": [{**item, **changes}]})
+        return key
+
+    def test_what_happens_later_does_not_rewrite_what_a_list_was_based_on(self):
+        """清单存下之后，判断改过又改回原样，版本也升级了：父运行和接续的旧清单，依据和版本都还是当时的。"""
+        self.begin()
+        self.ok(self.extend())
+        self.ok(self.now.deliver("r2"))
+        before = {name: self.now.trace(name)["deliveries"] for name in ("r1", "r2")}
+        self.now.harness.describe({"x": "2"}, {"planning": "exhaustive/2"})
+        key = self.revise_judgment("r1", "appraisal", self.of("home"), {"basis": "换个说法"}, {})
+        after = {name: self.now.trace(name)["deliveries"] for name in ("r1", "r2")}
+        for name, lists in before.items():
+            for delivery, content in lists.items():
+                self.assertEqual(after[name][delivery], content, name)
+        history = self.now.trace("r1")["records"][f"appraisal/{key}"]
+        self.assertEqual((len(history), history[0]["ref"] == history[2]["ref"]), (3, True))
+        self.assertNotEqual(history[0]["runtime"], history[2]["runtime"], "内容相同，也分得清是哪一次存下的")
+
+    def test_a_judgment_that_no_longer_matches_is_unknown(self):
+        """清单记的那一版判断对不上当时存着的：写没有留下，不拿内容相近或后来的顶替。"""
+        self.begin()
+        name, = self.now.trace("r1")["deliveries"]
+        content = self.now.harness.recorded("r1", "rehearsal-delivery")[name]
+        question = next(iter(content["judgments"]))
+        with sqlite3.connect(self.home / "harness.sqlite3") as db:
+            db.execute("UPDATE events SET body = json_set(body, '$.ref', 'gone') WHERE kind = 'recorded' AND json_extract(body, '$.key') = ?", (question,))
+        self.studio()
+        found = self.now.trace("r1")["deliveries"][name]["judgments"][question]
+        self.assertEqual(found, {"ref": content["judgments"][question], "runtime": None})
+
+    def test_a_matrix_that_changes_how_pictures_are_taken_is_not_accepted(self):
+        """带来的图是照原来的视图要求出的：要求变了、关系要看的视图多了，登记之前就拒绝。只改显示名称的照常。"""
+        self.begin()
+
+        def text(matrix):
+            matrix["views"][0]["text"] = "全景，人物背对镜头，看得见手提包背面"
+
+        def more(matrix):
+            matrix["relations"][1]["views"] = ["full", "face"]
+        for change in (text, more):
+            matrix = self.upgraded()
+            change(matrix)
+            done = self.extend(matrix=matrix)
+            self.assertEqual((done["status"], self.now.query("r2")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+            self.assertIn("“场景”要看的视图或视图的要求", done["reasons"][0])
+        matrix, asked = self.upgraded(), len(self.asked)
+        matrix["views"][0]["label"] = "远景"
+        self.ok(self.extend(matrix=matrix))
+        self.ok(self.now.deliver("r2"))
+        self.assertFalse([item for item in self.asked[asked:] if item[0] == "observation"], "没有变的不重问")
 
     def test_a_matrix_that_changes_the_old_task_is_not_accepted(self):
         """新版改了带来的任务的说法：拿新说法判断旧成果就不是当时派发的那一项，登记之前就拒绝。"""

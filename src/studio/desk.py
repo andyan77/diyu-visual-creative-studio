@@ -105,7 +105,7 @@ class Desk:
     def _locks(self, found: dict) -> list[dict]:
         """现在锁定着的局部决定。旧清单打开时也按现在的列。"""
         held = found["locks"] if "locks" in found else self.studio.locks(self.run_id)
-        return [{name: item[name] for name in ("relation", "candidate", "text", "recheck")} for item in held]
+        return [{name: item[name] for name in ("relation", "candidate", "text", "recheck", "why")} for item in held]
 
     def _card(self, item: dict) -> dict:
         def signed(found, *names):

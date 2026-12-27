@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 
 import cie
-from cie.observing import under
 from contracts.codec import digest, parse
 from contracts.review import Brought, Continuation
-from contracts.search import LOCK, Aim, Commission, FixedItem, Matrix, Resumed, SearchSpec
+from contracts.search import LOCK, Aim, Commission, Matrix, Resumed, SearchSpec
 from harness import Refused
 from harness.core import DRAWN
 
@@ -22,23 +21,23 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
     harness = studio.harness
     inputs, (old, before, plan, _) = harness.recorded(parent, "input"), studio._saved(parent)
     rules = parse(Matrix, matrix) if matrix is not None else before
-    pool, (_, places, _) = studio._pool(parent), studio._look(parent)
+    pool, (seen, places, _) = studio._pool(parent), studio._look(parent)
     known = {item["id"]: item for item in pool["candidates"]}
     names = list(known) if asked["candidates"] is None else list(dict.fromkeys(asked["candidates"]))
     if absent := [name for name in names if name not in known]:
         raise Refused("NOT_FOUND", f"运行 {parent} 现在没有方案 {'、'.join(absent)}，不能从它接续")
-    locks, spots = studio._locks(parent), {name: place for place, mine in pool["placed"].items() for name in mine}
-    tasks, versions = {task.id: task for task in plan.tasks}, studio._versions(pool)
+    spots = {name: place for place, mine in pool["placed"].items() for name in mine}
+    tasks = {task.id: task for task in plan.tasks}
     brought = tuple(Brought(
         candidate=name, position=spots[name], task=tasks[known[name]["task_id"]], **_origin(pool, spots[name], parent),
         previews=tuple(replace(item, flaw=None, lost=False) for item in places.pictures() if item.candidate == name),
-        held=tuple(sorted({lock.relation for lock in locks if under(lock, versions[name], tasks[known[name]["task_id"]], versions)})),
+        held=tuple(key for key in seen.held.get(name, ()) if key not in tasks[known[name]["task_id"]].constraints),
     ) for name in names)
     views = asked["views"]
     allowed = {f"{name}/{view.id}" for name in names for view in rules.views}
     if views is not None and (wrong := sorted(set(views) - allowed)):
         raise Refused("INVALID_INPUT", f"获准补的图应写作“带来的方案/视图”：{'、'.join(wrong)}")
-    resumed = tuple(_unsent(harness, parent, plan, place) for place in asked["resumed"])
+    resumed = tuple(_unsent(studio, parent, plan, place) for place in asked["resumed"])
     if not (asked["fill"] or resumed or brought):
         raise Refused("INVALID_INPUT", "没有写明带来哪些方案、补哪些缺项或续做哪些机会")
     same = {item.id: item.same_as for item in rules.relations if item.same_as}
@@ -46,8 +45,9 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
     def named(relation: str) -> str:
         return named(same[relation]) if relation in same else relation
     fill = tuple(replace(aim, relation=named(aim.relation)) for aim in (parse(Aim, item) for item in asked["fill"]))
-    spec = _spec(parse(Commission, inputs["commission"]), old, rules, plan, harness.query(parent)["positions"], fill, resumed, studio._active(parent))
-    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views))
+    spec = _spec(parse(Commission, inputs["commission"]), old, rules, plan, harness.query(parent)["positions"], fill, resumed, brought)
+    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), {
+        lock.relation: lock.recheck for lock in seen.locks if lock.recheck and lock.candidate not in names})
     # 接不上的在登记之前就说明，不留下一个做不了的运行。
     found = cie.inherit(spec, rules, before, [(item.position, item.task) for item in brought])
     if found.status != "OK":
@@ -67,8 +67,16 @@ def _origin(pool: dict, position: str, parent: str) -> dict:
     return {"run": parent, "request_id": row["request_id"], "executor": place["executor"], "visible": row["visibility"] == "confirmed"}
 
 
-def _unsent(harness, parent: str, plan, place: str) -> Resumed:
-    """父运行里还没有派发的一个机会。真正接过来时还要在写事务里再核（Harness.take_over）。"""
+def uses(inputs: dict) -> set[str]:
+    """这次接续要用到哪几种用途：有新任务就要构思，要看图的矩阵还要出预览图，只补图的只要预览图。"""
+    spec, carry, seen = parse(SearchSpec, inputs["spec"]), parse(Continuation, inputs["continuation"]), parse(Matrix, inputs["matrix"]).views
+    tasks = bool(spec.fill or spec.resumed)
+    return {*(["ideation"] if tasks else []), *(["preview"] if seen and (tasks or carry.views != ()) else [])}
+
+
+def _unsent(studio, parent: str, plan, place: str) -> Resumed:
+    """父运行里还没有派发的一个机会，和现在该做的那项任务。真正接过来时还要在写事务里再核（Studio._seal）。"""
+    harness = studio.harness
     row = next((row for row in plan.rows if f"{row.batch}/{row.opportunity}" == place), None)
     if not row:
         raise Refused("NOT_FOUND", f"运行 {parent} 的计划里没有机会 {place}")
@@ -79,7 +87,7 @@ def _unsent(harness, parent: str, plan, place: str) -> Resumed:
         raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已由用户单独撤权，不能原样续做")
     if sent(view["positions"], place):
         raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做。先在那次运行里执行 resume")
-    return Resumed(f"{parent}/{place}", next(task for task in plan.tasks if task.id == row.task_id))
+    return Resumed(f"{parent}/{place}", studio.facing(parent, place)[0])
 
 
 def sent(positions, place: str) -> bool:
@@ -87,17 +95,15 @@ def sent(positions, place: str) -> bool:
     return any(row["taken"] is not False for item in positions if item["position"].startswith(f"{place}/") for row in item["requests"])
 
 
-def _spec(commission: Commission, old: SearchSpec, rules: Matrix, plan, positions, fill, resumed, active) -> SearchSpec:
-    """沿用父运行冻结的规范，只换成这次获准的范围。仍有效的锁定各成一条固定项，不再有效的留着读懂旧任务。"""
-    known = {item.id: item for item in (*old.fixed, *old.retired) if item.id.startswith(LOCK)}
-    labels = {item.id: item.label or item.observe for item in rules.relations}
-    held = tuple(known.get(lock.id) or FixedItem(lock.id, f"{labels.get(lock.relation, lock.relation)}已由用户锁定为“{lock.text}”，不能改变") for lock in active)
+def _spec(commission: Commission, old: SearchSpec, rules: Matrix, plan, positions, fill, resumed, brought) -> SearchSpec:
+    """沿用父运行冻结的规范，只换成这次获准的范围。旧任务当时带着的锁定要求留在 past，只用来读懂它们。"""
+    worn = {key for item in (*brought, *resumed) for key in item.task.constraints if key.startswith(LOCK)}
+    past = {item.id: item for item in old.past if item.id in worn}
     most = max((use.outputs for direction in rules.search_directions for use in direction.operators if set(use.fills) & set(fill)), default=1)
-    now = {item.id for item in held}
     return replace(
-        old, matrix_ref=digest(rules), fixed=(*commission.fixed, *held), retired=tuple(item for key, item in known.items() if key not in now),
+        old, matrix_ref=digest(rules), fixed=commission.fixed, past=tuple(past.values()),
         required=(), mode="PREPLAN", wait_s=None, discovery=0, discovery_spare=False, round=old.round + 1, fill=fill, resumed=resumed,
-        locks=tuple(active), opportunities=len(fill) + len(resumed), max_outputs=len(fill) * most + sum(item.task.outputs for item in resumed),
+        opportunities=len(fill) + len(resumed), max_outputs=len(fill) * most + sum(item.task.outputs for item in resumed),
         tried=tuple(sorted({*old.tried, *(row.task_id for row in plan.rows if sent(positions, f"{row.batch}/{row.opportunity}"))})))
 
 

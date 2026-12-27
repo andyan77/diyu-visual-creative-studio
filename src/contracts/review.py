@@ -180,13 +180,17 @@ class Choice:
 
 @dataclass(frozen=True)
 class Locking:
-    """用户锁定或解除一项局部决定。images 是当时确证它的图。同一项关系只有一项锁定有效。"""
+    """用户锁定或解除一项局部决定。images 是当时确证它的图。同一项关系只有一项锁定有效。
+
+    meaning 是当时矩阵里这项关系和这类作用的含义，写成校验值。
+    """
 
     lock: Lock
     images: dict[str, str]
     locked: bool
     by: str
     stand_in: bool
+    meaning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -241,7 +245,7 @@ class Reviews:
 class Brought:
     """接续时原样带来的一版方案：它在父运行的位置、当时派发的任务、原返来自哪次运行的哪笔请求，和现在用的预览图。
 
-    held 是它在父运行里就要守住的锁定（关系），锁定的那一版没有一起带来时仍然有效。
+    held 是它因为改自锁定的那一版而要守住的锁定（编号），那一版没有一起带来时也要守。随任务带着的写在任务里，不在这里。
     """
 
     candidate: str
@@ -260,6 +264,7 @@ class Continuation:
     """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
 
     views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
+    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。
     """
 
     schema: Literal["continuation/1"]
@@ -267,6 +272,7 @@ class Continuation:
     candidates: tuple[Brought, ...]
     resumed: tuple[str, ...] = ()
     views: tuple[str, ...] | None = None
+    unsure: dict[str, str] = field(default_factory=dict)
 
 
 # ---- C05、C06：特征与比较 ----
@@ -303,6 +309,14 @@ class Gap:
     lost: bool = added(False)
     unseen: bool = added(False)
     request_id: str | None = added(None)
+
+
+@dataclass(frozen=True)
+class Doubt:
+    """方案要守住的锁定待复核。用户重新锁定或解除之前，不判它合格。"""
+
+    candidate: str
+    reason: Verbatim
 
 
 @dataclass(frozen=True)
@@ -354,7 +368,10 @@ class Verdict:
 
 @dataclass(frozen=True)
 class ObserveResult:
-    """used 列出实际依据了哪些问题的判断。gaps 里的方案要先有合格的图，在那之前不问是否合格。"""
+    """used 列出实际依据了哪些问题的判断。gaps 里的方案要先有合格的图，doubts 里的要先复核锁定，在那之前不问是否合格。
+
+    locks 是据以判断的锁定，待复核的写明原因。held 是各版要守住其中哪几项（编号），没有的不列。
+    """
 
     status: Status
     features: tuple[Feature, ...] = ()
@@ -363,6 +380,9 @@ class ObserveResult:
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
     gaps: tuple[Gap, ...] = ()
+    doubts: tuple[Doubt, ...] = ()
+    locks: tuple[Lock, ...] = ()
+    held: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -419,6 +439,7 @@ class Event:
     feature: Feature | None = None
     verdict: Verdict | None = None
     gap: Gap | None = None
+    doubt: Doubt | None = None
 
 
 @dataclass(frozen=True)
@@ -432,6 +453,9 @@ class SearchState:
     mode: Mode = "PREPLAN"
     held: tuple[str, ...] = ()
     wanted: tuple[Want, ...] = ()
+    promised: tuple[Want, ...] = ()
+    unplanned: tuple[str, ...] = ()
+    doubts: dict[str, Doubt] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -500,6 +524,11 @@ class Due:
 
 @dataclass(frozen=True)
 class AdvanceResult:
+    """due 是委托约定的各类作用还缺几个，promised 是这次接续答应补的还缺几个。
+
+    complete 是答应的都做到了：都排进了计划，每个位置都收齐，必要的图都合格，锁定没有待复核的，获准补的缺项都补上了。
+    """
+
     status: Status
     state: SearchState | None = None
     coverage: Coverage | None = None
@@ -508,6 +537,8 @@ class AdvanceResult:
     actions: tuple[Action, ...] = ()
     reasons: tuple[str, ...] = ()
     due: tuple[Due, ...] = ()
+    promised: tuple[Due, ...] = ()
+    complete: bool = False
 
 
 # ---- C08：反馈改派 ----

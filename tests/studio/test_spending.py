@@ -131,7 +131,7 @@ class SpendingTest(FeedbackCase):
         self.now = self.studio(ask=None, executor=Model)
         self.start(self.now)
         self.shift = 3601
-        self.now._draw = lambda run_id: []
+        self.now._draw = lambda *_: []
         self.now.resume("r1")
         self.now = self.studio(ask=None, executor=Model)
         self.assertEqual((self.now.deliver("r1", judge=True)["status"], Model.seen), ("LIMIT", []))

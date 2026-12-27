@@ -32,9 +32,9 @@ class ExtendingTest(unittest.TestCase):
         self.assertEqual(begun.status, "OK", begun.reasons)
         return cie.advance(None, {"start": {"plan": begun.plan, "matrix": rules}}).state
 
-    def extend(self, resources, rules=RULES, fill=(), **changes):
+    def extend(self, resources, rules=RULES, fill=(), locks=(), beside=None, **changes):
         wanted = spec(rules, **{**self.asked, "round": 2, "fill": list(fill), "opportunities": len(fill), "tried": [task.id for _, task in self.done], **changes})
-        return cie.plan(wanted, rules, self.state(wanted, rules), resources)
+        return cie.plan(wanted, rules, self.state(wanted, rules), resources, (), locks, beside)
 
     def test_every_missing_one_gets_its_own_chance(self):
         done = self.extend({"calls": 6, "images": 3}, fill=aim("studio", "stage", "field"))
@@ -46,6 +46,41 @@ class ExtendingTest(unittest.TestCase):
         """构思放得下、图放不下，也是缺口。写明差多少，不悄悄少做一个。"""
         done = self.extend({"calls": 6, "images": 2}, fill=aim("studio", "stage", "field"))
         self.assertEqual((done.status, done.plan, done.reasons), ("GAP", None, ("images至少需要 3，可用 2",)))
+
+    def test_pictures_to_make_up_share_the_same_room(self):
+        """带来的方案要补的图和新任务合在一起核，差一张也是缺口。没有新任务也一样。"""
+        enough = self.extend({"calls": 7, "images": 2}, fill=aim("studio"), beside={"calls": 1, "images": 1})
+        self.assertEqual(enough.status, "OK")
+        short = self.extend({"calls": 7, "images": 1}, fill=aim("studio"), beside={"calls": 1, "images": 1})
+        self.assertEqual((short.status, short.reasons[0]), ("GAP", "带来的方案获准补 1 张图，也从余量里出"))
+        alone = self.extend({"calls": 7, "images": 1}, beside={"calls": 2, "images": 2})
+        self.assertEqual((alone.status, alone.reasons[1:]), ("GAP", ("images 需要 2，可用 1",)))
+
+    def test_the_plan_seals_the_locks_it_was_made_under(self):
+        """锁定写进计划，每项新任务都带着它。续做的任务只带现在有效的：解除的去掉，新增的加上。待复核的不能用来规划。"""
+        held = {"relation": "cast", "candidate": "C-1", "effect": "calm", "text": "人物安静看着商品"}
+        done = self.extend({"calls": 9, "images": 9}, fill=aim("studio"), locks=[held])
+        bound = next(task for task in done.plan.tasks if task.id == done.plan.rows[0].task_id)
+        self.assertEqual([dump(item) for item in done.plan.locks], [held])
+        self.assertIn("lock:cast:C-1:calm", bound.constraints)
+        for locks, expected in (([], False), ([{**held, "candidate": "C-2"}], True)):
+            again = self.extend({"calls": 9, "images": 9}, locks=locks, opportunities=1, resumed=[{"origin": "r2/b2/o1", "task": dump(bound)}])
+            task = next(task for task in again.plan.tasks if task.id == again.plan.rows[0].task_id)
+            self.assertNotIn("lock:cast:C-1:calm", task.constraints)
+            self.assertEqual(("lock:cast:C-2:calm" in task.constraints, task.id != bound.id, task.text), (expected, True, bound.text))
+        doubtful = self.extend({"calls": 9, "images": 9}, fill=aim("studio"), locks=[{**held, "recheck": "图打不开"}])
+        self.assertEqual(doubtful.status, "INVALID_INPUT")
+        self.assertIn("待复核", doubtful.reasons[0])
+
+    def test_what_was_promised_is_counted_once_and_for_all(self):
+        """获准补的写进计划：要做到几个，是当时已有的加上要补的。没有排进计划之前，不算做完。"""
+        done = self.extend({"calls": 9, "images": 9}, fill=aim("studio", "stage"))
+        self.assertEqual([(item.relation, item.effect, item.count) for item in done.plan.promised], [("scene", "studio", 1), ("scene", "stage", 1)])
+        wanted = spec(RULES, **self.asked, round=2, fill=aim("studio"), opportunities=1)
+        begun = cie.inherit(wanted, RULES, RULES, self.done)
+        begun = cie.advance(None, {"start": {"plan": begun.plan, "matrix": RULES}})
+        self.assertFalse(begun.complete)
+        self.assertIn(("scene=studio", "unsent"), [(item.target, item.gap) for item in begun.actions])
 
     def test_nothing_fits_the_purpose(self):
         rules = json.loads(json.dumps(RULES))
@@ -89,8 +124,8 @@ class ExtendingTest(unittest.TestCase):
     def test_a_first_plan_keeps_its_old_identity(self):
         """没有用到接续的规范和计划，存出来的内容与以前逐字相同，旧运行因此照常续跑。"""
         plain, plan = dump(spec(RULES, **self.asked)), dump(self.first)
-        self.assertFalse({"round", "fill", "resumed", "locks", "tried", "retired"} & set(plain))
-        self.assertFalse("carried" in plan or any("origin" in row for row in plan["rows"]))
+        self.assertFalse({"round", "fill", "resumed", "tried", "past"} & set(plain))
+        self.assertFalse({"carried", "locks", "promised", "unplanned"} & set(plan) or any("origin" in row for row in plan["rows"]))
 
 
 if __name__ == "__main__":

@@ -13,20 +13,22 @@ from cie.matrix import CanonicalMatrix, frozen
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Found, Gap, Observation,
+    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Doubt, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
 from contracts.search import OPEN, UNSPECIFIED, Lock, Question, SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
-def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), viewings=(), previews=(), locks=()) -> ObserveResult:
+def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), viewings=(), previews=(), locks=(), brought=None) -> ObserveResult:
     """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，还缺的图列在 gaps，已有的照常返回。
 
     先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用、证据级别和所依据的图为前提，有更正就重新问。
     响应对照这一版方案实际派发的任务要求判断。以前没有给出要求时作的观察，只重核响应，重核之前不问是否合格。
     还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
     locks 是用户锁定的局部决定。从锁定的那一版改出或接续出的新版，看清它的视图也成为必要视图，图里看不见锁定的作用或作用变了，就算这张图有问题。
+    其中待复核的既不当成有效，也不当成没有：要守住它的方案列在 doubts，不问是否合格，等用户重新锁定或解除。别的方案不受影响。
+    brought 是接续带来的方案 → 它改自哪几项锁定的那一版（锁定编号），那一版没有一起带来也照样守。
     """
     spec = parse(SearchSpec, spec)
     rules = frozen(matrix, spec.matrix_ref)
@@ -34,7 +36,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     looked = Answers(OBSERVER, parse(tuple[Viewing, ...], viewings, "独立观察"))
     seen = Answers(spec.lead, parse(tuple[Observation, ...], observations, "观察"))
     judged = Answers(spec.lead, parse(tuple[Appraisal, ...], appraisals, "评价"))
-    features, verdicts, gaps, temporary = [], [], [], {}
+    features, verdicts, gaps, doubts, temporary, held = [], [], [], [], {}, {}
     given = {(item.candidate, item.view): item for item in parse(tuple[Preview, ...], previews, "预览图")}
     pool = {item.id: item for item in parse(tuple[CandidateVersion, ...], candidates, "候选")}
     locks = parse(tuple[Lock, ...], locks, "锁定")
@@ -42,8 +44,14 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         task = tasks.get(item.task_id)
         if not task or digest(task) != item.task_ref:
             raise ContractError(f"候选 {item.id} 引用的任务或版本不在本次计划中")
-        kept = [lock for lock in locks if under(lock, item, task, pool)]
-        needed = tuple(view for view in rules.views if view in {*rules.needed(task), *rules.views_of([lock.relation for lock in kept])})
+        bound = [lock for lock in locks if _under(lock, item, task, pool, brought or {})]
+        if bound:
+            held[item.id] = tuple(lock.id for lock in bound)
+        kept, doubtful = [lock for lock in bound if not lock.recheck], next((lock for lock in bound if lock.recheck), None)
+        if doubtful:
+            doubts.append(Doubt(item.id, f"要守住的锁定“{doubtful.text}”待复核：{doubtful.recheck}。请重新锁定或解除"))
+        # 锁定要看的视图只按现在有效的算，派发时带着、后来解除的不再要求。
+        needed = tuple(view for view in rules.views if view in {*rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in kept])})
         mine = {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
         pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
@@ -62,7 +70,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         if not feature:
             continue
         features.append(feature)
-        if waiting or not settled:
+        if waiting or not settled or doubtful:
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
@@ -72,13 +80,19 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     needs = (*looked.needs, *seen.needs, *judged.needs)
     return ObserveResult(
         "NEEDS" if needs else "OK", tuple(features), tuple(verdicts), needs,
-        used=(*looked.used, *seen.used, *judged.used), gaps=tuple(gaps))
+        used=(*looked.used, *seen.used, *judged.used), gaps=tuple(gaps), doubts=tuple(doubts),
+        locks=locks, held=held)
 
 
-def under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, CandidateVersion]) -> bool:
-    """这一版是不是要守住这项锁定：带着它派发的，或从锁定的那一版改出来的。锁定的那一版自己和无关的方案不受影响。"""
+def _under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, CandidateVersion], brought) -> bool:
+    """这一版是不是要守住这项锁定：带着它派发的，或从锁定的那一版改出来的。锁定的那一版自己和无关的方案不受影响。
+
+    从同一版改出来的，那一版后来改锁成别的作用，也跟着守新的。
+    """
+    source = lock.id.removesuffix(lock.effect)
     while item and item.id != lock.candidate:
-        if lock.id in task.constraints or item.parent == lock.candidate:
+        if lock.id in task.constraints or item.parent == lock.candidate or any(
+                key.startswith(source) for key in brought.get(item.id, ())):
             return True
         item = pool.get(item.parent)
     return False
