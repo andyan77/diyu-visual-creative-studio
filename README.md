@@ -2,7 +2,7 @@
 
 **工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。开放发现、反馈改派和按需消融（I3.3）可运行，**没有证实能改善创意结果**。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
 
 构建方从 [AGENTS.md](AGENTS.md) 进入。
 
@@ -157,6 +157,48 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 | 图有问题，重出这一张 | `redo --run … --request 请求 --reason user_request`，请求取 `gaps` 里这张图的 `request_id`。没有复验的问题自动带上，另有要改的用 `--issue` 补充。这张图还被改版沿用时，加 `--candidate` 写明要改哪一版，另一版不动。请求和要求都相同时不会再出，取回原来那张。只要有一样不同就拒绝，并写明现在应接续哪一笔 |
 | 张数用完了 | 先报差额，不自动加。同意增加时用 `raise --run … --id 标识 --add images=1 --basis 依据`，再执行 `redo` 或 `resume` |
 | 主责改了方案 | `revise --run … --revision 文件`，文件里逐个写明哪些视图可以沿用旧图及依据，其余的用 `resume` 补 |
+
+## 运行 I3.3：开放发现与反馈改派
+
+**默认不变。** 不写下面这些字段，计划一次定好，封存后不改。发现方案越做越像时只在 `actions` 里提示。
+
+**开放发现**　委托写 `discovery: 1`，就从原有机会里留一次，请专家到矩阵已列的关系之外找新切入点。总次数不变，所以定向任务会少一项。专业方可以在矩阵的 `discovery` 里声明具体做法，没有声明就不指定做法。主责核过确是新关系的，清单里单列一个“已列关系之外的新发现”方向，按同样的规则择优。没有新发现也正常。矩阵不会因此改动。
+
+**反馈改派**　委托写 `mode: FEEDBACK_REASSIGN`，再写明 `wanted`（需要哪些作用、各要几个合格的）和 `wait_s`（最多等多少秒）。先派发其余任务，留下最多一项。只有下面几条同时成立才换：
+
+1. 两项不同任务看图确证是同一类作用，或它们共同沿用的非必要前提挡住了缺口。
+2. `wanted` 里还有缺，矩阵也预先提供了适合补它的操作（在操作的 `fills` 写明），余量够用。
+3. 主责核对过，你在选稿网页上看图确认过。模型不能代替这两步。
+
+确定有一条不成立，就按原计划派发。还在等判断或等你确认时先留着，等到 `wait_s` 仍没有结果，也按原计划派发。其他任务和清单不受影响。换过的机会在 `plan.rows` 里用 `replaces` 写明原来的任务，依据用 `query --record assignment/b1/o3` 查看。派发之后依据变了，结果照常保留，清单会写明。
+
+用示意图走一遍，`DRAWN` 换成仓库外的任一目录。两案的分界都停在腰部，确认后留下的一项换成把分界落到下摆的做法：
+
+```bash
+python3 tests/cases/converge/draw.py DRAWN
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json run --run demo-6 --commission DRAWN/commission.json --matrix tests/cases/converge/matrix.json --grant tests/cases/converge/grant.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-6 --reviews tests/cases/converge/reviews.json --rehearse
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio desk --run demo-6 --rehearse
+```
+
+在页面上点“确实如此，同意改派”，关掉网页，再执行：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json resume --run demo-6 --rehearse
+```
+
+再执行一次上面的 `deliver`，得到三案的清单。`run` 在留着一项时返回非零，`complete` 是 `false`，这是正常的。没有后台程序，等到时限后要由你再执行一次 `resume` 才会派发。自己用时去掉各处的 `--rehearse`。
+
+**按需消融**　主责核对时如果现有的图分不清，可以答 `unknown`，并在 `probe` 写明在哪一版、哪个视图上只改哪一处。下一次 `resume` 照现在的图改画一张对照图，主责看过再答。每条依据只做一次，占原来的图片额度，授权的用途须含 `probe`。没有许可、额度不够或没有得到图，都按“仍未知”处理，不改派。
 
 ## 图像通道与 Codex 适配端（I3.1）
 
