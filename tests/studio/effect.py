@@ -51,6 +51,18 @@ class EffectCase(FeedbackCase):
         setattr(*spot, work)
         return said[0]
 
+    def rechecking(self, act, nth):
+        """第 nth 次重算之前做 act。一份任务每次发送重算两次：登记时和收下时，都在写事务里。"""
+        weigh, seen = self.now._weigh, []
+
+        def step(run_id, then=None):
+            if then:
+                seen.append(1)
+                if len(seen) == nth:
+                    act()
+            return weigh(run_id, then)
+        self.now._weigh = step
+
     def answered(self, answer):
         """用户已经答过，返回那个问题。之后换一个会话来推进，self.other 是用户那边的会话。"""
         question = self.offered()

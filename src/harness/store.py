@@ -120,9 +120,16 @@ class Store:
 
     @contextmanager
     def write(self):
-        """同一线程里再次读写，都并入最外层的这个写事务，一起提交或撤回。"""
+        """同一线程里再次读写，都并入最外层的这个写事务，一起提交或撤回。里层自己失败的，先撤回它写的那部分。"""
         if outer := getattr(self._open, "db", None):
-            yield outer
+            outer.execute("SAVEPOINT inner_write")
+            try:
+                yield outer
+            except BaseException:
+                outer.execute("ROLLBACK TO inner_write")
+                raise
+            finally:
+                outer.execute("RELEASE inner_write")
             return
         with self._connect("BEGIN IMMEDIATE") as db:
             self._open.db = db

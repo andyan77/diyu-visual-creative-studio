@@ -5,7 +5,7 @@ import unittest
 
 from support import FIELDS, SearchCase, grant, row, task
 
-from contracts.codec import digest, parse
+from contracts.codec import ContractError, digest, parse
 from contracts.search import TaskSpec
 from harness import Refused
 
@@ -186,6 +186,54 @@ class AssignTest(SearchCase):
                 self.assertEqual(harness.submit(self.job(self.other, run_id=run_id), still=self.holding(harness, run_id))["status"], "CONFLICT")
                 place, = harness.query(run_id)["positions"]
                 self.assertEqual((place["state"], place["requests"][0]["taken"], self.received() - before), ("not_accepted", False, 0))
+
+    def test_a_check_that_breaks_counts_as_not_taken(self):
+        """再核时出了任何错：登记时就不登记，收下时就算没有收下。不变成说不清，不占并发，之后照样能发。"""
+        for error in (OSError("原件不在"), KeyError("记录不全"), ContractError("对不上"), RuntimeError("别的错")):
+            for at in ("登记", "收下"):
+                with self.subTest(type(error).__name__, at=at):
+                    run_id = f"s{type(error).__name__}{at}"
+                    harness, before, calls = self.begin(run_id, concurrency=1, limits={"calls": 99}), self.received(), []
+
+                    def broken():
+                        calls.append(1)
+                        if len(calls) == (1 if at == "登记" else 2):
+                            raise error
+                    try:
+                        status = harness.submit(self.job(self.kept, run_id=run_id), still=broken)["status"]
+                    except (OSError, KeyError, RuntimeError) as raised:
+                        status = raised
+                    self.assertNotEqual(status, "OK")
+                    places = harness.query(run_id)["positions"]
+                    self.assertEqual([(item["state"], item["requests"][0]["taken"], item["running"]) for item in places],
+                                     [] if at == "登记" else [("not_accepted", False, [])])
+                    self.assertEqual(self.received(), before)
+                    done = harness.submit(self.job(self.kept, run_id=run_id), still=lambda: None, resend=True)
+                    self.assertEqual((done["status"], self.received() - before), ("OK", 1))
+
+    def test_an_inner_write_never_leaves_half(self):
+        """并入外层事务的写入：自己失败就撤回自己那部分，外层失败就一起撤回，都成了才一起生效。"""
+        harness = self.begin()
+        store = harness.store
+
+        def inner(key, fail):
+            with store.write() as db:
+                db.execute("INSERT INTO records VALUES ('s1', 'finding', ?, 'x')", (key,))
+                if fail:
+                    raise ValueError(key)
+
+        def kept():
+            with store.read() as db:
+                return [row["key"] for row in db.execute("SELECT key FROM records WHERE kind = 'finding' ORDER BY key")]
+        with store.write():
+            inner("成了", False)
+            with self.assertRaises(ValueError):
+                inner("自己失败", True)
+        self.assertEqual(kept(), ["成了"])
+        with self.assertRaises(ValueError), store.write():
+            inner("外层失败", False)
+            raise ValueError("外层")
+        self.assertEqual(kept(), ["成了"])
 
     def test_what_cannot_be_told_is_not_changed(self):
         harness = self.begin()

@@ -36,11 +36,13 @@ class ConsentTest(EffectCase):
             "过了时限": (lambda: setattr(self, "shift", 3601), "DENIED", (1, 0)),
             "已派发原任务": (self.sent, "CONFLICT", (1, 0)),
             "已撤权": (lambda: self.now.revoke("r1", "local-user", "停"), "DENIED", (0, 0)),
-            "授权到期": (lambda: setattr(self, "shift", self.grant["valid_s"] + 1), "DENIED", (0, 0))}
+            "授权到期": (lambda: setattr(self, "shift", self.grant["valid_s"] + 1), "DENIED", (0, 0)),
+            "余量被别的运行用掉": (lambda: self.spend(1), "CONFLICT", (1, 0))}
         for name, (act, status, want) in cases.items():
             for when in ("提交前", "保存时"):
                 with self.subTest(name, when=when):
                     self.setUp()
+                    self.grant["uses"].append("text_task")
                     question = self.answered(None)
                     if when == "提交前":
                         act()
