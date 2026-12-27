@@ -711,8 +711,7 @@ class Harness:
             receipt = None
         if not receipt or receipt.outcome not in ("cancelled", "stopped"):
             return False
-        with self.store.write() as db:
-            self._stopped(db, self._row(db, request_id), note, receipt.outcome == "cancelled")
+        self._receive(request_id, receipt, note)
         return True
 
     def _stopped(self, db, row, note: str | None, free: bool) -> None:
@@ -735,8 +734,8 @@ class Harness:
                 db.execute("UPDATE requests SET reconcile_by = ? WHERE request_id = ?", (until, request_id))
                 self._set(db, row, "unknown", why)
 
-    def _receive(self, request_id: str, receipt: Receipt) -> None:
-        """先存原返再拆分和结算。停位或放弃之后才到的，只留证据并更正费用。"""
+    def _receive(self, request_id: str, receipt: Receipt, note: str | None = None) -> None:
+        """先存原返再拆分和结算。停位或放弃之后才到的，只留证据并更正费用。note 是主动要求停止的原因。"""
         receipt = parse(Receipt, receipt)
         raw_ref, images = None if receipt.raw is None else self.store.keep(receipt.raw), self._keep_images(receipt)
         with self.store.write() as db:
@@ -750,7 +749,7 @@ class Harness:
                            (canonical(split(None, task.returns, None, images)), request_id))
             late = row["state"] in CLOSED
             if receipt.outcome in ("cancelled", "stopped") or (receipt.outcome == "not_accepted" and row["stopping"]):
-                self._stopped(db, row, receipt.reason, receipt.outcome != "stopped")
+                self._stopped(db, row, note or receipt.reason, receipt.outcome != "stopped")
                 return
             if receipt.outcome == "not_accepted":
                 self._end(db, row, row["state"] if late else "not_accepted", receipt.reason)

@@ -24,6 +24,9 @@ def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> d
     except ValueError:
         result["incomplete"].append({"index": 0, "reason": "原返不是可拆分的 JSON，保留原件待核"})
         return result
+    if isinstance(data, dict) and list(data) == ["items"] and "items" not in contract.fields:
+        # 有的执行端要求最外层是对象，列表放在 items 里。
+        data = data["items"]
     items = data if isinstance(data, list) else [data]
     for index, item in enumerate(items):
         if not isinstance(item, dict):
