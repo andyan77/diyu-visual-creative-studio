@@ -6,7 +6,9 @@ import time
 import unittest
 from pathlib import Path
 
+from contracts.codec import digest, parse
 from contracts.execution import Capabilities, Receipt
+from contracts.search import TaskSpec
 from harness import Harness
 from harness.controlled import ControlledExecutor
 
@@ -120,3 +122,43 @@ class HarnessCase(unittest.TestCase):
     def received(self):
         """执行端实际收到的次数。"""
         return sum(len(entry["received"]) for entry in self.executor.ledger().values())
+
+
+FIELDS = ["proposal", "key_relations", "conditions"]
+
+
+def row(name, text):
+    return {
+        "id": name, "direction": "d", "relation": "r", "operator": "Vary", "parameters": {}, "scope": "整身", "constraints": [],
+        "keeps": [], "opens": None, "opens_priority": None, "links": [], "text": text, "observe": "看", "mechanism": None,
+        "outputs": 1, "cost": {}, "priority": 1,
+    }
+
+
+class SearchCase(HarnessCase):
+    """不经过 CIE 的搜索运行，只用契约。"""
+
+    def search(self, replies=None, faults=None, run_id="s1", **changes):
+        """登记一个两行计划的搜索运行并派发。不经过 CIE，只用契约。"""
+        self.rows = [row("T-1", "标题一"), row("T-2", "标题二")]
+        self.refs = [digest(parse(TaskSpec, item)) for item in self.rows]
+        plan = {
+            "schema": "task-plan/1", "spec_ref": "s", "matrix_ref": "m", "algorithm": "a", "direction_order": ["d"],
+            "rows": [{"batch": "b1", "opportunity": f"o{i}", "task_id": item["id"], "task_ref": self.refs[i - 1]}
+                     for i, item in enumerate(self.rows, 1)],
+            "tasks": self.rows, "unselected": [], "excluded": [], "unresolved_limits": [], "truncated": 0, "resources": {},
+        }
+        harness = self.attach(faults)
+        self.executor.replies = replies or {}
+        self.given = {**grant(id=run_id, uses=["ideation"], limits={"calls": 9}), **changes}
+        harness.open_run(run_id, "search", self.given)
+        harness.record(run_id, "plan", "plan", plan)
+        self.ref = harness.query(run_id)["records"]["plan/plan"]
+        self.requests = [harness.submit(self.task(i, run_id))["request"]["request_id"] for i in (0, 1)]
+        return harness
+
+    def task(self, i, run_id="s1"):
+        return task(
+            self.rows[i]["id"], self.rows[i]["text"], run_id=run_id, grant_id=run_id, use="ideation", returns={"items": 1, "fields": FIELDS},
+            source={"plan_ref": self.ref, "batch": "b1", "opportunity": f"o{i + 1}", "task_ref": self.refs[i]},
+        )

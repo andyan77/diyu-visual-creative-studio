@@ -2,10 +2,12 @@
 
 import fcntl
 import json
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -57,6 +59,7 @@ class CommandLineTest(unittest.TestCase):
         code, first = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"])
         self.assertEqual((code, first["status"], len(first["list"]), len(first["not_listed"])), (0, "OK", 3, 1))
         self.assertIn("方案由本地模拟执行端返回，不是模型或专家的创作", first["notices"])
+        self.assertEqual(first["delivery"], "D-87adbcd34e54af92", "编号由 I2 合入版算出。改了提示或字段，旧清单就会换编号")
         code, deep = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"], "--level", "L3", "--direction", "reading", "--top", "1")
         self.assertEqual((code, [d["direction"] for d in deep["directions"]], len(deep["list"])), (0, ["opening"], 1))
         code, limited = self.studio("deliver", "--run", "c1", "--total", "2", "--seed", "3")
@@ -66,6 +69,47 @@ class CommandLineTest(unittest.TestCase):
         code, saved = self.studio("query", "--run", "c1", "--record", f"delivery/{first['delivery']}")
         self.assertEqual((code, saved["content"]["list"]), (0, first["list"]))
         self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
+
+    def test_choose_from_pictures_on_a_local_page(self):
+        """I3.2：画好示意图，出预览图，交判断，打开网页选定，关掉再查还在。与 README 的步骤相同。"""
+        case, shelf = CASES / "visual-boundary", self.home.parent / "drawn"
+        subprocess.run([sys.executable, "-I", "-B", str(case / "draw.py"), str(shelf)], check=True, capture_output=True, timeout=30)
+        code, done = self.studio(
+            "--replies", str(case / "replies.json"), "--pictures", str(shelf / "pictures.json"), "run", "--run", "v1",
+            "--commission", str(shelf / "commission.json"), "--matrix", str(case / "matrix.json"), "--grant", str(case / "grant.json"))
+        self.assertEqual((code, done["complete"], done["balance"]["images"]), (0, True, 3))
+        code, listed = self.studio("deliver", "--run", "v1", "--reviews", str(case / "reviews.json"))
+        self.assertEqual((code, listed["receipt"], listed["unused_answers"]), (0, {"listed": 3, "delivered": 3, "short": []}, []))
+        page = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(self.home), "desk", "--run", "v1", "--rehearse"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            url = page.stderr.readline().rsplit("：", 1)[1].strip()
+            with urllib.request.urlopen(url + "state", timeout=20) as answer:
+                state = json.load(answer)
+            mine = state["listed"][0]
+            body = json.dumps({"delivery": state["delivery"], "candidate": mine, "chosen": True}).encode()
+            urllib.request.urlopen(urllib.request.Request(url + "choose", body, {"Content-Type": "application/json"}), timeout=20).close()
+        finally:
+            page.send_signal(signal.SIGINT)
+            left, _ = page.communicate(timeout=20)
+        self.assertEqual((page.returncode, json.loads(left)["status"]), (0, "OK"))
+        self.assertEqual(self.studio("deliver", "--run", "v1", "--top", "1")[1]["choices"], [], "演练不算正式选定")
+        code, again = self.studio("deliver", "--run", "v1", "--top", "1", "--rehearse")
+        self.assertEqual([(item["candidate"], item["recheck"]) for item in again["choices"]], [(mine, False)])
+        self.assertEqual(again["delivery"] != listed["delivery"], True)
+
+    def test_mistakes_with_pictures_are_answered_plainly(self):
+        case, shelf = CASES / "visual-boundary", self.home.parent / "drawn"
+        rest = ["--matrix", str(case / "matrix.json"), "--grant", str(case / "grant.json")]
+        code, lost = self.studio("run", "--run", "v1", "--commission", str(case / "commission.json"), *rest)
+        self.assertEqual((code, lost["status"]), (1, "INVALID_INPUT"))
+        self.assertIn("读不到图片 商品:衬衫与毛衣", lost["reasons"][0])
+        self.studio("run", "--run", "t1", *self.inputs("two-chances"))
+        code, plain = self.studio("desk", "--run", "t1")
+        self.assertEqual((code, plain["status"]), (1, "UNSUPPORTED"))
+        code, wrong = self.studio("raise", "--run", "t1", "--id", "a", "--add", "images=很多", "--basis", "不够")
+        self.assertEqual((code, wrong["status"]), (1, "INVALID_INPUT"))
 
     def test_interrupted_run_is_recovered_by_run_id(self):
         """一次只执行一笔，进程中断时另一笔不会正在途中。途中被中断的另有回归，恢复后如实记为失败。"""
@@ -160,6 +204,9 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(wrong[1]["reasons"], ["Grant 应为键值对象"])
         inside = self.home / "repo"
         (inside / ".git").mkdir(parents=True)
+        self.assertEqual(self.studio("query", "--run", "t1", home=inside / "data")[1]["status"], "NOT_FOUND", "空的 .git 目录不是仓库")
+        (inside / "data").rmdir() if (inside / "data").exists() else None
+        (inside / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         code, refused = self.studio("query", "--run", "t1", home=inside / "data")
         self.assertEqual((code, refused["status"]), (1, "INVALID_INPUT"))
         self.assertFalse((inside / "data").exists())

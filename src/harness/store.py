@@ -160,6 +160,12 @@ def event(db, run_id: str, request_id: str | None, kind: str, body, at: float) -
     )
 
 
+def in_repository(*places: Path) -> bool:
+    """目录是否在代码仓库内。认法与 git 相同，空的 .git 目录不算。"""
+    marks = {folder / ".git" for place in places for folder in (place, *place.parents)}
+    return any(mark.is_file() or (mark / "HEAD").is_file() for mark in marks)
+
+
 def owner_project(home: Path, operator: str, run_id: str) -> str | None:
     """按运行 ID 找到该操作者自己的运行所属项目，供只凭运行 ID 查询和恢复。"""
     path = Path(home) / "harness.sqlite3"

@@ -3,14 +3,84 @@
 from __future__ import annotations
 
 import cie
-from contracts.codec import digest, dump
-from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Progress, SearchStart
+from contracts.codec import digest, dump, parse
+from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
 
 # Harness 的请求状态 → 搜索看到的进展。
 STATES = {
     "reserved": "unsent", "not_accepted": "unsent", "sent": "unclear", "unknown": "unclear", "unresolved": "unclear",
     "partial": "incomplete", "failed": "failed", "received": "returned", "cancelled": "stopped", "abandoned": "abandoned",
 }
+
+
+def joined(*texts: str | None) -> str | None:
+    """几处写下的问题合成一句，重复的只留一次。"""
+    parts = (part.strip() for text in texts if text for part in text.strip().rstrip("。").split("；"))
+    return "；".join(dict.fromkeys(part for part in parts if part)) or None
+
+
+class Places:
+    """图位：每一版方案的每个视图现在是什么情况。补图、重出、看图提问、缺口、CEA 和选定都只从这里取。
+
+    用哪张图、来自哪一版、能否打开，由 Harness 给出。还有哪些问题没有复验、再出要接续哪一笔，在这里算。
+    问题记在“哪一版看哪张图”上（looks），图以出它的请求为准，同案别的图换了不受影响。
+    这一版没有看过的图，沿用上一版对它的结论。都没有看过，就是出图时要求改正的问题（asked）。
+    """
+
+    def __init__(self, previews, positions, revisions: dict, candidates, looks: dict, asked):
+        self.now = {(item["candidate"], item["view"]): item for item in previews}
+        self.rows = {place["position"]: place["requests"] for place in positions if place["use"] == "preview"}
+        self.kept = {(name, view): image["request_id"] for name, item in revisions.items() for view, image in item["previews"].items()}
+        self.parents = {item.id: item.parent for item in candidates}
+        self.looks, self.asked = looks, asked
+
+    def pictures(self) -> tuple[Preview, ...]:
+        return tuple(
+            parse(Preview, {**item, "issue": self._before(name, item["request_id"]), "flaw": self.unsettled(name, item["request_id"])})
+            for (name, _), item in self.now.items())
+
+    def usable(self) -> list[Preview]:
+        return [item for item in self.pictures() if not item.lost]
+
+    def _before(self, name: str, request_id: str) -> str | None:
+        """这一版看这张图之前就要复验的问题。"""
+        parent = self.parents.get(name)
+        return self.unsettled(parent, request_id) if parent else self.asked(request_id)
+
+    def unsettled(self, name: str, request_id: str) -> str | None:
+        """这一版在这张图上还没有复验的问题。看过之后上一版又记下新问题的，要再看一次。"""
+        before, look = self._before(name, request_id), self.looks.get(f"{name}/{request_id}")
+        return look["flaw"] if look and look["issue"] == before else joined(before, look and look["flaw"])
+
+    def learn(self, features) -> bool:
+        """记下这次看图的结论，有变化返回真。"""
+        asked = {(item.candidate, item.view): item for item in self.pictures()}
+        found = {
+            f"{item.candidate}/{asked[item.candidate, seen.view].request_id}": {"issue": asked[item.candidate, seen.view].issue, "flaw": seen.flaw}
+            for item in features for seen in item.evidence}
+        changed = any(self.looks.get(key) != look for key, look in found.items())
+        self.looks = {**self.looks, **found}
+        return changed
+
+    def chain(self, name: str, view: str) -> list[str]:
+        """这个图位先后用过的请求，从沿用的那一笔开始。再出这一张须接续最后一笔。"""
+        kept = [self.kept[name, view]] if (name, view) in self.kept else []
+        return kept + [row["request_id"] for row in self.rows.get(f"{name}/{view}", ())]
+
+    def sharing(self, owner: str, request_id: str) -> list[str]:
+        """除了 owner，还有哪几版正在用这一笔出的图。"""
+        return sorted(name for (name, _), item in self.now.items() if item["request_id"] == request_id and name != owner)
+
+    def wanted(self, name: str, view: str, request_id: str, issue: str | None) -> str | None:
+        """接续这一笔重出时要改正的全部问题。这一笔没有得到图的，它和它之前那张图的问题都还在。"""
+        made = {row["request_id"] for rows in self.rows.values() for row in rows
+                if row["visibility"] != "mismatch" and (row["result"] or {}).get("complete")}
+        found, chain = [issue], self.chain(name, view)
+        for known in reversed(chain[:chain.index(request_id) + 1]):
+            found.insert(0, self.unsettled(name, known))
+            if known in made:
+                break
+        return joined(*found)
 
 
 def progress(plan, pool: dict, barred) -> list[Progress]:
@@ -40,12 +110,12 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
     return result
 
 
-def follow(plan, matrix, places, features, verdicts) -> AdvanceResult:
+def follow(plan, matrix, places, features, verdicts, gaps=()) -> AdvanceResult:
     """从计划开始逐个收下事件，得到当前搜索状态和建议。"""
     result = cie.advance(None, Event(start=SearchStart(plan, matrix)))
     events = [
         *(Event(progress=item) for item in places), *(Event(feature=item) for item in features),
-        *(Event(verdict=item) for item in verdicts),
+        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps),
     ]
     for event in events:
         if result.status == "OK":
@@ -62,15 +132,28 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
         "observed": feature and {
             "response": feature.response, "effects": {key: dump(trait) for key, trait in feature.traits.items()},
             "basis": feature.basis, "by": feature.by, "stand_in": feature.stand_in,
+            **({"viewing": feature.viewing} if feature.viewing else {}), **({"model": feature.model} if feature.model else {}),
         },
         "verdict": verdict and {key: value for key, value in dump(verdict).items() if key not in ("candidate", "premise")},
     }
 
 
-def arrange(delivery: DeliveryList, views: dict[str, dict]) -> dict:
-    """清单、各方向归属，以及每个未展示候选的原因。每个候选恰好出现在 list 或 not_listed 之一。"""
+def waiting(matrix, gaps) -> dict[str, list[str]]:
+    """候选 → 还缺哪些图、哪些图有问题。"""
+    labels, found = {view.id: view.label or view.id for view in matrix.views}, {}
+    for gap in gaps:
+        lines = found.setdefault(gap.candidate, [])
+        if gap.lost or not gap.flaw:
+            lines.append(f"待补图：{labels[gap.view]}图的原件打不开" if gap.lost else f"待补图：缺{labels[gap.view]}图")
+        if gap.flaw:
+            lines.append(f"待复验：{labels[gap.view]}图有问题，{gap.flaw}")
+    return found
+
+
+def arrange(delivery: DeliveryList, views: dict[str, dict], lacking: dict[str, list[str]]) -> dict:
+    """清单、各方向归属，以及每个未展示候选的原因。每个候选恰好出现在 list 或 not_listed 之一。lacking 是还在等图的候选。"""
     shown = {entry.candidate for entry in delivery.entries}
-    why: dict[str, list[str]] = {}
+    why: dict[str, list[str]] = {name: list(lines) for name, lines in lacking.items()}
     for direction in delivery.directions:
         for item in direction.held:
             why.setdefault(item.candidate, []).append(f"{direction.direction}：{item.reason}")
@@ -84,14 +167,22 @@ def arrange(delivery: DeliveryList, views: dict[str, dict]) -> dict:
     }
 
 
-def notices(features, judgments, places) -> list[str]:
-    """使用者必须知道的限制：证据只有文字、判断含替代数据、还有没收齐的位置。"""
+def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
+    """使用者必须知道的限制：证据只有文字、判断含替代数据或出自模型、还有没收齐的位置和图。"""
     lines = []
     if any(trait.level == "claimed" and trait.text for item in features for trait in item.traits.values()):
-        lines.append("凭画面才能确证的作用目前只有文字主张，没有看图核实")
+        lines.append(("有的作用" if pictures else "凭画面才能确证的作用") + "目前只有文字主张，没有看图核实")
     stand_in = sum(item.stand_in for item in judgments)
     if stand_in:
         lines.append(f"{len(judgments)} 条判断中有 {stand_in} 条是替代数据，不代表专业质量")
+    model = sum(bool(getattr(item, "model", None)) for item in judgments)
+    if model:
+        lines.append(f"{len(judgments)} 条判断中有 {model} 条是模型判断，未经校准，不代表专业质量")
+    unseen = sum(item.visibility != "confirmed" for item in pictures)
+    if unseen:
+        lines.append(f"有 {unseen} 张图不能证明出图前收到了全部文字和商品原图")
+    if gaps:
+        lines.append(f"还缺 {len(gaps)} 张合格的图，涉及的方案待核，见 actions")
     missing = sum(place.state != "returned" for place in places)
     if missing:
         lines.append(f"还有 {missing} 个位置没有收齐，见 actions")

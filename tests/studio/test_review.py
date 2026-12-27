@@ -96,7 +96,7 @@ class TwoBranchesTest(ReviewCase):
         self.assertIn("缺少字段：stand_in", self.studio().deliver("r1", None, unmarked)["reasons"][0])
 
     def test_r1_text_list_sends_no_picture_request(self):
-        """R1：没有指定看图选稿，交文字清单，不发任何新请求。预览和制作用途照旧拒绝。"""
+        """R1：普通文字任务交文字清单，不发任何新请求。授权没写预览就不能出图，制作用途一律拒绝。"""
         studio = self.begin()
         before = self.texts()
         studio.deliver("r1", None, self.reviews)
@@ -106,8 +106,8 @@ class TwoBranchesTest(ReviewCase):
         requests = [r["request_id"] for p in view["positions"] for r in p["requests"]]
         tasks = [studio.query("r1", request)["request"]["task"] for request in requests]
         self.assertEqual({item["use"] for item in tasks}, {"ideation"})
-        for use in ("preview", "production"):
-            self.assertEqual(studio.harness.submit({**tasks[0], "use": use})["status"], "UNSUPPORTED")
+        for use, status in (("preview", "DENIED"), ("production", "UNSUPPORTED")):
+            self.assertEqual(studio.harness.submit({**tasks[0], "use": use})["status"], status)
         self.assertEqual((self.texts(), view["balance"]), (before, studio.harness.query("r1")["balance"]))
 
     def test_undelivered_branch_is_repaired_not_judged(self):

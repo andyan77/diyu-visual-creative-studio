@@ -1,0 +1,17 @@
+{
+  "schema": "commission/1",
+  "id": "visual-boundary",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "用同一件长衬衫和同一件短毛衣，给出几种整身分界或袖口节奏明显不同的穿法，供看图选稿。",
+  "facts": [
+    {"id": "shirt", "text": "衬衫为蓝色长款，门襟有六粒深色扣子"},
+    {"id": "sweater", "text": "毛衣为灰色短款"}
+  ],
+  "fixed": [{"id": "goods", "text": "两件商品的款式、颜色和扣子数量不变"}],
+  "open": ["穿着层次", "露出位置"],
+  "opportunities": 3,
+  "images": [{"source": "商品:衬衫与毛衣", "version": "1", "role": "product", "path": "product.png"}],
+  "shown": ["商品:衬衫与毛衣"]
+}

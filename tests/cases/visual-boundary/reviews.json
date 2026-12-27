@@ -1,0 +1,154 @@
+{
+  "schema": "reviews/1",
+  "viewings": [
+    {
+      "by": "独立观察者",
+      "goods": "灰毛衣，下沿露出蓝衬衫",
+      "question_id": "Q-219f7645178066db",
+      "seen": {
+        "cuff_exposure": "左侧露出很长，右侧很短",
+        "layer_boundary": "分界在腰部"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "灰毛衣，下沿露出蓝衬衫",
+      "question_id": "Q-26435dd97700cfc5",
+      "seen": {
+        "cuff_exposure": "左侧露出较长，右侧较短",
+        "layer_boundary": "分界在腰部"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "蓝衬衫，六粒深色扣",
+      "question_id": "Q-68ef543f50d409af",
+      "seen": {
+        "layer_boundary": "分界在衬衫下摆"
+      },
+      "stand_in": true
+    }
+  ],
+  "observations": [
+    {
+      "basis": "看图",
+      "by": "搭配主责",
+      "effects": {
+        "cuff_exposure": "uneven",
+        "layer_boundary": "waist_line"
+      },
+      "question_id": "Q-1a669e6bc88011f9",
+      "response": "full",
+      "stand_in": true,
+      "temporary": []
+    },
+    {
+      "basis": "看图",
+      "by": "搭配主责",
+      "effects": {
+        "cuff_exposure": "uneven",
+        "layer_boundary": "waist_line"
+      },
+      "question_id": "Q-827b1c18b4c65fa6",
+      "response": "full",
+      "stand_in": true,
+      "temporary": []
+    },
+    {
+      "basis": "看图",
+      "by": "搭配主责",
+      "effects": {
+        "cuff_exposure": "unknown",
+        "layer_boundary": "hem_line"
+      },
+      "question_id": "Q-e334f7ced92c8d3f",
+      "response": "full",
+      "stand_in": true,
+      "temporary": []
+    }
+  ],
+  "appraisals": [
+    {
+      "basis": "关系成立，商品无误",
+      "by": "搭配主责",
+      "develop": null,
+      "question_id": "Q-0bb7c7684aa39539",
+      "stand_in": true,
+      "verdict": "qualified"
+    },
+    {
+      "basis": "关系成立，商品无误",
+      "by": "搭配主责",
+      "develop": null,
+      "question_id": "Q-142c1be544c01a50",
+      "stand_in": true,
+      "verdict": "qualified"
+    },
+    {
+      "basis": "关系成立，商品无误",
+      "by": "搭配主责",
+      "develop": null,
+      "question_id": "Q-ae05d355536bea43",
+      "stand_in": true,
+      "verdict": "qualified"
+    }
+  ],
+  "interchanges": [
+    {
+      "answer": "confirmed",
+      "basis": "看图比较",
+      "by": "搭配主责",
+      "question_id": "Q-79b97ac7ab042c50",
+      "stand_in": true
+    },
+    {
+      "answer": "rejected",
+      "basis": "看图比较",
+      "by": "搭配主责",
+      "question_id": "Q-82af5898110f4dfa",
+      "stand_in": true
+    }
+  ],
+  "rankings": [
+    {
+      "by": "搭配主责",
+      "order": [
+        [
+          "C-e8705cfc16611a48"
+        ],
+        [
+          "C-0d9b250b30b800e7"
+        ],
+        [
+          "C-46d6f4f2324b8e04"
+        ]
+      ],
+      "question_id": "Q-5c036d98f0bc117b",
+      "reasons": {
+        "C-0d9b250b30b800e7": "左袖翻出两折更清楚",
+        "C-46d6f4f2324b8e04": "一侧袖口外翻更清楚",
+        "C-e8705cfc16611a48": "衬衫作为外露主层更清楚"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "搭配主责",
+      "order": [
+        [
+          "C-0d9b250b30b800e7"
+        ],
+        [
+          "C-46d6f4f2324b8e04"
+        ]
+      ],
+      "question_id": "Q-7690d1da12631ba5",
+      "reasons": {
+        "C-0d9b250b30b800e7": "左袖翻出两折更清楚",
+        "C-46d6f4f2324b8e04": "一侧袖口外翻更清楚"
+      },
+      "stand_in": true
+    }
+  ]
+}

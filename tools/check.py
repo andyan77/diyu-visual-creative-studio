@@ -75,7 +75,7 @@ def build() -> dict[str, str]:
     for package in ALLOWED:
         target = BUILD / f"{package}.zip"
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted((SRC / package).rglob("*.py")):
+            for path in sorted(p for p in (SRC / package).rglob("*") if p.suffix in (".py", ".html")):
                 info = zipfile.ZipInfo(path.relative_to(SRC).as_posix(), (2026, 1, 1, 0, 0, 0))
                 archive.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED)
         digests[package] = hashlib.sha256(target.read_bytes()).hexdigest()

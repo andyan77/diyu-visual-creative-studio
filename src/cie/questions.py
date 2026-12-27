@@ -9,20 +9,20 @@ from contracts.codec import ContractError, digest
 from contracts.search import Question, SearchSpec
 
 
-def question(kind: str, subject: str, text: str, spec: SearchSpec, *contents) -> Question:
-    """ID 由问题种类、对象和材料算出。委托和材料不变就是同一个问题，换运行也不必再问。"""
+def question(kind: str, subject: str, text: str, spec: SearchSpec, *contents, by: str | None = None) -> Question:
+    """ID 由问题种类、对象和材料算出。委托和材料不变就是同一个问题，换运行也不必再问。by 缺省为主责。"""
     materials = (spec.commission_ref, *(item if isinstance(item, str) else digest(item) for item in contents))
-    return Question("Q-" + digest([kind, subject, materials])[:16], kind, subject, text, spec.lead, materials)
+    return Question("Q-" + digest([kind, subject, materials])[:16], kind, subject, text, by or spec.lead, materials)
 
 
 class Answers:
-    """按问题取判断。只认主责的，取不到就记入 needs，用到的记入 used。"""
+    """按问题取判断。只认 by 作出的，取不到就记入 needs，用到的记入 used。by 为空时由调用方核对是谁作出的。"""
 
-    def __init__(self, spec: SearchSpec, *groups):
+    def __init__(self, by: str | None, answers):
         self.known, self._needs, self._used = {}, {}, {}
-        for item in (item for group in groups for item in group):
-            if item.by != spec.lead:
-                raise ContractError(f"判断 {item.question_id} 应由主责 {spec.lead} 作出，实际是 {item.by}")
+        for item in answers:
+            if by and item.by != by:
+                raise ContractError(f"判断 {item.question_id} 应由{by}作出，实际是 {item.by}")
             if self.known.setdefault(item.question_id, item) != item:
                 raise ContractError(f"问题 {item.question_id} 给了两份不同的判断")
 

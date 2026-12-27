@@ -1,0 +1,12 @@
+{
+  "schema": "grant/1",
+  "id": "visual-boundary-1",
+  "operator": "local-user",
+  "project": "demo",
+  "uses": ["ideation", "preview", "review"],
+  "limits": {"calls": 40, "images": 8},
+  "concurrency": 3,
+  "request_timeout_s": 10,
+  "reconcile_s": 60,
+  "valid_s": 86400
+}

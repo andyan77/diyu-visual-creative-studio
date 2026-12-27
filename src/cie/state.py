@@ -13,7 +13,7 @@ from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Progress, SearchStart, SearchState,
+    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Gap, Progress, SearchStart, SearchState,
 )
 
 ORDER = ("pause", "repair", "stop", "exploit", "explore", "keep")
@@ -24,7 +24,7 @@ TRIED = ("full", "partial")
 def advance(state, event) -> AdvanceResult:
     """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。
 
-    合格判断只在它依据的就是当前特征时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
+    合格判断只在它依据的就是当前特征、且不缺图时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
     依据相同的几份判断，以及同一候选的几份特征，都以最后送达的为准，由调用方保证次序。
     """
     event = parse(Event, event)
@@ -68,18 +68,28 @@ def _update(state: SearchState, event: Event) -> SearchState:
         return replace(
             state, progress=progress, features={k: v for k, v in state.features.items() if k in current},
             verdicts={k: v for k, v in state.verdicts.items() if k in current},
+            gaps={k: v for k, v in state.gaps.items() if v.candidate in current},
         )
-    item = event.feature or event.verdict
+    item = event.feature or event.verdict or event.gap
     if not any(item.candidate in place.candidates for place in state.progress.values()):
         raise ContractError(f"候选 {item.candidate} 没有对应的返回")
+    if event.gap:
+        # 缺图或图有问题时没有资格判断可言，补齐并重新看过之前也不再采用。
+        return replace(
+            state, gaps={**state.gaps, f"{item.candidate}/{item.view}": item},
+            verdicts={k: v for k, v in state.verdicts.items() if k != item.candidate})
     if event.verdict:
-        if not fits(item, state.features.get(item.candidate)):
+        waiting = any(gap.candidate == item.candidate for gap in state.gaps.values())
+        if waiting or not fits(item, state.features.get(item.candidate)):
             return state
         return replace(state, verdicts={**state.verdicts, item.candidate: item})
     if set(item.traits) != set(state.effects):
         raise ContractError(f"候选 {item.candidate} 的特征没有恰好覆盖全部关键关系")
     features = {**state.features, item.candidate: item}
-    return replace(state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))})
+    # 重新看过图，原先缺的图和图上的问题都以这次为准。还有问题的，随后再送一次。
+    return replace(
+        state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))},
+        gaps={k: v for k, v in state.gaps.items() if v.candidate != item.candidate})
 
 
 def _responses(state: SearchState) -> dict[str, str]:
@@ -173,6 +183,9 @@ def _actions(state: SearchState, responses, cells, aligned):
             finished = False
             yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
 
+    for key, item in sorted(state.gaps.items()):
+        finished = False
+        yield _fill(key, item)
     placed = {name for place in state.progress.values() for name in place.candidates}
     for name in sorted(placed):
         item, verdict = state.features.get(name), state.verdicts.get(name)
@@ -184,10 +197,10 @@ def _actions(state: SearchState, responses, cells, aligned):
                 what = "、".join(unclear) or "对任务的响应"
                 yield Action("keep", name, f"{what}看不清或没有核实送达，先查原件。核清之前不作依赖它的合并或改派", "evidence", (name,))
         if verdict and verdict.verdict == "pending":
-            yield Action("keep", name, f"关键依据不足，暂列待核：{verdict.basis}", "evidence", (name,))
+            yield Action("keep", name, f"关键依据不足，暂列待核：{_clause(verdict.basis)}", "evidence", (name,))
         if verdict and verdict.develop:
             gap = None if verdict.verdict == "qualified" else "quality"
-            yield Action("exploit", name, f"值得深化，还缺：{verdict.develop}。须另有获准的深化机会，本次不自动执行", gap, (name,))
+            yield Action("exploit", name, f"值得深化，还缺：{_clause(verdict.develop)}。须另有获准的深化机会，本次不自动执行", gap, (name,))
         elif verdict and verdict.verdict == "rejected":
             yield Action("keep", name, f"未达底线，原件保留，不因此换题：{verdict.basis}", "quality", (name,))
 
@@ -207,3 +220,26 @@ def _actions(state: SearchState, responses, cells, aligned):
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
                 rest += "，其中有的只有文字主张，没有都确证"
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")
+
+
+def _clause(text: str) -> str:
+    """判断者写的话接进句子中间，去掉末尾的句号。"""
+    return text.rstrip("。")
+
+
+def _fill(key: str, item: Gap) -> Action:
+    """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。"""
+    before = f"以{f' {item.request_id} ' if item.request_id else '原请求'}为前序"
+    issue = item.flaw and f"图有问题：{_clause(item.flaw)}"
+    if item.unseen:
+        return Action("keep", key, f"{issue}。这个问题还没有复验，先看现在的这组图，仍有问题再{before}重出", "evidence", (item.candidate,))
+    fact = "。".join(filter(None, [item.lost and "图的原件打不开，保留待核", issue])) or "缺必要的图，保留待核，不凭文字淘汰"
+    if item.barred:
+        return Action("pause", key, f"{fact}。执行保障现在不放行，先不出图。{item.barred}", "evidence", (item.candidate,))
+    if item.lost:
+        advice = f"不会自动重画。先恢复原件，或{before}重出这一张"
+    elif item.flaw:
+        advice = f"{before}重出这一张，并复验原来的问题"
+    else:
+        advice = f"{before}再执行，只补这一张" if item.request_id else "只补这一张"
+    return Action("repair", key, f"{fact}。{advice}", "evidence", (item.candidate,))
