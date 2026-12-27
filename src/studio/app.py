@@ -1,4 +1,4 @@
-"""应用入口指挥循环：保存输入 → CIE 规划 → 保存计划 → 表达并提交 Harness → 汇总。
+"""应用入口指挥循环：保存输入 → CIE 规划 → 保存计划 → 表达并提交 Harness → 需要看图的补齐必要预览 → 汇总。
 取回结果后：候选入档 → CIE 认作用、比较、更新状态 → 取得主责判断 → CIE 组织清单 → 保存快照。
 
 每一步都先落盘再往下走，所以中断后只凭运行 ID 就能从已保存的位置继续。
@@ -13,18 +13,21 @@ import cie
 from contracts.codec import ContractError, digest, dump, parse
 from contracts.execution import ExecutionTask, Grant, ReturnContract, SearchSource
 from contracts.review import (
-    Appraisal, CandidateVersion, DeliveryPolicy, Interchange, Observation, Ranking, Reviews,
+    Appraisal, CandidateVersion, Choice, Confirmation, DeliveryPolicy, Interchange, Observation, Preview, Ranking, Reviews, Viewing,
 )
 from contracts.search import Commission, Judgment, Matrix, PlanResult, SearchSpec, TaskPlan
 from harness import Harness, Refused
 from studio import review
-from studio.express import FIELDS, express, statements
+from studio.express import FIELDS, ISSUE, express, picture, segments, statements
 from studio.intake import freeze
+from studio.judge import ModelJudge
+from studio.receive import Receiver, cea_id, dossier
 
 # 问题种类 → 判断的记录种类和类型。
 ANSWERS = {
     "shared_limit": ("judgment", Judgment), "observation": ("observation", Observation),
     "appraisal": ("appraisal", Appraisal), "interchange": ("interchange", Interchange), "ranking": ("ranking", Ranking),
+    "viewing": ("viewing", Viewing), "merge": ("merge", Confirmation),
 }
 KIND_OF = {cls: kind for kind, cls in ANSWERS.values()}
 
@@ -47,14 +50,17 @@ def by_question(answers) -> dict:
 class Studio:
     """ask 是可选的主动询问方式，接收 Question，返回对应的判断。同一问题只会调用一次。
 
-    notices 是接入方已知、须写进每份清单的限制，例如执行端是模拟的。
+    notices 是接入方已知、须写进每份清单的限制。写成“执行端名称 → 限制”时，只在这次运行实际用到该执行端时写入。
     """
 
     def __init__(self, harness: Harness, ask=None, express=express, notices=()):
-        self.harness, self.ask, self.express, self.notices = harness, ask, express, tuple(notices)
+        self.harness, self.ask, self.express, self.notices = harness, ask, express, notices
 
-    def run(self, run_id: str, commission, matrix, grant, judgments=(), dispatch: bool = True) -> dict:
-        """从委托和矩阵走到取回结果。相同输入重复执行只会续上，不会重发。"""
+    def run(self, run_id: str, commission, matrix, grant, judgments=(), dispatch: bool = True, paths=None) -> dict:
+        """从委托和矩阵走到取回结果，矩阵声明了视图的连同必要预览图。相同输入重复执行只会续上，不会重发。
+
+        paths 是委托中各图片来源在本机的路径，首次运行时须给出。
+        """
         def work():
             asked, rules = parse(Commission, commission), parse(Matrix, matrix)
             if asked.project != self.harness.project:
@@ -63,20 +69,21 @@ class Studio:
             answers = parse(tuple[Judgment, ...], judgments, "判断")
             with self.harness.lead(run_id, inputs["grant"].request_timeout_s):
                 self.harness.open_run(run_id, "search", grant, inputs)
+                self._admit(run_id, asked.images, paths or {})
                 return self._advance(run_id, answers, dispatch)
         return self._guard(run_id, work)
 
-    def deliver(self, run_id: str, policy=None, reviews=None) -> dict:
+    def deliver(self, run_id: str, policy=None, reviews=None, judge: bool = False) -> dict:
         """从已取回的方案走到候选清单，不触发任何生成。缺主责判断时返回要问的问题。
 
-        判断可以更正，更正后重新组织，旧判断和旧清单都保留。
+        判断可以更正，更正后重新组织，旧判断和旧清单都保留。judge 为真时，缺的判断交给执行端的模型作，会消耗授权里的调用次数。
         """
         def work():
             wanted = parse(DeliveryPolicy, {} if policy is None else policy)
             given = parse(Reviews, {"schema": "reviews/1"} if reviews is None else reviews)
-            supplied = [*given.observations, *given.appraisals, *given.interchanges, *given.rankings]
+            supplied = [*given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings]
             with self.harness.lead(run_id):
-                return self._deliver(run_id, wanted, by_question(supplied))
+                return self._deliver(run_id, wanted, by_question(supplied), judge)
         return self._guard(run_id, work)
 
     def query(self, run_id: str, request_id: str | None = None, record: str | None = None) -> dict:
@@ -94,11 +101,16 @@ class Studio:
                 return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused)
         return self._guard(run_id, work)
 
-    def redo(self, run_id: str, request_id: str, reason: str) -> dict:
-        """以 request_id 为前序再执行：补缺项、修正组包或用户要求重出。"""
+    def redo(self, run_id: str, request_id: str, reason: str, issue: str | None = None) -> dict:
+        """以 request_id 为前序再执行：补缺项、修正组包或用户要求重出。
+
+        重出预览图须带着原来的问题，供新图复验。issue 不写时取看图时记下的问题。
+        """
         def work():
             task = self.harness.follow_up(run_id, request_id, reason)
-            if reason == "packaging_error":
+            if task.use == "preview" and reason != "fill_gap":
+                task = self._redraw(run_id, task, request_id, reason, issue)
+            elif task.use == "ideation" and reason == "packaging_error":
                 spec, matrix, plan, plan_ref = self._saved(run_id)
                 row = next(r for r in plan.rows if r.opportunity == task.source.opportunity)
                 task = self._task(run_id, spec, matrix, plan, plan_ref, row, task.slot)
@@ -111,6 +123,53 @@ class Studio:
             accepted(self.harness.revoke(run_id, by, basis, request_id))
             return self._report(run_id, [])
         return self._guard(run_id, work)
+
+    def raise_limits(self, run_id: str, key: str, add: dict[str, int], by: str, basis: str) -> dict:
+        return self._guard(run_id, lambda: accepted(self.harness.raise_limits(run_id, key, add, by, basis)))
+
+    def revise(self, run_id: str, revision) -> dict:
+        """收下主责改出的新版。沿用的图不重出，其余必要视图由 resume 补齐。"""
+        def work():
+            spec, *_ = self._saved(run_id)
+            if revision["by"] != spec.lead:
+                raise Refused("DENIED", f"改版须由主责 {spec.lead} 作出")
+            return accepted(self.harness.revise(run_id, revision))
+        return self._guard(run_id, work)
+
+    def confirm(self, run_id: str, question_id: str, answer: str, stand_in: bool = False) -> dict:
+        """收下用户对一组合并的看图决定。只应由用户本人的操作触发，演练时须写明 stand_in。"""
+        def work():
+            asked = self.harness.recorded(run_id, "question").get(question_id)
+            if not asked or asked["kind"] != "merge":
+                raise Refused("NOT_FOUND", f"没有等用户确认的问题 {question_id}")
+            given = parse(Confirmation, {"question_id": question_id, "answer": answer, "by": self.harness.operator, "stand_in": stand_in})
+            self.harness.record(run_id, "merge", question_id, given, revise=True)
+            return {"status": "OK", "run_id": run_id, "confirmation": dump(given)}
+        return self._guard(run_id, work)
+
+    def choose(self, run_id: str, delivery: str, candidate: str, chosen: bool = True, stand_in: bool = False) -> dict:
+        """用户从某份清单里选定或撤回一版。没有交齐或不合格的不能选。选定不等于批准制作。"""
+        def work():
+            content = self.harness.recorded(run_id, "delivery").get(delivery)
+            item = content and next((i for i in (*content["list"], *content["not_listed"]) if i["id"] == candidate), None)
+            if not item or "cea" not in item:
+                raise Refused("NOT_FOUND", f"清单 {delivery} 里没有可选的 {candidate}")
+            problems = Receiver(self.harness, run_id).problems(item)
+            standing = self._standing(run_id).get(candidate)
+            if chosen and (problems or not standing or (item["verdict"] or {}).get("verdict") != "qualified"):
+                raise Refused("CONFLICT", f"{candidate} 现在不能选定：{'；'.join(problems) or '没有合格判断，或依据已经变了'}")
+            old = self.harness.recorded(run_id, "choice").get(candidate)
+            found = Choice(candidate, delivery, item["cea"], item["images"], standing or (old or {}).get("standing") or "无",
+                           chosen, self.harness.operator, stand_in)
+            self.harness.record(run_id, "choice", candidate, found, revise=True)
+            return {"status": "OK", "run_id": run_id, "choices": self.choices(run_id)}
+        return self._guard(run_id, work)
+
+    def choices(self, run_id: str) -> list[dict]:
+        """目前选定的各版。recheck 表示选定之后依据变了，复核之前不能往下传。"""
+        found = [item for item in self.harness.recorded(run_id, "choice").values() if item["chosen"]]
+        standing = self._standing(run_id) if found else {}
+        return [{**item, "recheck": standing.get(item["candidate"]) != item["standing"]} for item in found]
 
     # ---- 循环内部 ----
 
@@ -133,7 +192,7 @@ class Studio:
             saved = self.harness.recorded(run_id, "judgment")
             if any(saved.get(item.question_id) != dump(item) for item in judgments):
                 raise Refused("CONFLICT", "计划已封存，不同的判断须另开运行")
-        return self._report(run_id, [*refused, *(self._dispatch(run_id) if dispatch else [])])
+        return self._report(run_id, [*refused, *([*self._dispatch(run_id), *self._draw(run_id)] if dispatch else [])])
 
     def _plan(self, run_id: str, supplied: dict[str, Judgment]) -> PlanResult:
         inputs = self.harness.recorded(run_id, "input")
@@ -150,8 +209,10 @@ class Studio:
             for q in result.needs
         ]
 
-    def _resolve(self, run_id: str, kinds, compute, supplied: dict) -> tuple:
+    def _resolve(self, run_id: str, kinds, compute, supplied: dict, judge=None) -> tuple:
         """反复计算，缺判断时取得一个再算，返回最后的结果和手上的判断。
+
+        judge 的请求身份由问题决定，重复询问不会重发，所以不限于首次登记的一方。
 
         本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案。只有首次登记问题的一方可以询问，
         “未知”照常作为答案。只保存计算实际用到并接受的判断，有误的和没用到的都不会留下。
@@ -180,13 +241,15 @@ class Studio:
             answer = supplied.get(question.id) or (known and parse(cls, known))
             if answer is None and first and self.ask:
                 answer = parse(cls, self.ask(question))
+            if answer is None and judge:
+                answer = judge(question)
             if answer is None:
                 continue
             if not isinstance(answer, cls) or answer.question_id != question.id or answer.by != question.answer_by:
-                raise Refused("INVALID_INPUT", f"判断 {question.id} 须由主责 {question.answer_by} 针对该问题作出")
+                raise Refused("INVALID_INPUT", f"判断 {question.id} 须由 {question.answer_by} 针对该问题作出")
             answers[question.id] = answer
 
-    def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict) -> dict:
+    def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict, judge: bool) -> dict:
         if not self.harness.recorded(run_id, "plan"):
             raise Refused("CONFLICT", "这次运行还没有计划，请先执行 run")
         spec, matrix, plan, _ = self._saved(run_id)
@@ -195,51 +258,157 @@ class Studio:
         if checked.status != "OK":
             return {"status": checked.status, "run_id": run_id, "reasons": list(checked.reasons)}
         pool = accepted(self.harness.candidates(run_id))
-        candidates = parse(tuple[CandidateVersion, ...], pool["candidates"], "候选")
+        candidates, pictures = parse(tuple[CandidateVersion, ...], pool["candidates"], "候选"), self._pictures(run_id, matrix)
+        model = ModelJudge(self.harness, run_id, spec, matrix, candidates, pictures) if judge else None
+
+        def pick(answers, cls):
+            return [item for item in answers if isinstance(item, cls)]
 
         def observe(answers):
-            return cie.observe(spec, matrix, plan.tasks, candidates, *(
-                [item for item in answers if isinstance(item, cls)] for cls in (Observation, Appraisal)))
+            return cie.observe(
+                spec, matrix, plan.tasks, candidates, *(pick(answers, cls) for cls in (Observation, Appraisal, Viewing)), pictures)
 
         def compute(answers):
             seen = observe(answers)
+            if model:
+                model.features = {item.candidate: item for item in seen.features}
+                model.verdicts = {item.candidate: item for item in seen.verdicts}
             if seen.status != "OK":
                 return seen
-            found = cie.deliver(spec, matrix, seen.features, seen.verdicts, *(
-                [item for item in answers if isinstance(item, cls)] for cls in (Interchange, Ranking)), policy)
+            judged = {item.candidate for item in seen.verdicts}
+            found = cie.deliver(
+                spec, matrix, [item for item in seen.features if item.candidate in judged], seen.verdicts,
+                *(pick(answers, cls) for cls in (Interchange, Ranking)), policy, pick(answers, Confirmation))
             return replace(found, used=(*seen.used, *found.used))
 
-        result, answers = self._resolve(run_id, ("observation", "appraisal", "interchange", "ranking"), compute, supplied)
+        kinds = ("viewing", "observation", "appraisal", "interchange", "ranking", "merge")
+        result, answers = self._resolve(run_id, kinds, compute, supplied, model)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
             return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
         seen, places = observe(tuple(answers.values())), review.progress(
             plan, pool, lambda task, slot: self.harness.barred(run_id, self._share(task, slot)))
-        found = review.follow(plan, matrix, places, seen.features, seen.verdicts)
+        barred = self.harness.barred(run_id, {"images": 1}, "preview") if seen.gaps else None
+        gaps = [replace(gap, barred=barred) for gap in seen.gaps]
+        found = review.follow(plan, matrix, places, seen.features, seen.verdicts, gaps)
         if found.status != "OK":
             raise ContractError(f"搜索状态与记录不一致：{found.reasons[0]}")
         tasks = {task.id: task for task in plan.tasks}
         features, verdicts = ({item.candidate: item for item in items} for items in (seen.features, seen.verdicts))
-        views = {item.id: review.candidate_view(item, places, tasks, features, verdicts) for item in candidates}
+        views, lacking = {}, review.waiting(matrix, gaps)
+        for item in candidates:
+            views[item.id] = view = review.candidate_view(item, places, tasks, features, verdicts)
+            if matrix.views:
+                mine = [found for found in pictures if found.candidate == item.id]
+                cea = dossier(spec, item, view, mine, lacking.get(item.id, ()))
+                self.harness.record(run_id, "cea", cea_id(cea), cea)
+                view |= {"images": {found.view: found.ref for found in mine}, "cea": cea_id(cea)}
         common = {
             "coverage": dump(found.coverage), "cells": dump(found.cells), "convergence": dump(found.convergence),
             "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"],
         }
         report = {
-            "status": result.status, "run_id": run_id, "complete": all(place.state == "returned" for place in places),
+            "status": result.status, "run_id": run_id, "complete": not gaps and all(place.state == "returned" for place in places),
             "unused_answers": sorted(set(supplied) - set(result.used)),
         }
         if result.status == "NEEDS":
             return {**report, "needs": self._needs(result), "candidates": list(views.values()), **common}
         used = [answers[key] for key in result.used]
         content = {
-            **review.arrange(result.delivery, views), "comparisons": dump(cie.compare(seen.features).assessments), **common,
-            "notices": [*self.notices, *review.notices(seen.features, used, places)],
+            **review.arrange(result.delivery, views, lacking), "comparisons": dump(cie.compare(seen.features).assessments), **common,
+            "notices": [*self._known_limits(pool["executors"]), *review.notices(seen.features, used, places, pictures, gaps)],
             # 问题 ID → 所依据的判断原件。更正之后，旧清单仍能查到当时的判断。
             "judgments": {item.question_id: digest(item) for item in used},
         }
         key = review.snapshot_id(content)
         self.harness.record(run_id, "delivery", key, content)
+        if matrix.views:
+            for offer in result.offers:
+                self.harness.record(run_id, "question", offer.id, offer)
+            report |= {
+                "receipt": Receiver(self.harness, run_id).check(content), "choices": self.choices(run_id),
+                "offers": [{"question_id": q.id, "direction": q.subject.partition(":")[0], "text": q.text, "members": list(q.materials[2:])}
+                           for q in result.offers]}
         return {**report, "delivery": key, **content}
+
+    def _known_limits(self, executors) -> tuple[str, ...]:
+        if isinstance(self.notices, dict):
+            return tuple(self.notices[name] for name in executors if name in self.notices)
+        return tuple(self.notices)
+
+    # ---- 预览图 ----
+
+    def _admit(self, run_id: str, images, paths: dict) -> None:
+        """登记委托里的图片，核对就是委托写明的那一份。"""
+        known = {item["ref"] for item in self.harness.recorded(run_id, "image").values()}
+        for image in images:
+            if image.ref in known:
+                continue
+            if image.source not in paths:
+                raise Refused("INVALID_INPUT", f"图片 {image.source} 还没有登记，须给出它在本机的路径")
+            found = accepted(self.harness.admit_image(run_id, paths[image.source], image.source, image.version))["image"]
+            if (found["ref"], found["media_type"]) != (image.ref, image.media_type):
+                raise Refused("INVALID_INPUT", f"图片 {image.source} 与委托写明的不是同一份文件")
+
+    def _pictures(self, run_id: str, matrix: Matrix) -> tuple[Preview, ...]:
+        if not matrix.views:
+            return ()
+        found = accepted(self.harness.previews(run_id))["previews"]
+        return tuple(parse(Preview, {**item, "issue": None if "reused" in item and item["reused"] else self._issue(
+            self.harness.query(run_id, item["request_id"])["request"]["task"])}) for item in found)
+
+    @staticmethod
+    def _issue(task: dict) -> str | None:
+        """重出这张图时写明要改正的问题。"""
+        text = next((part["text"] for part in task["segments"] if part["source"] == ISSUE), None)
+        return text and text.partition("：")[2].rpartition("\n")[0]
+
+    def _seen(self, run_id: str):
+        """只凭已保存的判断认出目前的特征、合格判断和还缺的图，不提问。"""
+        spec, matrix, plan, _ = self._saved(run_id)
+        given = [[parse(cls, body) for body in self.harness.recorded(run_id, name).values()] for name, cls in (
+            ANSWERS[kind] for kind in ("observation", "appraisal", "viewing"))]
+        found = cie.observe(spec, matrix, plan.tasks, accepted(self.harness.candidates(run_id))["candidates"], *given, self._pictures(run_id, matrix))
+        if found.status not in ("OK", "NEEDS"):
+            raise ContractError(f"已保存的判断与记录不一致：{found.reasons[0]}")
+        return found
+
+    def _standing(self, run_id: str) -> dict[str, str]:
+        return {item.candidate: digest([item.premise, item.verdict]) for item in self._seen(run_id).verdicts}
+
+    def _draw(self, run_id: str) -> list[dict]:
+        """补齐各候选还缺的必要视图。已经出过的位置不重出，返回没有被受理的项。"""
+        spec, matrix, plan, _ = self._saved(run_id)
+        if not matrix.views:
+            return []
+        started = {item["position"] for item in self.harness.query(run_id)["positions"]}
+        missing = [gap for gap in self._seen(run_id).gaps if not gap.flaw and f"{gap.candidate}/{gap.view}" not in started]
+        return self._submit(run_id, [self._preview(run_id, spec, matrix, gap.candidate, gap.view) for gap in missing])
+
+    def _preview(self, run_id: str, spec, matrix, candidate: str, view: str, issue: str | None = None) -> ExecutionTask:
+        """按候选版本和视图确定位置，换行列或名次都不会变成另一张图。"""
+        item = parse(CandidateVersion, self.harness.recorded(run_id, "candidate")[candidate])
+        wanted = picture(spec, matrix, item, next(known for known in matrix.views if known.id == view), issue)
+        return ExecutionTask(
+            schema="execution-task/1", run_id=run_id, project=spec.project, operator=self.harness.operator,
+            grant_id=self.harness.recorded(run_id, "input")["grant"]["id"], use="preview", executor=self.harness.executor.name,
+            task_id=candidate, version=candidate, slot=view, segments=segments(wanted),
+            visible=(*wanted, *(image.source for image in spec.images)),
+            must_carry=tuple(line for lines in wanted.values() for line in lines),
+            returns=ReturnContract(1, ("caption",), 1), cost={"images": 1}, images=spec.images)
+
+    def _redraw(self, run_id: str, task: ExecutionTask, request_id: str, reason: str, issue: str | None) -> ExecutionTask:
+        spec, matrix, _, _ = self._saved(run_id)
+        positions = self.harness.query(run_id)["positions"]
+        done = next((r["request_id"] for p in positions for r in p["requests"] if r["predecessor"] == request_id), None)
+        if done:
+            # 同一前序已经重出过，原样再交一次只会取回那一笔。
+            return parse(ExecutionTask, self.harness.query(run_id, done)["request"]["task"])
+        if not issue:
+            flaws = {(gap.candidate, gap.view): gap.flaw for gap in self._seen(run_id).gaps}
+            issue = flaws.get((task.task_id, task.slot)) or self._issue(dump(task))
+        if reason == "user_request" and not issue:
+            raise Refused("INVALID_INPUT", "重出预览图须写明原来的图有什么问题")
+        return self._preview(run_id, spec, matrix, task.task_id, task.slot, issue)
 
     def _record(self, run_id: str, name: str) -> dict:
         kind, _, key = name.partition("/")
@@ -261,8 +430,8 @@ class Studio:
             schema="execution-task/1", run_id=run_id, project=spec.project, operator=self.harness.operator,
             grant_id=grant.id, use="ideation", executor=self.harness.executor.name,
             task_id=row.task_id, version=row.task_ref, slot=slot,
-            segments=self.express(spec, matrix, chosen),
-            visible=tuple(wanted), must_carry=tuple(line for lines in wanted.values() for line in lines),
+            segments=self.express(spec, matrix, chosen), images=spec.images,
+            visible=(*wanted, *(image.source for image in spec.images)), must_carry=tuple(line for lines in wanted.values() for line in lines),
             returns=ReturnContract(1, FIELDS), cost=self._share(chosen, slot),
             source=SearchSource(plan_ref, row.batch, row.opportunity, row.task_ref),
         )
@@ -283,15 +452,19 @@ class Studio:
             for row in plan.rows for i in range(1, outputs[row.task_id] + 1)
             if f"{row.batch}/{row.opportunity}/s{i}" not in started
         ]
-        if not waiting:
+        return self._submit(run_id, [self._task(run_id, spec, matrix, plan, plan_ref, row, slot) for _, row, slot in waiting])
+
+    def _submit(self, run_id: str, tasks: list[ExecutionTask]) -> list[dict]:
+        """在授权的并发内提交，返回没有被受理的项。"""
+        if not tasks:
             return []
-        tasks = [self._task(run_id, spec, matrix, plan, plan_ref, row, slot) for _, row, slot in waiting]
         workers = self.harness.recorded(run_id, "input")["grant"]["concurrency"]
         with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
             answers = list(pool.map(self.harness.submit, tasks))
         return [
-            {"position": position, "status": answer["status"], "reason": answer["reason"]}
-            for (position, _, _), answer in zip(waiting, answers) if answer["status"] != "OK"
+            {"position": f"{f'{task.source.batch}/{task.source.opportunity}' if task.source else task.task_id}/{task.slot}",
+             "status": answer["status"], "reason": answer["reason"]}
+            for task, answer in zip(tasks, answers) if answer["status"] != "OK"
         ]
 
     def _report(self, run_id: str, refused: list[dict]) -> dict:
@@ -313,14 +486,17 @@ class Studio:
                 "truncated": saved["truncated"], "ref": view["records"]["plan/plan"],
             }
             expected = sum(tasks[row["task_id"]]["outputs"] for row in saved["rows"])
-            report["complete"] = sum(p["complete"] for p in view["positions"]) == expected
+            report["complete"] = sum(p["complete"] for p in view["positions"] if p["use"] == "ideation") == expected
+            if self._saved(run_id)[1].views:
+                report["gaps"] = dump(self._seen(run_id).gaps)
+                report["complete"] = report["complete"] and not report["gaps"]
         report["positions"] = [
-            {"position": p["position"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],
+            {"position": p["position"], "use": p["use"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],
              "items": [item["item"] for item in p["items"]], "next": p["next"],
              "note": p["requests"][-1]["note"], "running": p["running"],
              "settled": [r["settled"] for r in p["requests"]], "requests": [r["request_id"] for r in p["requests"]]}
             for p in view["positions"]
         ]
         # 可用 query --record 调阅的候选和清单。
-        kept = sorted(name for name in view["records"] if name.startswith(("candidate/", "delivery/")))
+        kept = sorted(name for name in view["records"] if name.startswith(("candidate/", "delivery/", "cea/", "choice/")))
         return {**report, "refused": list(refused), "revoked": view["revoked"], "balance": view["balance"], "records": kept}

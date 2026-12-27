@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
-from contracts.search import DeliveryDirection, Direction, Matrix, Relation, SharedDefault
+from contracts.search import DeliveryDirection, Direction, Matrix, Relation, SharedDefault, TaskSpec, View
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
 OPERATORS = ("Vary", "Invert", "Relax", "Reframe", "Transfer", "Recombine")
@@ -27,11 +27,21 @@ class CanonicalMatrix:
     directions: tuple[Direction, ...]
     defaults: dict[str, SharedDefault]
     delivery: dict[str, DeliveryDirection]
+    views: dict[str, View]
 
     @property
     def key_relations(self) -> dict[str, Relation]:
         """声明了作用类的关系，候选之间只比较这些。"""
         return {key: item for key, item in self.relations.items() if item.effects}
+
+    def needed(self, task: TaskSpec) -> tuple[str, ...]:
+        """看清这项任务的结果所必需的视图。"""
+        return self.views_of((task.relation, *task.links))
+
+    def views_of(self, relations) -> tuple[str, ...]:
+        """看清这些关键关系要用的视图，按矩阵声明的次序。"""
+        used = {view for key in relations if key in self.key_relations for view in self.relations[key].views}
+        return tuple(key for key in self.views if key in used)
 
 
 def _index(items, kind: str) -> dict:
@@ -60,6 +70,7 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
     relations = _index(matrix.relations, "关系")
     defaults = _index(matrix.shared_defaults, "共同默认")
     directions = _index(matrix.search_directions, "搜索方向")
+    views = _index(matrix.views, "视图")
     if not directions:
         raise ContractError("矩阵没有搜索方向")
 
@@ -80,6 +91,9 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
                 raise ContractError(f"等义维度 {name} 的类型不一致：{'、'.join(sorted(types[name]))}")
             if not types[name] <= DIMENSION_TYPES:
                 raise Unsupported(f"关系 {item.id} 需要的维度类型 {'、'.join(types[name])} 本版不支持")
+        _known(item.views, views, f"关系 {item.id}")
+        if item.views and (item.confirmed_by == "text" or not item.effects):
+            raise ContractError(f"关系 {item.id} 写了 views，须同时声明作用类，并以画面确证")
         canonical[item.id] = replace(item, dimensions=merged)
     for item in relations.values():
         if item.same_as:
@@ -119,6 +133,7 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
         ),
         defaults=defaults,
         delivery=_delivery(matrix, relations, canonical, name),
+        views=views,
     )
 
 

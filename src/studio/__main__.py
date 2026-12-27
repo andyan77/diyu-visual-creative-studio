@@ -11,11 +11,14 @@ from pathlib import Path
 from contracts.codec import parse
 from contracts.execution import Grant
 from harness import Harness, owner_project
+from harness.codex import CodexExecutor
 from harness.controlled import FAULTS, ControlledExecutor
 from studio.app import Studio
+from studio.desk import Desk, serve
+from studio.intake import attach
 
 
-SIMULATED = "方案由本地模拟执行端返回，不是模型或专家的创作"
+NOTICES = {ControlledExecutor.name: "方案由本地模拟执行端返回，不是模型或专家的创作"}
 
 
 def fault(text: str) -> tuple[str, str]:
@@ -33,6 +36,8 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--fault", action="append", type=fault, default=[], metavar="片段=故障",
                         help="让包含该片段的请求出一次模拟故障：" + "、".join(FAULTS))
     parser.add_argument("--replies", type=Path, help="预设模拟返回：片段 → 返回的各项")
+    parser.add_argument("--pictures", type=Path, help="预设模拟出图：片段 → 本机图片路径")
+    parser.add_argument("--codex-home", type=Path, help="改用 Codex 执行，写明专用且已登录的 CODEX_HOME。会消耗订阅额度")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("plan", "只规划并保存，不派发"), ("run", "规划并派发，等到完成或超时")):
         command = commands.add_parser(name, help=text)
@@ -48,6 +53,11 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
     command.add_argument("--direction", action="append", default=[], help="只看这些交付方向，按给出的次序")
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")
+    command.add_argument("--judge", action="store_true", help="缺的判断交给执行端的模型作，结果标明未经校准")
+    command = commands.add_parser("desk", help="在本机打开选稿网页。只读取和组织已有成果，不触发生成")
+    command.add_argument("--run", required=True)
+    command.add_argument("--port", type=int, default=0, help="默认自动选一个空闲端口")
+    command.add_argument("--rehearse", action="store_true", help="演练：页面上的确认和选定都记为替代数据，不算用户决定")
     command = commands.add_parser("query", help="查看运行，单个请求的全文、原返和事件，或某条记录")
     command.add_argument("--run", required=True)
     command.add_argument("--request")
@@ -61,6 +71,15 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--run", required=True)
     command.add_argument("--request", required=True)
     command.add_argument("--reason", required=True, choices=("fill_gap", "packaging_error", "user_request"))
+    command.add_argument("--issue", help="重出预览图时，写明原来的图有什么问题。不写就取看图时记下的")
+    command = commands.add_parser("revise", help="收下主责改出的新版，写明哪些图可以沿用。其余的图用 resume 补")
+    command.add_argument("--run", required=True)
+    command.add_argument("--revision", type=Path, required=True)
+    command = commands.add_parser("raise", help="用户明确增加这份授权的额度")
+    command.add_argument("--run", required=True)
+    command.add_argument("--id", required=True, help="这次增额的标识，重复提交同一个只算一次")
+    command.add_argument("--add", action="append", required=True, metavar="资源=数量", help="例如 images=1")
+    command.add_argument("--basis", required=True)
     command = commands.add_parser("revoke", help="撤权并停止新派发")
     command.add_argument("--run", required=True)
     command.add_argument("--request")
@@ -86,21 +105,34 @@ def work(options: argparse.Namespace) -> dict:
             return {"status": "NOT_FOUND", "reasons": [reason]}
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     replies = parse(dict[str, tuple[dict[str, object], ...]], load(options.replies), "预设返回") if options.replies else None
-    executor = ControlledExecutor(home / "controlled", dict(options.fault), replies=replies)
+    pictures = parse(dict[str, tuple[str, ...]], load(options.pictures), "预设出图") if options.pictures else None
+    if options.codex_home:
+        executor = CodexExecutor(home / "codex", options.codex_home.expanduser())
+    else:
+        executor = ControlledExecutor(home / "controlled", dict(options.fault), replies=replies, pictures=pictures)
     harness = Harness(home, options.operator, project, executor)
-    studio = Studio(harness, notices=(SIMULATED,))
+    studio = Studio(harness, notices=NOTICES)
     if starting:
         judgments = load(options.judgments) if options.judgments else []
-        return studio.run(options.run, load(options.commission), load(options.matrix), load(options.grant),
-                          judgments, dispatch=options.command == "run")
+        commission, paths = attach(load(options.commission), options.commission.resolve().parent)
+        return studio.run(options.run, commission, load(options.matrix), load(options.grant),
+                          judgments, dispatch=options.command == "run", paths=paths)
     if options.command == "query":
         return studio.query(options.run, options.request, options.record)
     if options.command == "deliver":
         policy = {name: getattr(options, name) for name in ("level", "top", "total", "seed")}
         reviews = load(options.reviews) if options.reviews else None
-        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews)
+        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge)
+    if options.command == "desk":
+        serve(Desk(studio, options.run, stand_in=options.rehearse), options.port)
+        return {"status": "OK", "complete": True}
     if options.command == "redo":
-        return studio.redo(options.run, options.request, options.reason)
+        return studio.redo(options.run, options.request, options.reason, options.issue)
+    if options.command == "revise":
+        return studio.revise(options.run, load(options.revision))
+    if options.command == "raise":
+        add = {name: int(amount) for name, _, amount in (item.partition("=") for item in options.add)}
+        return studio.raise_limits(options.run, options.id, add, options.operator, options.basis)
     if options.command == "revoke":
         return studio.revoke(options.run, options.operator, options.basis, options.request)
     decision = None
@@ -116,7 +148,7 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError) as error:
         result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke") or result["complete"])
+    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise") or result["complete"])
     return 0 if finished else 1
 
 

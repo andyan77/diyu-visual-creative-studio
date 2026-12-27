@@ -1,6 +1,7 @@
 """C09 组织清单：按主责的合格判断、互换判断和方向内排序分组、限量，说明每个未展示项的原因。
 
 不改主责的次序，不跨方向打分，不触发生成。切层、改限量都从全部候选重新组织。
+看图才能判断的方案，主责判定可互换之后还要用户看图确认，才共用一个代表。没有确认就分开展示，清单照常给出。
 """
 
 from __future__ import annotations
@@ -8,18 +9,18 @@ from __future__ import annotations
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
-from cie.observing import alike, fits
+from cie.observing import alike, fits, grounds
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, parse, text_digest
 from contracts.review import (
-    ABSENT, UNKNOWN, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held, Interchange,
-    Placement, Ranking, Verdict,
+    ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held,
+    Interchange, Placement, Ranking, Verdict,
 )
 from contracts.search import DeliveryDirection, SearchSpec
 
 
 @answered(DeliverResult)
-def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None) -> DeliverResult:
+def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None, confirmations=()) -> DeliverResult:
     """返回交付清单，或还需要主责作出的互换判断与排序。
 
     features 与 verdicts 应出自同一次 observe。判断依据的不是所给特征时返回 INVALID_INPUT，并指明候选。
@@ -38,19 +39,20 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     stale = sorted(name for name, item in verdicts.items() if not fits(item, features[name]))
     if stale:
         raise ContractError(f"候选 {'、'.join(stale)} 的合格判断依据的不是当前特征，请重新 observe 取得判断")
-    swaps = Answers(spec, parse(tuple[Interchange, ...], interchanges, "互换判断"))
-    ranks = Answers(spec, parse(tuple[Ranking, ...], rankings, "排序"))
+    swaps = Answers(spec.lead, parse(tuple[Interchange, ...], interchanges, "互换判断"))
+    ranks = Answers(spec.lead, parse(tuple[Ranking, ...], rankings, "排序"))
+    merges = Answers(None, parse(tuple[Confirmation, ...], confirmations, "用户确认"))
 
     tops, held, covered = {}, {}, set()
     directions = _directions(rules, policy)
     for direction in directions:
-        members, held[direction.id] = _members(direction, features, verdicts)
+        members, held[direction.id] = _members(rules, direction, features, verdicts)
         covered |= {*members, *held[direction.id]}
         eligible = [name for name in members if verdicts[name].verdict == "qualified"]
-        joined = _joined(spec, direction, eligible, features, swaps)
+        joined = _joined(spec, direction, eligible, features, swaps, merges)
         ranking = ranks.get(_ranking(spec, direction, eligible, features)) if eligible else None
         tops[direction.id] = _top(direction, eligible, joined, ranking, policy, held[direction.id]) if ranking else []
-    needs, used = (*swaps.needs, *ranks.needs), (*swaps.used, *ranks.used)
+    needs, used = (*swaps.needs, *ranks.needs), (*swaps.used, *ranks.used, *merges.used)
     if needs:
         return DeliverResult("NEEDS", needs=needs, used=used)
     entries = _fill(directions, tops, held, policy)
@@ -64,7 +66,7 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
             ) for d in directions
         ),
         tuple(Held(name, "不涉及所列的任何交付方向") for name in sorted(set(features) - covered)),
-    ), used=used)
+    ), used=used, offers=merges.needs)
 
 
 def _order(policy: DeliveryPolicy, names) -> list[str]:
@@ -99,12 +101,17 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[Delivery
     return [known[key] for key in chosen]
 
 
-def _members(direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
+def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
     """按实际作用归属，与来自哪项任务无关。返回归入的候选，和不参加排序的候选及原因。"""
     members, held = [], {}
     for name, item in sorted(features.items()):
         effects = {key: item.traits[key].effect for key in direction.relations}
-        if any(effect not in (UNKNOWN, ABSENT) for effect in effects.values()):
+        sound = {found.view for found in item.evidence if not found.flaw}
+        blind = [key for key, effect in effects.items() if effect != ABSENT and not set(rules.relations[key].views) <= sound]
+        if blind:
+            views = [rules.views[view].label or view for view in rules.views_of(blind) if view not in sound]
+            held[name] = f"归属待核：{'、'.join(blind)} 还缺合格的图（{'、'.join(views)}）"
+        elif any(effect not in (UNKNOWN, ABSENT) for effect in effects.values()):
             members.append(name)
             verdict = verdicts[name]
             if verdict.verdict != "qualified":
@@ -114,19 +121,34 @@ def _members(direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
     return members, held
 
 
-def _joined(spec, direction, eligible, features, swaps: Answers) -> dict[str, tuple[str, ...]]:
-    """候选 → 可以共用一个展示代表的全组。只有同向成员才问能否互换，组内必须两两确认，否则整组都不合并。"""
+def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers) -> dict[str, tuple[str, ...]]:
+    """候选 → 可以共用一个展示代表的全组。只有同向成员才问能否互换，组内必须两两确认，否则整组都不合并。
+
+    有图的一组还要用户看图确认，按组只问一次。
+    """
     links = {name: {name} for name in eligible}
     for a, b in combinations(eligible, 2):
         if not alike(features[a], features[b]):
             continue
+        # 没有图时双方作用相同，写一方即可。有图时双方的图各自成为依据。
+        basis = {name: grounds(features[name]) for name in (a, b) if name == a or features[name].evidence}
         answer = swaps.get(question("interchange", f"{direction.id}:{a}:{b}", (
             f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} 作用相同。用于这份委托时能否互换，"
-            "即条件相容，且都没有独立价值或必须保留的差异？"), spec, _premise(direction, {a: features[a].traits}), a, b))
+            "即条件相容，且都没有独立价值或必须保留的差异？"), spec, _premise(direction, basis), a, b))
         if answer and answer.answer == "confirmed":
             links[a].add(b)
             links[b].add(a)
     groups = {}
+
+    def agreed(group: tuple[str, ...]) -> bool:
+        if len(group) == 1 or not any(features[name].evidence for name in group):
+            return True
+        answer = merges.get(question("merge", f"{direction.id}:{'+'.join(group)}", (
+            f"在交付方向 {direction.label or direction.id} 上，主责判定 {'、'.join(group)} 用于这份委托时可以互换。"
+            "看过原图后，是否同意只展示其中最推荐的一个，其余收在它下面？不回答就分开展示"),
+            spec, _premise(direction, {name: grounds(features[name]) for name in group}), *group, by=USER))
+        return answer is not None and answer.answer == "confirmed"
+
     for name in eligible:
         reach, queue = {name}, [name]
         while queue:
@@ -134,20 +156,20 @@ def _joined(spec, direction, eligible, features, swaps: Answers) -> dict[str, tu
             reach |= more
             queue += more
         whole = all(links[member] == reach for member in reach)
-        groups[name] = tuple(sorted(reach)) if whole else (name,)
+        groups[name] = tuple(sorted(reach)) if whole and agreed(tuple(sorted(reach))) else (name,)
     return groups
 
 
-def _premise(direction: DeliveryDirection, traits: dict[str, dict]) -> list:
-    """回答所依据的方向，和候选的全部实际作用。任何一项更正后都是新问题，旧答案不再沿用。"""
-    return [direction.id, direction.level, direction.relations, traits]
+def _premise(direction: DeliveryDirection, found: dict) -> list:
+    """回答所依据的方向，和候选的全部实际作用与图。任何一项更正后都是新问题，旧答案不再沿用。"""
+    return [direction.id, direction.level, direction.relations, found]
 
 
 def _ranking(spec, direction, eligible, features):
     return question("ranking", direction.id, (
         f"在交付方向 {direction.label or direction.id} 上，把合格候选 {'、'.join(eligible)} 从最推荐开始排序，"
         "可以并列。不推荐的不列入 order。每个候选都在 reasons 写明推荐或不推荐的理由"),
-        spec, _premise(direction, {name: features[name].traits for name in eligible}), *eligible)
+        spec, _premise(direction, {name: grounds(features[name]) for name in eligible}), *eligible)
 
 
 def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tuple[str, Placement]]:
@@ -170,7 +192,7 @@ def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tu
             held.update({other: f"与 {name} 可互换，由它代表" for other in others})
             if len(picks) < policy.top:
                 picks.append((name, Placement(
-                    direction.id, rank, ranking.reasons[name], ranking.by, ranking.stand_in, others)))
+                    direction.id, rank, ranking.reasons[name], ranking.by, ranking.stand_in, others, ranking.model)))
             else:
                 held[name] = f"排在每方向最多 {policy.top} 个之外：{ranking.reasons[name]}"
     return picks

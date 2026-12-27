@@ -33,15 +33,18 @@ from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import (
     Decision, ExecutionTask, Executor, Grant, Outbound, OutboundImage, Receipt, Reexecution, ReturnContract,
 )
+from contracts.review import Preview, Revision
 from contracts.search import TaskPlan
-from harness.cea import content, form
+from harness.cea import content, form, revised
 from harness.images import inspect
 from harness.packing import assemble
 from harness.returns import place, split
 from harness.store import Busy, Store, event, loads
 
-# 本版支持的用途：构思、普通文字任务。预览、正式制作和发布一律返回 UNSUPPORTED。
-USES = {"ideation", "text_task", "image_task"}
+# 本版支持的用途。正式制作和发布一律返回 UNSUPPORTED。
+USES = {"ideation", "text_task", "image_task", "preview", "review"}
+# 搜索运行里不对应计划行的两种用途，任务 ID 须是本次运行已登记的哪种记录：预览图对候选，看图判断对问题。
+SUBJECTS = {"preview": ("candidate", 1), "review": ("question", 0)}
 IN_FLIGHT = ("reserved", "sent", "unknown")
 # 停位或放弃之后才到的结果只用于对账。
 CLOSED = ("unresolved", "abandoned")
@@ -227,14 +230,17 @@ class Harness:
     def candidates(self, run_id: str) -> dict:
         """H10：把目前采用的完整项存成候选版本，连同各位置进展一次返回。不触发任何生成。
 
-        草稿、越限项单列，送达不符的原返不采用。placed 是各位置上的候选。
+        草稿、越限项单列，送达不符的原返不采用。placed 是各位置上的候选，改出的新版排在它依据的那一版之后。
+        executors 是实际用到的执行端。
         """
         run = self._run(run_id)
         if run["kind"] != "search":
             raise Refused("UNSUPPORTED", "只有搜索运行产生候选")
         view, saved = self._view(run, None), self.recorded(run_id, "candidate")
+        revisions = self.recorded(run_id, "revision")
         placed, drafts, surplus = {}, [], []
-        for place in view["positions"]:
+        positions = [place for place in view["positions"] if place["use"] not in SUBJECTS]
+        for place in positions:
             rows = {row["request_id"]: row for row in place["requests"] if row["visibility"] != "mismatch"}
             placed[place["position"]] = mine = []
             for item in place["items"]:
@@ -244,6 +250,8 @@ class Harness:
                     self.record(run_id, "candidate", found.id, found)
                     saved[found.id] = dump(found)
                 mine.append(found.id)
+            for name in mine:
+                mine += sorted(key for key, item in revisions.items() if item["parent"] == name and key not in mine)
             for key, row in rows.items():
                 result = row["result"] or {"incomplete": [], "surplus": []}
                 drafts += [{"position": place["position"], "request_id": key, **item} for item in result["incomplete"]]
@@ -251,12 +259,56 @@ class Harness:
         current = sorted({name for names in placed.values() for name in names})
         return {
             "candidates": [saved[name] for name in current], "placed": placed, "drafts": drafts, "surplus": surplus,
-            "positions": view["positions"],
+            "positions": positions, "executors": sorted({place["executor"] for place in view["positions"]}),
         }
 
-    def barred(self, run_id: str, cost: dict[str, int]) -> str | None:
+    @entry
+    def revise(self, run_id: str, revision) -> dict:
+        """把主责改出的新版存成候选。上一版保留。只记录，不出图。"""
+        revision = parse(Revision, revision)
+        saved = self.recorded(run_id, "candidate")
+        if revision.parent not in saved:
+            raise Refused("NOT_FOUND", f"运行 {run_id} 没有候选 {revision.parent}")
+        kept = {item["view"]: item for item in self.previews(run_id)["previews"] if item["candidate"] == revision.parent}
+        absent = sorted(set(revision.keeps) - set(kept))
+        if absent:
+            raise Refused("INVALID_INPUT", f"上一版没有这些视图的图，不能沿用：{'、'.join(absent)}")
+        found = revised(saved[revision.parent], revision)
+        body = {**dump(revision), "previews": {view: kept[view] for view in revision.keeps}}
+        self.record(run_id, "revision", found.id, body)
+        self.record(run_id, "candidate", found.id, found)
+        return {"candidate": dump(found)}
+
+    @entry
+    def previews(self, run_id: str) -> dict:
+        """各候选目前采用的预览图，并登记为本项目可引用的图片，供看图判断使用。不触发任何生成。"""
+        found, known = [], self.recorded(run_id, "image")
+        for place in self._view(self._run(run_id), None)["positions"]:
+            if place["use"] != "preview" or not place["items"]:
+                continue
+            (item,), (candidate, view) = place["items"], place["position"].split("/")
+            row = next(row for row in place["requests"] if row["request_id"] == item["request_id"])
+            image = next(image for image in row["result"]["images"] if image["ref"] == item["images"][0])
+            picture = {
+                "source": f"preview:{place['position']}", "version": image["ref"][:16],
+                **{name: image[name] for name in ("media_type", "width", "height", "ref")},
+            }
+            if canonical([picture["source"], picture["version"]]) not in known:
+                self.record(run_id, "image", canonical([picture["source"], picture["version"]]), picture)
+            found.append(dump(Preview(
+                candidate=candidate, view=view, **picture, request_id=row["request_id"], visibility=row["visibility"])))
+        for name, item in self.recorded(run_id, "revision").items():
+            drawn = {image["view"] for image in found if image["candidate"] == name}
+            found += [
+                {**image, "candidate": name, "reused": f"沿用 {item['parent']} 的图：{item['keeps'][view]}"}
+                for view, image in item["previews"].items() if view not in drawn]
+        return {"previews": found}
+
+    def barred(self, run_id: str, cost: dict[str, int], use: str | None = None) -> str | None:
         """现在能否为这次运行新派发一项。不能时返回原因，与真正派发时的拒绝相同。"""
         run = self._run(run_id)
+        if use and use not in loads(run["grant_body"])["uses"]:
+            return f"授权 {run['grant_id']} 不含用途 {use}"
         with self.store.read() as db:
             return self._barred(db, run, "", {"calls": 1, **cost})
 
@@ -336,6 +388,17 @@ class Harness:
                         self._set(db, row, row["state"], "已撤权，执行端未确认停止")
         return self._view(run, None)
 
+    @entry
+    def raise_limits(self, run_id: str, key: str, add: dict[str, int], by: str, basis: str) -> dict:
+        """用户明确给这份授权增加额度。只加数量，不改用途、期限和并发。同一个 key 重复提交只算一次。"""
+        run = self._run(run_id)
+        self._user_only(run, by)
+        add = parse(dict[str, int], add, "增加的额度")
+        if not any(add.values()):
+            raise Refused("INVALID_INPUT", "没有写明增加哪项额度")
+        self.record(run_id, "increase", parse(str, key, "增额标识"), {"add": add, "by": by, "basis": parse(str, basis, "增额依据")})
+        return {"balance": self.balance(run_id)}
+
     def follow_up(self, run_id: str, request_id: str, reason: str) -> ExecutionTask:
         """取回原任务，供以它为前序再执行。"""
         row = self._rows(self._run(run_id), request_id)[0]
@@ -405,8 +468,15 @@ class Harness:
         if "/" in task.task_id + task.slot:
             raise Refused("INVALID_INPUT", "任务 ID 和输出位置不能含 /")
         if run["kind"] == "standalone":
-            if task.source:
+            if task.source or task.use in SUBJECTS:
                 raise Refused("INVALID_INPUT", "独用运行的任务不应带搜索关联")
+            return
+        if task.use in SUBJECTS:
+            kind, images = SUBJECTS[task.use]
+            if task.source or task.task_id not in self.recorded(run["run_id"], kind):
+                raise Refused("INVALID_INPUT", f"用途 {task.use} 的任务 ID 应是本次运行已登记的 {kind}，且不带计划关联")
+            if (task.returns.items, task.returns.images) != (1, images):
+                raise Refused("INVALID_INPUT", f"用途 {task.use} 每次返回 1 项，带 {images} 张图")
             return
         if not task.source:
             raise Refused("INVALID_INPUT", "搜索运行的任务缺少计划关联，不能改按独用受理")
@@ -435,8 +505,8 @@ class Harness:
         limits, wanted = self.executor.capabilities.images, task.returns.items * task.returns.images
         if not limits:
             raise Refused("UNSUPPORTED", f"执行端 {self.executor.name} 不能收图或出图")
-        if wanted and task.use != "image_task":
-            raise Refused("INVALID_INPUT", f"用途 {task.use} 不出图，要出图须用 image_task 并取得授权")
+        if wanted and task.use not in ("image_task", "preview"):
+            raise Refused("INVALID_INPUT", f"用途 {task.use} 不出图，要出图须用 image_task 或 preview 并取得授权")
         if task.cost.get("images", 0) < wanted:
             raise Refused("INVALID_INPUT", f"约定出图 {wanted} 张，cost 里的 images 不能少于这个数")
         most = limits.references if wanted else limits.inputs
@@ -518,6 +588,12 @@ class Harness:
 
     def _balance(self, db, run) -> dict[str, int]:
         left = dict(loads(run["grant_body"])["limits"])
+        for row in db.execute(
+            "SELECT c.ref FROM records c JOIN runs r USING (run_id) WHERE r.project = ? AND r.grant_id = ? AND c.kind = 'increase'",
+            (run["project"], run["grant_id"]),
+        ).fetchall():
+            for name, amount in loads(self.store.fetch(row["ref"]))["add"].items():
+                left[name] = left.get(name, 0) + amount
         for row in self._granted(db, run):
             for name, amount in loads(row["hold"]).items():
                 left[name] = left.get(name, 0) - amount
@@ -969,8 +1045,9 @@ class Harness:
             barred = None
         if barred:
             hint = f"{'请用户决定是否放弃。' if state == 'unresolved' else ''}现在不能再执行：{barred}"
+        task = loads(self.store.fetch(chain[0]["task_ref"]))
         return {
-            "position": position, "state": state, "items": [items[slot] for slot in sorted(items)], "next": hint, "barred": barred,
+            "position": position, "use": task["use"], "executor": task["executor"], "state": state, "items": [items[slot] for slot in sorted(items)], "next": hint, "barred": barred,
             "running": [row["request_id"] for row in chain if row["running"]],
             # 最新一笔自己收齐才算完成，沿用前序结果不算。
             "complete": state == "received" and not mismatch,

@@ -1,0 +1,185 @@
+"""把看图、认作用、判合格、判互换和排序交给执行端的模型。
+
+每个问题经 Harness 单独发一次，与创作和其他问题互不可见。请求身份由问题决定，重复询问不会重复发送。
+独立观察只收到图和要看的地方，不知道方案、任务和委托。模型的回答一律写明 model，未经校准，不代表专业质量。
+"""
+
+from __future__ import annotations
+
+from contracts.codec import ContractError, digest, parse, text_digest
+from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
+from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
+from contracts.search import Effect, Matrix, Question, SearchSpec
+from harness import Harness, Refused
+from studio.express import given, scheme, segments
+
+NONE = "无"
+
+
+class ModelJudge:
+    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。"""
+
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, candidates, pictures):
+        self.harness, self.run_id, self.spec = harness, run_id, spec
+        self.candidates = {item.id: item for item in candidates}
+        self.relations = {item.id: item for item in matrix.relations if item.effects}
+        used = {view for item in self.relations.values() for view in item.views}
+        self.views = {view.id: view.label or view.id for view in matrix.views if view.id in used}
+        self.pictures = {
+            name: [item for view in self.views for item in pictures if (item.candidate, item.view) == (name, view)]
+            for name in self.candidates}
+        self.features, self.verdicts = {}, {}
+
+    def __call__(self, question: Question):
+        """返回对应的判断。回答不合要求时再问一次，仍不合或结果不明就返回 None，留给人回答。"""
+        parts, pictures, fields, read = getattr(self, f"_{question.kind}")(question)
+        shown = [] if question.kind == "viewing" else list(self.spec.images)
+        images = [*shown, *(ImageInput(item.source, item.version, "reference", item.media_type, item.ref) for item in pictures)]
+        limits = self.harness.executor.capabilities.images
+        if images and (not limits or len(images) > limits.inputs):
+            return None
+        if shown or not pictures:
+            parts = {**given(self.spec), **parts}
+        if shown:
+            parts["pictures"] = [
+                f"随附第 {n} 张图：{item.candidate} 的{self.views[item.view]}预览图" for n, item in enumerate(pictures, len(shown) + 1)]
+        parts["question"] = [question.text]
+        parts["returns"] = ["返回一个 JSON 列表，共 1 项，字段如下，每个都要写：", *(f"{name}：{text}" for name, text in fields.items())]
+        again = None
+        for _ in range(2):
+            request, answer = self._send(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields), again)
+            try:
+                if answer:
+                    return read({name: _plain(answer[name]) for name in fields}, question)
+            except ContractError:
+                pass
+            if request["state"] not in ("received", "partial", "failed"):
+                return None
+            again = {"predecessor": request["request_id"], "reason": "user_request" if answer else self._reason(request)}
+        return None
+
+    @staticmethod
+    def _reason(request: dict) -> str:
+        if request["visibility"] == "mismatch":
+            return "packaging_error"
+        return "fill_gap" if request["state"] == "partial" else "user_request"
+
+    def _send(self, question: Question, parts: dict, images: list, fields: tuple[str, ...], again) -> tuple[dict, dict | None]:
+        grant = parse(Grant, self.harness.recorded(self.run_id, "input")["grant"])
+        done = self.harness.submit(ExecutionTask(
+            schema="execution-task/1", run_id=self.run_id, project=self.spec.project, operator=self.harness.operator,
+            grant_id=grant.id, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),
+            slot="a1", segments=segments(parts), visible=tuple(dict.fromkeys([*parts, *(image.source for image in images)])),
+            must_carry=tuple(line for lines in parts.values() for line in lines), returns=ReturnContract(1, fields),
+            images=tuple(images)), again)
+        if done["status"] != "OK":
+            raise Refused(done["status"], f"看图判断没有发出：{done['reason']}")
+        # 不能证明看到了全部图和文字的回答不用。
+        items = done["position"]["items"] if done["request"]["visibility"] == "confirmed" else []
+        return done["request"], items[0]["item"] if items else None
+
+    def _signed(self, question: Question) -> dict:
+        return {"question_id": question.id, "by": question.answer_by, "stand_in": False, "model": self.harness.executor.name}
+
+    # 每种问题：材料、随附的预览图、要返回的字段、怎样读成判断。
+
+    def _viewing(self, question: Question):
+        known = {item.ref: item for items in self.pictures.values() for item in items}
+        pictures = [known[ref] for ref in question.materials if ref in known]
+        seen = {f"seen_{key}": item for key, item in self.relations.items() if set(item.views) <= {p.view for p in pictures}}
+        fields = {"goods": "画面里商品的款式、颜色和数得清的部件", **{name: item.observe for name, item in seen.items()}}
+
+        def read(answer, q):
+            return parse(Viewing, {
+                "goods": answer["goods"], "seen": {name.removeprefix("seen_"): answer[name] for name in seen}, **self._signed(q)})
+        return {}, pictures, fields, read
+
+    def _observation(self, question: Question):
+        pictures = self.pictures[question.subject]
+        fields = {"response": "full、partial、none 或 unknown"}
+        for key, item in self.relations.items():
+            fields[f"effect_{key}"] = (
+                "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
+        fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图的问题，没有就写{NONE}" for item in pictures}
+        fields["basis"] = "依据，写明在图里哪个位置看到"
+
+        def read(answer, q):
+            effects, temporary = {}, []
+            for key, item in self.relations.items():
+                name = answer[f"effect_{key}"]
+                if name.startswith("new:") and name[4:].strip():
+                    temporary.append(Effect("T-" + text_digest(name[4:].strip())[:8], name[4:].strip()))
+                    name = temporary[-1].id
+                elif name not in {UNKNOWN, ABSENT, *(effect.id for effect in item.effects)}:
+                    raise ContractError(f"没有声明的作用 {name}")
+                effects[key] = name
+            flaws = [Flaw(item.view, answer[f"flaw_{item.view}"]) for item in pictures if answer[f"flaw_{item.view}"] != NONE]
+            return parse(Observation, {
+                "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
+                "basis": answer["basis"], **self._signed(q)})
+        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+
+    def _appraisal(self, question: Question):
+        name = question.subject
+        fields = {"verdict": "qualified、rejected 或 pending", "basis": "依据", "develop": f"值得深化时还缺什么，没有就写{NONE}"}
+
+        def read(answer, q):
+            develop = None if answer["develop"] == NONE else answer["develop"]
+            return parse(Appraisal, {"verdict": answer["verdict"], "basis": answer["basis"], "develop": develop, **self._signed(q)})
+        return {**self._scheme(name), **self._seen(self.pictures[name]), **self._found(name)}, self.pictures[name], fields, read
+
+    def _interchange(self, question: Question):
+        pair = question.materials[-2:]
+
+        def read(answer, q):
+            return parse(Interchange, {**answer, **self._signed(q)})
+        return *self._several(pair), {"answer": "confirmed 可互换，rejected 不可互换，unknown 判断不了", "basis": "依据"}, read
+
+    def _ranking(self, question: Question):
+        names = question.materials[2:]
+        fields = {"order": "从最推荐到最不推荐的候选编号，用逗号隔开，并列的用等号连接。不推荐的不写"}
+        fields |= {f"reason_{n}": f"推荐或不推荐 {name} 的理由" for n, name in enumerate(names, 1)}
+
+        def read(answer, q):
+            order = tuple(
+                tuple(name.strip() for name in tier.split("="))
+                for tier in answer["order"].replace("，", ",").replace("；", ",").split(",") if tier.strip())
+            listed = [name for tier in order for name in tier]
+            if len(set(listed)) != len(listed) or not set(listed) <= set(names):
+                raise ContractError("次序里有重复或不在范围内的候选")
+            reasons = {name: answer[f"reason_{n}"] for n, name in enumerate(names, 1)}
+            return parse(Ranking, {"order": order, "reasons": reasons, **self._signed(q)})
+        return *self._several(names), fields, read
+
+    # 材料
+
+    def _scheme(self, name: str) -> dict[str, list[str]]:
+        return {f"candidate:{name}": [f"候选 {name}", *scheme(self.candidates[name])]}
+
+    def _seen(self, pictures) -> dict[str, list[str]]:
+        """独立观察者对这几张图写下的事实。"""
+        wanted = {f"{item.view}:{item.ref[:12]}" for item in pictures}
+        asked = self.harness.recorded(self.run_id, "question")
+        for key, item in self.harness.recorded(self.run_id, "viewing").items():
+            if wanted and set(asked[key]["subject"].split("、")) == wanted:
+                return {"viewing": [f"独立观察·商品：{item['goods']}", *(f"独立观察·{k}：{text}" for k, text in item["seen"].items())]}
+        return {}
+
+    def _found(self, name: str) -> dict[str, list[str]]:
+        feature, verdict = self.features[name], self.verdicts.get(name)
+        lines = [f"已认出·对任务的响应：{feature.response}"]
+        lines += [f"已认出·{key}：{trait.text or trait.effect}" for key, trait in feature.traits.items()]
+        lines += [f"已认出·依据：{feature.basis}"] + ([f"合格依据：{verdict.basis}"] if verdict else [])
+        return {f"found:{name}": lines}
+
+    def _several(self, names) -> tuple[dict, list]:
+        parts = {}
+        for name in names:
+            parts |= {**self._scheme(name), **self._found(name)}
+        return parts, [item for name in names for item in self.pictures[name]]
+
+
+def _plain(value) -> str:
+    """执行端可能把一段话分成几条返回。"""
+    text = "；".join(value) if isinstance(value, list) else value
+    return parse(str, text, "回答").strip()

@@ -24,7 +24,7 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         judgments = parse(tuple[Judgment, ...], judgments, "判断")
         rules = frozen(matrix, spec.matrix_ref)
         _check(spec, rules, state)
-        answers = Answers(spec, judgments)
+        answers = Answers(spec.lead, judgments)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:

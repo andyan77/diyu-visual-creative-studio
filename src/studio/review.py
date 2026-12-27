@@ -40,12 +40,12 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
     return result
 
 
-def follow(plan, matrix, places, features, verdicts) -> AdvanceResult:
+def follow(plan, matrix, places, features, verdicts, gaps=()) -> AdvanceResult:
     """从计划开始逐个收下事件，得到当前搜索状态和建议。"""
     result = cie.advance(None, Event(start=SearchStart(plan, matrix)))
     events = [
         *(Event(progress=item) for item in places), *(Event(feature=item) for item in features),
-        *(Event(verdict=item) for item in verdicts),
+        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps),
     ]
     for event in events:
         if result.status == "OK":
@@ -62,15 +62,25 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
         "observed": feature and {
             "response": feature.response, "effects": {key: dump(trait) for key, trait in feature.traits.items()},
             "basis": feature.basis, "by": feature.by, "stand_in": feature.stand_in,
+            **({"model": feature.model} if feature.model else {}),
         },
         "verdict": verdict and {key: value for key, value in dump(verdict).items() if key not in ("candidate", "premise")},
     }
 
 
-def arrange(delivery: DeliveryList, views: dict[str, dict]) -> dict:
-    """清单、各方向归属，以及每个未展示候选的原因。每个候选恰好出现在 list 或 not_listed 之一。"""
+def waiting(matrix, gaps) -> dict[str, list[str]]:
+    """候选 → 还缺哪些图、哪些图有问题。"""
+    labels, found = {view.id: view.label or view.id for view in matrix.views}, {}
+    for gap in gaps:
+        found.setdefault(gap.candidate, []).append(
+            f"待复验：{labels[gap.view]}图有问题，{gap.flaw}" if gap.flaw else f"待补图：缺{labels[gap.view]}图")
+    return found
+
+
+def arrange(delivery: DeliveryList, views: dict[str, dict], lacking: dict[str, list[str]]) -> dict:
+    """清单、各方向归属，以及每个未展示候选的原因。每个候选恰好出现在 list 或 not_listed 之一。lacking 是还在等图的候选。"""
     shown = {entry.candidate for entry in delivery.entries}
-    why: dict[str, list[str]] = {}
+    why: dict[str, list[str]] = {name: list(lines) for name, lines in lacking.items()}
     for direction in delivery.directions:
         for item in direction.held:
             why.setdefault(item.candidate, []).append(f"{direction.direction}：{item.reason}")
@@ -84,14 +94,22 @@ def arrange(delivery: DeliveryList, views: dict[str, dict]) -> dict:
     }
 
 
-def notices(features, judgments, places) -> list[str]:
-    """使用者必须知道的限制：证据只有文字、判断含替代数据、还有没收齐的位置。"""
+def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
+    """使用者必须知道的限制：证据只有文字、判断含替代数据或出自模型、还有没收齐的位置和图。"""
     lines = []
     if any(trait.level == "claimed" and trait.text for item in features for trait in item.traits.values()):
         lines.append("凭画面才能确证的作用目前只有文字主张，没有看图核实")
     stand_in = sum(item.stand_in for item in judgments)
     if stand_in:
         lines.append(f"{len(judgments)} 条判断中有 {stand_in} 条是替代数据，不代表专业质量")
+    model = sum(bool(getattr(item, "model", None)) for item in judgments)
+    if model:
+        lines.append(f"{len(judgments)} 条判断中有 {model} 条是模型判断，未经校准，不代表专业质量")
+    unseen = sum(item.visibility != "confirmed" for item in pictures)
+    if unseen:
+        lines.append(f"有 {unseen} 张图不能证明出图前收到了全部文字和商品原图")
+    if gaps:
+        lines.append(f"还缺 {len(gaps)} 张合格的图，涉及的方案待核，见 actions")
     missing = sum(place.state != "returned" for place in places)
     if missing:
         lines.append(f"还有 {missing} 个位置没有收齐，见 actions")

@@ -4,7 +4,7 @@
 执行期间一直持有该请求 .alive 文件的锁，进程中断即由系统放开，据此证明执行已停止。
 faults 按“待发全文包含的片段 → 故障”设定，每条只触发一次。
 replies 按“待发全文包含的片段 → 返回的各项”预设内容，用来演练不同的返回，没有命中时返回占位文字。
-pictures 按“待发全文包含的片段 → 本机图片路径”预设返回图，依次取用。没有命中时画一张纯色图。
+pictures 按“待发全文包含的片段 → 本机图片路径”预设返回图，依次取用。没有命中时画一张纯色图。片段可用“ & ”连接几段，须都包含。
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ FAULTS = {
     "swap_images": "执行端收图的次序颠倒",
     "bad_image": "最后一张返回图损坏",
     "no_image": "最后一项没有返回图",
+    "stray_image": "没有要求出图却带回一张图",
 }
 
 
@@ -178,9 +179,9 @@ class ControlledExecutor:
 
     def _pictures(self, request: Outbound, text: str, fault: str | None, items: int) -> tuple[ReturnedImage, ...]:
         """约定带图时每项留下一张返回图。"""
-        if not request.returns.images:
+        if not request.returns.images and fault != "stray_image":
             return ()
-        given = next((paths for fragment, paths in self.pictures.items() if fragment in text), None)
+        given = next((paths for key, paths in self.pictures.items() if all(part in text for part in key.split(" & "))), None)
         made = []
         for item in range(items - 1 if fault == "no_image" else items):
             data = Path(given[item % len(given)]).read_bytes() if given else draw(f"{request.request_id}/{item}")

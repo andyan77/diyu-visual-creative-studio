@@ -1,4 +1,8 @@
-"""C05 认出候选的实际作用，C06 逐项关系比较。都只依据主责看过原件后的归类，不看计划标签，不比文字相似度。"""
+"""C05 认出候选的实际作用，C06 逐项关系比较。都只依据主责看过原件后的归类，不看计划标签，不比文字相似度。
+
+需要看图的方案分三步：独立观察者只看图写下事实，主责对照商品原图和方案认作用、核画错，最后判合格。
+缺必要的图或图有问题时停在相应的一步，列入 gaps。不凭文字判合格，也不凭文字淘汰。
+"""
 
 from __future__ import annotations
 
@@ -8,47 +12,69 @@ from cie.matrix import CanonicalMatrix, frozen
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Feature, Observation, ObserveResult,
-    RelationAssessment, Trait, Verdict,
+    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Gap, Observation,
+    ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
 from contracts.search import SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
-def observe(spec, matrix, tasks, candidates, observations=(), appraisals=()) -> ObserveResult:
-    """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，已有的照常返回。
+def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), viewings=(), previews=()) -> ObserveResult:
+    """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，还缺的图列在 gaps，已有的照常返回。
 
-    先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用和证据级别为前提，三者有更正就重新问。
+    先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用、证据级别和所依据的图为前提，有更正就重新问。
     """
     spec = parse(SearchSpec, spec)
     rules = frozen(matrix, spec.matrix_ref)
     tasks = {task.id: task for task in parse(tuple[TaskSpec, ...], tasks, "任务")}
-    seen = Answers(spec, parse(tuple[Observation, ...], observations, "观察"))
-    judged = Answers(spec, parse(tuple[Appraisal, ...], appraisals, "评价"))
-    features, verdicts, temporary = [], [], {}
+    looked = Answers(OBSERVER, parse(tuple[Viewing, ...], viewings, "独立观察"))
+    seen = Answers(spec.lead, parse(tuple[Observation, ...], observations, "观察"))
+    judged = Answers(spec.lead, parse(tuple[Appraisal, ...], appraisals, "评价"))
+    features, verdicts, gaps, temporary = [], [], [], {}
+    given = {(item.candidate, item.view): item for item in parse(tuple[Preview, ...], previews, "预览图")}
     pool = {item.id: item for item in parse(tuple[CandidateVersion, ...], candidates, "候选")}
     for _, item in sorted(pool.items()):
         task = tasks.get(item.task_id)
         if not task or digest(task) != item.task_ref:
             raise ContractError(f"候选 {item.id} 引用的任务或版本不在本次计划中")
-        answer = seen.get(_observation(spec, rules, task, item))
+        needed = rules.needed(task)
+        missing = [Gap(item.id, view) for view in needed if (item.id, view) not in given]
+        if missing:
+            gaps += missing
+            continue
+        # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
+        pictures = tuple(given[item.id, view] for view in rules.views_of(rules.key_relations) if (item.id, view) in given)
+        viewing = looked.get(_viewing(spec, rules, pictures)) if pictures else None
+        if pictures and not viewing:
+            continue
+        answer = seen.get(_observation(spec, rules, task, item, pictures, viewing))
         if not answer:
             continue
-        feature = _feature(rules, item, answer, temporary)
+        feature = _feature(rules, item, answer, temporary, pictures)
         features.append(feature)
+        flawed = [Gap(item.id, found.view, found.flaw) for found in feature.evidence if found.flaw and found.view in needed]
+        if flawed:
+            gaps += flawed
+            continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
             "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
             verdicts.append(Verdict(
-                item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, premise(feature), answer.develop))
-    needs = (*seen.needs, *judged.needs)
+                item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, premise(feature), answer.develop, answer.model))
+    needs = (*looked.needs, *seen.needs, *judged.needs)
     return ObserveResult(
-        "NEEDS" if needs else "OK", tuple(features), tuple(verdicts), needs, used=(*seen.used, *judged.used))
+        "NEEDS" if needs else "OK", tuple(features), tuple(verdicts), needs,
+        used=(*looked.used, *seen.used, *judged.used), gaps=tuple(gaps))
+
+
+def grounds(feature: Feature):
+    """判断所依据的全部实际作用及证据级别。看过图的，连同每张图和其中的问题。"""
+    return [feature.traits, feature.evidence] if feature.evidence else feature.traits
 
 
 def premise(feature: Feature) -> str:
-    """合格判断的依据：响应、全部实际作用和证据级别。"""
-    return digest([feature.response, feature.traits])
+    """合格判断的依据：对任务的响应，加上 grounds。"""
+    return digest([feature.response, grounds(feature)])
 
 
 def fits(verdict: Verdict, feature: Feature | None) -> bool:
@@ -56,7 +82,19 @@ def fits(verdict: Verdict, feature: Feature | None) -> bool:
     return feature is not None and verdict.premise == premise(feature)
 
 
-def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVersion):
+def _viewing(spec, rules: CanonicalMatrix, pictures: tuple[Preview, ...]):
+    """问题里只有图和要看的地方，不提是哪个候选、哪项任务，也不列作用类。"""
+    views = "、".join(f"第 {n} 张是{rules.views[item.view].label or item.view}" for n, item in enumerate(pictures, 1))
+    spots = {key: r.observe for key, r in sorted(rules.key_relations.items()) if set(r.views) <= {item.view for item in pictures}}
+    text = (
+        f"只看这 {len(pictures)} 张图（{views}），写下画面里实际看到的，不推测用意，看不清就写看不清。goods 写商品的款式、颜色和数得清的部件。"
+        "seen 逐项写：" + "；".join(f"{key}（{spot}）" for key, spot in spots.items()))
+    return question(
+        "viewing", "、".join(f"{item.view}:{item.ref[:12]}" for item in pictures), text, spec,
+        *(item.ref for item in pictures), spots, by=OBSERVER)
+
+
+def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVersion, pictures, viewing: Viewing | None):
     relations = rules.key_relations
     choices = "；".join(
         f"{key}（{relation.observe}）：" + "、".join(f"{effect.id}={effect.text}" for effect in relation.effects)
@@ -68,11 +106,23 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
         "都不符合的在 temporary 立临时类"
     )
     basis = [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]
-    return question("observation", item.id, text, spec, item.id, basis)
+    if not pictures:
+        return question("observation", item.id, text, spec, item.id, basis)
+    names = "、".join(f"{picture.view}={rules.views[picture.view].label or picture.view}" for picture in pictures)
+    again = "".join(f"。{picture.view} 是重出的，先复验原来的问题“{picture.issue}”是否已改正" for picture in pictures if picture.issue)
+    return question("observation", item.id, (
+        f"{text}。以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
+        f"商品画错、关键处被遮挡或看不清的，在 flaws 写明是哪个视图、什么问题{again}"),
+        spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing))
 
 
-def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict) -> Feature:
+def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict, pictures) -> Feature:
     where, relations = f"对候选 {item.id} 的观察", rules.key_relations
+    flaws = {flaw.view: flaw.text for flaw in answer.flaws}
+    if len(flaws) != len(answer.flaws) or not set(flaws) <= {picture.view for picture in pictures}:
+        raise ContractError(f"{where}在 flaws 里重复写了视图，或写了没有图的视图")
+    evidence = tuple(Evidence(picture.view, picture.ref, flaws.get(picture.view)) for picture in pictures)
+    sound = {found.view for found in evidence if not found.flaw}
     if set(answer.effects) != set(relations):
         wrong = sorted(set(answer.effects) ^ set(relations))
         raise ContractError(f"{where}应恰好覆盖全部关键关系，看不清写 {UNKNOWN}。多出或漏掉：{'、'.join(wrong)}")
@@ -87,8 +137,10 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation
                 raise ContractError(f"{where}写了 {key} 没有声明的作用 {effect}，新作用须先在 temporary 说明")
             if temporary.setdefault((key, effect), text) != text:
                 raise ContractError(f"临时作用 {effect} 在 {key} 上有两种说明，无法判断是否同一类")
-        traits[key] = Trait(effect, "confirmed" if relation.confirmed_by == "text" else "claimed", text)
-    return Feature(item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis)
+        proven = relation.confirmed_by == "text" or (relation.views and set(relation.views) <= sound)
+        traits[key] = Trait(effect, "confirmed" if proven else "claimed", text)
+    return Feature(
+        item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence, answer.model)
 
 
 @answered(CompareResult)

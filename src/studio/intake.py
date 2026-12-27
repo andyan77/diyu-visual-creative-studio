@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from contracts.codec import digest
+import hashlib
+from pathlib import Path
+
+from contracts.codec import ContractError, digest
 from contracts.search import Commission, Matrix, SearchSpec
+from harness.images import inspect
 
 OPPORTUNITIES = 4
 MAX_CANDIDATES = 12
@@ -32,4 +36,22 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         # 架构默认留 1 次开放发现。该能力在 I3 接入，此前默认按 0。
         discovery=default(commission.discovery, 0),
         seed=commission.seed,
+        images=commission.images,
     )
+
+
+def attach(commission: dict, folder: Path) -> tuple[dict, dict[str, Path]]:
+    """委托文件里的图片只写本机路径（path）。换成校验值，路径不进委托，另行返回“来源 → 路径”供登记。"""
+    images, paths = [], {}
+    for image in commission.get("images", ()):
+        if not isinstance(image, dict) or "path" not in image:
+            raise ContractError("委托的每张图片须写明 source、version、role 和 path")
+        path = folder / image["path"]
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            raise ContractError(f"读不到图片 {image.get('source')}：{error.strerror}")
+        paths[image.get("source")] = path
+        images.append({**{key: value for key, value in image.items() if key != "path"},
+                       "media_type": inspect(data)["media_type"], "ref": hashlib.sha256(data).hexdigest()})
+    return ({**commission, "images": images} if images else commission), paths

@@ -13,7 +13,7 @@ from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Progress, SearchStart, SearchState,
+    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Gap, Progress, SearchStart, SearchState,
 )
 
 ORDER = ("pause", "repair", "stop", "exploit", "explore", "keep")
@@ -68,10 +68,13 @@ def _update(state: SearchState, event: Event) -> SearchState:
         return replace(
             state, progress=progress, features={k: v for k, v in state.features.items() if k in current},
             verdicts={k: v for k, v in state.verdicts.items() if k in current},
+            gaps={k: v for k, v in state.gaps.items() if v.candidate in current},
         )
-    item = event.feature or event.verdict
+    item = event.feature or event.verdict or event.gap
     if not any(item.candidate in place.candidates for place in state.progress.values()):
         raise ContractError(f"候选 {item.candidate} 没有对应的返回")
+    if event.gap:
+        return replace(state, gaps={**state.gaps, f"{item.candidate}/{item.view}": item})
     if event.verdict:
         if not fits(item, state.features.get(item.candidate)):
             return state
@@ -79,7 +82,10 @@ def _update(state: SearchState, event: Event) -> SearchState:
     if set(item.traits) != set(state.effects):
         raise ContractError(f"候选 {item.candidate} 的特征没有恰好覆盖全部关键关系")
     features = {**state.features, item.candidate: item}
-    return replace(state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))})
+    # 重新看过图，原先缺的图和图上的问题都以这次为准。还有问题的，随后再送一次。
+    return replace(
+        state, features=features, verdicts={k: v for k, v in state.verdicts.items() if fits(v, features.get(k))},
+        gaps={k: v for k, v in state.gaps.items() if v.candidate != item.candidate})
 
 
 def _responses(state: SearchState) -> dict[str, str]:
@@ -173,6 +179,9 @@ def _actions(state: SearchState, responses, cells, aligned):
             finished = False
             yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
 
+    for key, item in sorted(state.gaps.items()):
+        finished = False
+        yield _fill(key, item)
     placed = {name for place in state.progress.values() for name in place.candidates}
     for name in sorted(placed):
         item, verdict = state.features.get(name), state.verdicts.get(name)
@@ -207,3 +216,12 @@ def _actions(state: SearchState, responses, cells, aligned):
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
                 rest += "，其中有的只有文字主张，没有都确证"
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")
+
+
+def _fill(key: str, item: Gap) -> Action:
+    """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。"""
+    fact = f"图有问题：{item.flaw}" if item.flaw else "缺必要的图，保留待核，不凭文字淘汰"
+    if item.barred:
+        return Action("pause", key, f"{fact}。执行保障现在不放行，先不出图。{item.barred}", "evidence", (item.candidate,))
+    advice = "以原请求为前序重出这一张，并复验原来的问题" if item.flaw else "只补这一张"
+    return Action("repair", key, f"{fact}。{advice}", "evidence", (item.candidate,))

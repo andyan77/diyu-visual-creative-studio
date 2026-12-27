@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import added
+from contracts.execution import ImageInput
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,9 @@ class Commission:
     max_candidates: int | None = None
     discovery: int | None = None
     seed: int = 0
+    # 商品原图与参考图，按送达次序。shown 列出其中可以在选稿页面上给用户看的来源，没列的一律不外露。
+    images: tuple[ImageInput, ...] = added(())
+    shown: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,16 @@ class SearchSpec:
     max_candidates: int
     discovery: int
     seed: int
+    images: tuple[ImageInput, ...] = added(())
+
+
+@dataclass(frozen=True)
+class View:
+    """一种必要视图。text 写明画面里必须看清什么，会原样发给出图的一方。"""
+
+    id: str
+    text: str
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +111,7 @@ class Relation:
     """effects 由专业方事先声明，写了才是比较候选的关键关系。
 
     confirmed_by 说明凭什么才能确证作用。凭画面的，只有文字时一律算文字主张。
+    views 是看清这项关系所需的全部视图，都有合格的图才算确证。没有写的，凭画面的关系无从确证。
     """
 
     id: str
@@ -106,6 +121,7 @@ class Relation:
     same_as: str | None = None
     effects: tuple[Effect, ...] = added(())
     confirmed_by: Literal["preview", "text"] = added("preview")
+    views: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -167,6 +183,7 @@ class Matrix:
     search_directions: tuple[Direction, ...]
     shared_defaults: tuple[SharedDefault, ...] = ()
     delivery_directions: tuple[DeliveryDirection, ...] = added(())
+    views: tuple[View, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -197,7 +214,7 @@ class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。"""
 
     id: str
-    kind: Literal["shared_limit", "observation", "appraisal", "interchange", "ranking"]
+    kind: Literal["shared_limit", "viewing", "observation", "appraisal", "interchange", "ranking", "merge"]
     subject: str
     text: str
     answer_by: str

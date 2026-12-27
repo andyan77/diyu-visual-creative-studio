@@ -1,6 +1,7 @@
 """候选、主责的判断、实际特征、搜索状态与交付清单。
 
-主责的四种判断都按问题 ID 对应，并必须写明是否为替代数据（stand_in）。
+各种判断都按问题 ID 对应，并必须写明是否为替代数据（stand_in）。by 是有权作判断的一方。
+由模型代为作出的在 model 写明执行端，一律属于未经校准的模型判断。用户的看图确认和选定没有 model，只能由用户本人作出。
 """
 
 from __future__ import annotations
@@ -8,18 +9,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from contracts.codec import Verbatim
+from contracts.codec import Verbatim, added
 from contracts.search import Effect, Matrix, Question, TaskPlan, TaskSpec
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
 Level = Literal["confirmed", "claimed"]
 Status = Literal["OK", "NEEDS", "INVALID_INPUT", "UNSUPPORTED"]
+# 先看图的一方不是主责，看的时候也不知道方案。
+OBSERVER, USER = "独立观察者", "用户"
 
 
 @dataclass(frozen=True)
 class CandidateVersion:
-    """一份完整方案。ID 由任务版本和内容算出，同一内容再次返回不增项。request_id 和 raw_ref 指向首次返回它的原件。"""
+    """一份完整方案。ID 由任务版本和内容算出，同一内容再次返回不增项。request_id 和 raw_ref 指向首次返回它的原件。
+
+    parent 是改版所依据的上一版。
+    """
 
     id: str
     task_id: str
@@ -30,9 +36,65 @@ class CandidateVersion:
     request_id: str
     index: int
     raw_ref: str
+    parent: str | None = added(None)
 
 
-# ---- 主责的判断 ----
+@dataclass(frozen=True)
+class Revision:
+    """主责改出的新版。keeps 写明哪些视图不受影响、可以沿用上一版的图，以及依据。没有写的视图重新出图。"""
+
+    parent: str
+    proposal: str
+    key_relations: tuple[str, ...]
+    conditions: tuple[str, ...]
+    by: str
+    stand_in: bool
+    basis: str
+    keeps: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Preview:
+    """某一版方案的一张预览图。issue 是重出时要改正的问题，须在新图上复验。reused 写明沿用自哪一版及依据。
+
+    visibility 为 confirmed 才证明出图的一方收到了全部文字和商品原图。
+    """
+
+    candidate: str
+    view: str
+    source: str
+    version: str
+    ref: str
+    media_type: str
+    width: int
+    height: int
+    request_id: str
+    visibility: Literal["confirmed", "unknown"]
+    issue: str | None = None
+    reused: str | None = None
+
+
+# ---- 观察与主责的判断 ----
+
+
+@dataclass(frozen=True)
+class Viewing:
+    """只看图、不看方案时写下的事实。goods 是画面里商品的样子，seen 逐项关系写看到什么。"""
+
+    question_id: str
+    goods: str
+    seen: dict[str, str]
+    by: str
+    stand_in: bool
+    model: str | None = added(None)
+
+
+@dataclass(frozen=True)
+class Flaw:
+    """某个视图画错商品、遮挡或看不清。这张图因此不能证明任何作用。"""
+
+    view: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -46,6 +108,8 @@ class Observation:
     stand_in: bool
     basis: str
     temporary: tuple[Effect, ...] = ()
+    flaws: tuple[Flaw, ...] = added(())
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -58,6 +122,7 @@ class Appraisal:
     stand_in: bool
     basis: str
     develop: str | None = None
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -69,6 +134,31 @@ class Interchange:
     by: str
     stand_in: bool
     basis: str
+    model: str | None = added(None)
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    """用户看过原图后，决定一组可互换的方案是否共用一个代表。没有回答或跳过都不合并。"""
+
+    question_id: str
+    answer: Literal["confirmed", "rejected", "skipped"]
+    by: str
+    stand_in: bool
+
+
+@dataclass(frozen=True)
+class Choice:
+    """用户选定或撤回某一版。standing 是选定时合格判断及其依据的摘要，之后有变就要复核。"""
+
+    candidate: str
+    delivery: str
+    cea: str
+    images: dict[str, str]
+    standing: str
+    chosen: bool
+    by: str
+    stand_in: bool
 
 
 @dataclass(frozen=True)
@@ -80,6 +170,7 @@ class Ranking:
     reasons: dict[str, str]
     by: str
     stand_in: bool
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -89,6 +180,7 @@ class Reviews:
     appraisals: tuple[Appraisal, ...] = ()
     interchanges: tuple[Interchange, ...] = ()
     rankings: tuple[Ranking, ...] = ()
+    viewings: tuple[Viewing, ...] = added(())
 
 
 # ---- C05、C06：特征与比较 ----
@@ -102,8 +194,27 @@ class Trait:
 
 
 @dataclass(frozen=True)
+class Evidence:
+    """认作用时依据的一张图。有 flaw 的不能证明作用。"""
+
+    view: str
+    ref: str
+    flaw: str | None = None
+
+
+@dataclass(frozen=True)
+class Gap:
+    """方案缺一张必要的图，或已有的图有问题（flaw）。barred 是执行保障现在不放行出图的原因。"""
+
+    candidate: str
+    view: str
+    flaw: str | None = None
+    barred: Verbatim | None = None
+
+
+@dataclass(frozen=True)
 class Feature:
-    """从原件认出的实际特征，与计划意图分开。traits 覆盖全部关键关系。"""
+    """从原件认出的实际特征，与计划意图分开。traits 覆盖全部关键关系，evidence 是所依据的图。"""
 
     candidate: str
     task_id: str
@@ -112,11 +223,13 @@ class Feature:
     by: str
     stand_in: bool
     basis: str
+    evidence: tuple[Evidence, ...] = added(())
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """premise 是作出判断时所依据的响应、全部实际作用和证据级别的摘要，供下游核对，不给使用者看。"""
+    """premise 是作出判断时所依据的响应、全部实际作用、证据级别和图的摘要，供下游核对，不给使用者看。"""
 
     candidate: str
     verdict: Literal["qualified", "rejected", "pending"]
@@ -125,11 +238,12 @@ class Verdict:
     basis: str
     premise: str
     develop: str | None = None
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
 class ObserveResult:
-    """used 列出实际依据了哪些问题的判断。"""
+    """used 列出实际依据了哪些问题的判断。gaps 里的方案要先有合格的图，在那之前不问是否合格。"""
 
     status: Status
     features: tuple[Feature, ...] = ()
@@ -137,6 +251,7 @@ class ObserveResult:
     needs: tuple[Question, ...] = ()
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
+    gaps: tuple[Gap, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -190,6 +305,7 @@ class Event:
     progress: Progress | None = None
     feature: Feature | None = None
     verdict: Verdict | None = None
+    gap: Gap | None = None
 
 
 @dataclass(frozen=True)
@@ -199,6 +315,7 @@ class SearchState:
     progress: dict[str, Progress]
     features: dict[str, Feature] = field(default_factory=dict)
     verdicts: dict[str, Verdict] = field(default_factory=dict)
+    gaps: dict[str, Gap] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -286,6 +403,7 @@ class Placement:
     by: str
     stand_in: bool
     members: tuple[str, ...] = ()
+    model: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -320,8 +438,11 @@ class DeliveryList:
 
 @dataclass(frozen=True)
 class DeliverResult:
+    """offers 是请用户看图确认的合并，不回答也不影响清单。"""
+
     status: Status
     delivery: DeliveryList | None = None
     needs: tuple[Question, ...] = ()
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
+    offers: tuple[Question, ...] = ()
