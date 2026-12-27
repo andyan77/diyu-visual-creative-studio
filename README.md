@@ -2,7 +2,7 @@
 
 **工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。专业判断为替代数据，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
 
 构建方从 [AGENTS.md](AGENTS.md) 进入。
 
@@ -95,6 +95,66 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 | `request_id` | 方案来自哪次请求，用 `query --request` 看原返 |
 
 矩阵要声明 `delivery_directions`，相关关系要声明 `effects`，才能组织清单。I1 的两个样例没有这些声明，`deliver` 会说明原因。
+
+## 运行 I3.2：看图选稿
+
+从商品原图走到本机网页：按方向看系列组图，打开大图和同一版创意执行说明（CEA），选定，关掉再打开还能找回。
+
+先用程序画的示意图走一遍，不联网、不调用模型。四条依次执行，`DRAWN` 换成仓库外的任一目录：
+
+```bash
+python3 tests/cases/visual-boundary/draw.py DRAWN
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/visual-boundary/replies.json --pictures DRAWN/pictures.json run --run demo-5 --commission DRAWN/commission.json --matrix tests/cases/visual-boundary/matrix.json --grant tests/cases/visual-boundary/grant.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-5 --reviews tests/cases/visual-boundary/reviews.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio desk --run demo-5 --rehearse
+```
+
+最后一条会打印一个 `http://127.0.0.1:…` 网址，在本机浏览器里打开，用完按 Ctrl+C 关闭。网址带一次性口令，每次启动都会换，只有本机能打开。`--rehearse` 是演练，页面上的确认和选定记为替代数据。**自己选稿时去掉它**，选定才算你的决定。
+
+页面上能做什么：
+
+| 操作 | 说明 |
+|---|---|
+| 切方向、层级和每个方向的数量 | 只改变展示，不出图也不调用模型。“恢复默认”得到原来的清单 |
+| 点开一张图 | 左边看原图和商品原图，右边是同一版 CEA。没有列入的方案也能打开，写明原因 |
+| 确认能否合并 | 主责认为几案可以互换时才问你，一组只问一次。拒绝、跳过或不回答都分开展示 |
+| 选定、撤回 | 立即保存。之后图或判断有变，会标出“依据有变，请复核”。选定不等于批准制作 |
+| 看过的清单 | 找回以前打开过的那一版 |
+
+### 怎样判断
+
+矩阵用 `views` 声明视图，每项关系写明要看清它需要哪些视图。`run` 取回方案后，按“方案 × 必要视图”补齐预览图，先用已有的，缺的才出。商品原图写在委托的 `images` 里。判断分三步，每步都绑定到具体的图：
+
+1. 独立观察者只看图写事实，问题里没有方案、任务和候选编号。
+2. 主责对照这份观察、商品原图和方案，认出作用，写明哪张图有问题。
+3. 再判是否合格，之后是互换和排序。
+
+缺图或图有问题的方案列为待核，不凭文字淘汰，也不参加相关方向的排序。换了图就要重新判断，换的是与关键关系无关的图时不重问。
+
+判断有两种来源。人作判断时用 `--reviews`。加 `--judge` 则由执行端的模型作判断，**结果一律标明“模型判断，未经校准”**，不能代替专家。你在页面上的确认和选定只能由页面操作产生，模型和判断文件都写不进去。
+
+### 用真实模型出图
+
+在命令前加 `--codex-home 专用目录`（准备方法见下一节），其余不变。**这会消耗订阅额度**，次数和张数以授权文件为准，用途须含 `preview`，用模型判断时还须含 `review`：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --codex-home 专用目录 deliver --run 运行ID --judge
+```
+
+| 要做的事 | 命令 |
+|---|---|
+| 图有问题，重出这一张 | `redo --run … --request 原请求 --reason user_request`，自动带上看图时记下的问题，也可用 `--issue` 写明 |
+| 张数用完了 | 先报差额，不自动加。同意增加时用 `raise --run … --id 标识 --add images=1 --basis 依据`，再执行 `redo` 或 `resume` |
+| 主责改了方案 | `revise --run … --revision 文件`，文件里逐个写明哪些视图可以沿用旧图及依据，其余的用 `resume` 补 |
 
 ## 图像通道与 Codex 适配端（I3.1）
 

@@ -19,6 +19,11 @@ class ChainTest(VisualCase):
         product = self.commission["images"][0]["ref"]
         for entry in self.executor.ledger().values():
             self.assertEqual(entry["images"], [[product]])
+        # 构思时就知道选稿要看哪些视图，免得方案写的取景与图对不上。
+        views = {view["id"]: view["text"] for view in self.matrix["views"]}
+        ideas = [text for _, text in self.texts() if "本次任务" in text]
+        self.assertEqual(sorted((views["full"] in text, views["cuffs"] in text) for text in ideas), [(True, False), (True, True), (True, True)])
+        self.assertFalse(any(views["collar"] in text for text in ideas))
         found = studio.deliver("r1")
         self.assertEqual((found["status"], found["complete"], found["receipt"]), ("OK", True, {"listed": 3, "delivered": 3, "short": []}))
         self.assertEqual(self.ranks(found), {"form": [INVERT, RHYTHM, FOLD], "detail": [RHYTHM, FOLD]})
@@ -177,6 +182,12 @@ class RepairTest(VisualCase):
         swapped = copy.deepcopy(right)
         swapped["list"][0]["images"] = right["list"][1]["images"]
         self.assertEqual(Receiver(studio.harness, "r1").check(swapped)["delivered"], 2)
+        # CEA 自己也登记成了另一案的图：两边一致，但图不是这一版的。
+        cea = copy.deepcopy(studio.harness.recorded("r1", "cea")[right["list"][0]["cea"]])
+        cea["images"] = studio.harness.recorded("r1", "cea")[right["list"][1]["cea"]]["images"]
+        studio.harness.record("r1", "cea", "A-错图", cea)
+        swapped["list"][0]["cea"] = "A-错图"
+        self.assertIn("不是这一版方案的", Receiver(studio.harness, "r1").check(swapped)["short"][0]["reasons"][0])
         studio.harness.record("r1", "delivery", key, right, revise=True)
         self.assertEqual(Receiver(studio.harness, "r1").check(right), {"listed": 3, "delivered": 3, "short": []})
         self.assertEqual((studio.choose("r1", key, right["list"][0]["id"], stand_in=True)["status"], self.drawn()), ("OK", 5))

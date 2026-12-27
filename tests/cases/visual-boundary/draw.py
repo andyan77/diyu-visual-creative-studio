@@ -15,7 +15,7 @@ PAPER, SKIN, SHIRT, KNIT, PANTS, BUTTON = (244, 241, 235), (222, 184, 160), (120
 
 
 def paint(shapes) -> bytes:
-    """按次序画矩形：左、上、右、下、颜色。不压缩，保证各处画出的文件逐字节相同。"""
+    """按次序画矩形：左、上、右、下、颜色。自己写不压缩的数据块，换 Python 或 zlib 版本画出的文件也逐字节相同。"""
     rows = [bytearray(bytes(PAPER) * WIDTH) for _ in range(HEIGHT)]
     for left, top, right, bottom, color in shapes:
         for row in rows[top:bottom]:
@@ -23,8 +23,11 @@ def paint(shapes) -> bytes:
 
     def chunk(kind: bytes, body: bytes) -> bytes:
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    raw = b"".join(b"\0" + row for row in rows)
+    parts = [raw[at:at + 65535] for at in range(0, len(raw), 65535)]
+    blocks = b"".join(struct.pack("<BHH", part is parts[-1], len(part), 65535 - len(part)) + part for part in parts)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 2, 0, 0, 0)) + chunk(
-        b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows), 0)) + chunk(b"IEND", b"")
+        b"IDAT", b"\x78\x01" + blocks + struct.pack(">I", zlib.adler32(raw))) + chunk(b"IEND", b"")
 
 
 def buttons(count: int, top: int, step: int):

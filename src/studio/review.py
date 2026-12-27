@@ -98,7 +98,7 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
     """使用者必须知道的限制：证据只有文字、判断含替代数据或出自模型、还有没收齐的位置和图。"""
     lines = []
     if any(trait.level == "claimed" and trait.text for item in features for trait in item.traits.values()):
-        lines.append("凭画面才能确证的作用目前只有文字主张，没有看图核实")
+        lines.append(("有的作用" if pictures else "凭画面才能确证的作用") + "目前只有文字主张，没有看图核实")
     stand_in = sum(item.stand_in for item in judgments)
     if stand_in:
         lines.append(f"{len(judgments)} 条判断中有 {stand_in} 条是替代数据，不代表专业质量")

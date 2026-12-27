@@ -367,6 +367,7 @@ class RefuseTest(CodexCase):
         """环境不合要求：一次也不调用，写明原因，修好后沿用原身份继续。"""
         repository = self.home / "repo"
         (repository / ".git").mkdir(parents=True)
+        (repository / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         (self.home / ".codex").mkdir()
         cases = {
             "日常使用的": {"codex_home": self.home / ".codex"}, "先建好": {"codex_home": self.home / "没有"},

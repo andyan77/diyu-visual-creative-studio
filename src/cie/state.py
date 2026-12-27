@@ -193,10 +193,10 @@ def _actions(state: SearchState, responses, cells, aligned):
                 what = "、".join(unclear) or "对任务的响应"
                 yield Action("keep", name, f"{what}看不清或没有核实送达，先查原件。核清之前不作依赖它的合并或改派", "evidence", (name,))
         if verdict and verdict.verdict == "pending":
-            yield Action("keep", name, f"关键依据不足，暂列待核：{verdict.basis}", "evidence", (name,))
+            yield Action("keep", name, f"关键依据不足，暂列待核：{_clause(verdict.basis)}", "evidence", (name,))
         if verdict and verdict.develop:
             gap = None if verdict.verdict == "qualified" else "quality"
-            yield Action("exploit", name, f"值得深化，还缺：{verdict.develop}。须另有获准的深化机会，本次不自动执行", gap, (name,))
+            yield Action("exploit", name, f"值得深化，还缺：{_clause(verdict.develop)}。须另有获准的深化机会，本次不自动执行", gap, (name,))
         elif verdict and verdict.verdict == "rejected":
             yield Action("keep", name, f"未达底线，原件保留，不因此换题：{verdict.basis}", "quality", (name,))
 
@@ -218,9 +218,14 @@ def _actions(state: SearchState, responses, cells, aligned):
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")
 
 
+def _clause(text: str) -> str:
+    """判断者写的话接进句子中间，去掉末尾的句号。"""
+    return text.rstrip("。")
+
+
 def _fill(key: str, item: Gap) -> Action:
     """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。"""
-    fact = f"图有问题：{item.flaw}" if item.flaw else "缺必要的图，保留待核，不凭文字淘汰"
+    fact = f"图有问题：{_clause(item.flaw)}" if item.flaw else "缺必要的图，保留待核，不凭文字淘汰"
     if item.barred:
         return Action("pause", key, f"{fact}。执行保障现在不放行，先不出图。{item.barred}", "evidence", (item.candidate,))
     advice = "以原请求为前序重出这一张，并复验原来的问题" if item.flaw else "只补这一张"

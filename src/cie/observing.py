@@ -77,6 +77,13 @@ def premise(feature: Feature) -> str:
     return digest([feature.response, grounds(feature)])
 
 
+# 怎样算图有问题。标准变了，按旧标准作的观察不再沿用。
+FLAWS = (
+    "商品画错，或图没有照方案把该看的关系、该露出的部位画清楚的，在 flaws 写明是哪个视图、什么问题。"
+    "方案有意盖住或不入画的部分不算问题"
+)
+
+
 def fits(verdict: Verdict, feature: Feature | None) -> bool:
     """合格判断所依据的就是当前特征，才可以采用。"""
     return feature is not None and verdict.premise == premise(feature)
@@ -112,8 +119,8 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
     again = "".join(f"。{picture.view} 是重出的，先复验原来的问题“{picture.issue}”是否已改正" for picture in pictures if picture.issue)
     return question("observation", item.id, (
         f"{text}。以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
-        f"商品画错、关键处被遮挡或看不清的，在 flaws 写明是哪个视图、什么问题{again}"),
-        spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing))
+        f"{FLAWS}{again}"),
+        spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS)
 
 
 def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict, pictures) -> Feature:

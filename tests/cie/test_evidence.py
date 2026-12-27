@@ -1,6 +1,7 @@
 """看图证据：缺图、画错、补齐、换图各影响哪些判断，可互换的一组怎样请用户确认。"""
 
 import unittest
+from unittest.mock import patch
 
 from support import Desk, reasons, review_rules, shown
 
@@ -220,6 +221,16 @@ class GapActionTest(unittest.TestCase):
         self.assertFalse([a for a in found.actions if a.kind == "stop"])
         blocked = self.follow(desk, {"candidate": "乙", "view": "full", "barred": "余量不足"})
         self.assertEqual([(a.kind, a.target) for a in blocked.actions if a.gap == "evidence" and "/" in a.target], [("pause", "乙/full")])
+
+    def test_new_standard_for_flaws_asks_again(self):
+        """怎样算图有问题变了，按旧标准作的观察不再沿用。有意盖住的部分不算问题，这一条写在问题里。"""
+        desk = Eyes({"甲": AB})
+        desk.observe()
+        asked = desk.look((), (), desk.looked).needs
+        self.assertIn("方案有意盖住或不入画的部分不算问题", asked[0].text)
+        self.assertEqual(desk.look(desk.seen, desk.judged, desk.looked).status, "OK")
+        with patch("cie.observing.FLAWS", "另一套标准"):
+            self.assertEqual([q.kind for q in desk.look(desk.seen, desk.judged, desk.looked).needs], ["observation"])
 
     def test_looking_again_settles_the_old_gap(self):
         desk = Eyes({"甲": AB}, flaws={("甲", "full"): "扣子画错"})

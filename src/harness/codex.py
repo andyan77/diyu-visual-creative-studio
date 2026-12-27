@@ -26,6 +26,8 @@ from pathlib import Path
 from contracts.codec import dump, parse, text_digest
 from contracts.execution import Capabilities, ImageLimits, Outbound, Receipt, ReturnedImage
 
+from harness.store import in_repository
+
 # 与执行一项写定的任务无关的功能全部关掉：执行命令、读取其他文件、插件、联网、浏览器、派生代理、后台进程和跨任务记忆。
 # 记忆默认就是关的，这里防的是专用目录里被打开过：那会把旧任务的内容带给专家，还会另发请求去写记忆。
 OFF = (
@@ -200,7 +202,7 @@ class CodexExecutor:
         """发送前核运行环境，不合要求的返回原因。"""
         if self.home == (Path.home() / ".codex").resolve() or not self.home.is_dir():
             return "CODEX_HOME 须是专用的目录，先建好并登录，不能用日常使用的 ~/.codex"
-        if any((folder / ".git").exists() for place in (self.folder, self.home) for folder in (place, *place.parents)):
+        if in_repository(self.folder, self.home):
             return "CODEX_HOME 和运行目录都须在代码仓库外"
         try:
             state = subprocess.run(

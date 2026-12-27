@@ -87,7 +87,9 @@ class PageTest(DeskCase):
     def test_level_without_a_ranking_shows_the_originals_undecided(self):
         self.prepared()
         self.open()
+        sent = len(self.texts())
         found = self.state("level=L3")
+        self.assertEqual(len(self.texts()), sent, "网页不应代主责去问模型")
         self.assertEqual((found["status"], found["groups"], len(found["rest"]), found["waiting"] > 0), ("NEEDS", [], 3, True))
         self.assertTrue(all(found["cards"][name]["images"] for name in found["rest"]))
         self.assertEqual(self.get("state?level=L9")[0], 409)

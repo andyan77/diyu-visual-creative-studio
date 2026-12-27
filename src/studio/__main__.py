@@ -10,7 +10,7 @@ from pathlib import Path
 
 from contracts.codec import parse
 from contracts.execution import Grant
-from harness import Harness, owner_project
+from harness import Harness, Refused, in_repository, owner_project
 from harness.codex import CodexExecutor
 from harness.controlled import FAULTS, ControlledExecutor
 from studio.app import Studio
@@ -93,7 +93,7 @@ def load(path: Path):
 
 def work(options: argparse.Namespace) -> dict:
     home = options.home.expanduser().resolve()
-    if any((folder / ".git").exists() for folder in (home, *home.parents)):
+    if in_repository(home):
         return {"status": "INVALID_INPUT", "reasons": ["运行数据目录在代码仓库内，请用 --home 指定仓库外的目录"]}
     starting = options.command in ("plan", "run")
     if starting:
@@ -145,6 +145,8 @@ def main() -> int:
     options = arguments()
     try:
         result = work(options)
+    except Refused as refusal:
+        result = {"status": refusal.status, "reasons": [refusal.reason]}
     except (OSError, ValueError, RuntimeError) as error:
         result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))

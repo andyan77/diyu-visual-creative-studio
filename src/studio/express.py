@@ -40,7 +40,10 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
 def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, list[str]]:
     """来源 → 必须原样送达的句子。"""
     defaults = {item.id: item.text for item in matrix.shared_defaults}
-    observe = {item.id: item.observe for item in matrix.relations}
+    observe, needed = {item.id: item.observe for item in matrix.relations}, set()
+    for item in matrix.relations:
+        if item.id in (task.relation, *task.links):
+            needed |= set(item.views)
     lines = [f"本次任务：{task.text}", f"操作：{OPERATORS[task.operator]}", f"作用范围：{task.scope}"]
     lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
     lines += [f"沿用默认前提：{defaults[name]}" for name in task.keeps]
@@ -48,6 +51,8 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
         lines.append(f"本任务开放：不再要求“{defaults[task.opens]}”，可以改变它")
     lines += [f"同时考虑：{observe[name]}" for name in task.links]
     lines.append(f"差别在这里观察：{task.observe}")
+    # 不先说明，方案里写的取景会与选稿图对不上。
+    lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in matrix.views if view.id in needed]
     return {
         **given(spec), f"task:{task.id}": lines,
         "returns": ["返回一个 JSON 列表，每项写明 proposal（怎么做）、key_relations（靠什么关系成立）、"

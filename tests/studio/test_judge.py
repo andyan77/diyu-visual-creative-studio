@@ -14,7 +14,7 @@ INVERT, RHYTHM, FOLD = ORDER
 class Reader(ControlledExecutor):
     """收到看图判断时按图和全文作答，其余照旧。broken 是前几次要答坏的问题种类。"""
 
-    names, broken = {}, []
+    names, broken, blind = {}, [], False
 
     def _answer(self, request, text, fault, pictures):
         fields = request.returns.fields
@@ -28,7 +28,7 @@ class Reader(ControlledExecutor):
             self.broken.remove(kind)
             answer = {name: "说不好" for name in fields}
         return Receipt("completed", json.dumps([answer], ensure_ascii=False), received_digest=super()._answer(
-            request, text, None, pictures).received_digest, received_images=tuple(pictures))
+            request, text, None, pictures).received_digest, received_images=None if self.blind else tuple(pictures))
 
     def viewing(self, text, fields, names):
         facts = {f"seen_{k}" if k != "goods" else k: v for name in names for k, v in SEEN[name].items()}
@@ -104,6 +104,14 @@ class JudgeTest(VisualCase):
         self.assertEqual(done["status"], "OK")
         repeated = [p for p in studio.harness.query("r1")["positions"] if p["use"] == "review" and len(p["requests"]) == 2]
         self.assertEqual([[r["visibility"] for r in p["requests"]] for p in repeated], [["mismatch", "confirmed"]])
+
+    def test_answer_that_cannot_prove_it_saw_the_pictures_is_left_to_a_person(self):
+        """执行端说不清收没收到图：不采用，也不当作没有问题。"""
+        studio = self.prepare()
+        Reader.blind = True
+        self.addCleanup(setattr, Reader, "blind", False)
+        done = studio.deliver("r1", judge=True)
+        self.assertEqual((done["status"], {q["kind"] for q in done["needs"]}), ("NEEDS", {"viewing"}))
 
     def test_review_without_permission_says_so(self):
         self.grant["uses"] = ["ideation", "preview"]
