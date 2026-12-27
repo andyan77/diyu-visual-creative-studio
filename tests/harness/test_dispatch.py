@@ -183,7 +183,7 @@ class OnceTest(HarnessCase):
         reopened = self.attach()
         late = reopened.submit(task())
         self.assertEqual(late["request"]["request_id"], answers[0]["request"]["request_id"])
-        self.assertEqual([e["kind"] for e in late["request"]["events"]], ["reserved", "sent", "accepted", "received"])
+        self.assertEqual([e["kind"] for e in late["request"]["events"]], ["reserved", "sent", "delivering", "accepted", "received"])
         self.assertEqual(late["balance"], {"calls": 4})
         reopened.submit(task(slot="s2"))
         self.assertEqual(self.received(), 2)

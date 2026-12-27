@@ -5,13 +5,14 @@ import struct
 import tempfile
 import unittest
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from support import Gate, HarnessCase, grant, task
 
 from contracts.codec import ContractError, dump, parse
-from contracts.execution import ExecutionTask
+from contracts.execution import ExecutionTask, ReturnedImage
 from harness.controlled import ControlledExecutor, draw
 from harness.images import inspect
 
@@ -95,16 +96,16 @@ class InspectTest(unittest.TestCase):
 class DeliverTest(ImageCase):
     def test_images_go_out_in_order_and_come_back_readable_after_restart(self):
         harness = self.studio()
-        done = harness.submit(self.picture_task(items=2, images=2))
+        done = harness.submit(self.picture_task(items=2))
         request = done["request"]
         self.assertEqual((request["state"], request["visibility"], done["position"]["complete"]), ("received", "confirmed", True))
         (entry,) = self.executor.ledger().values()
         self.assertEqual(entry["images"], [[hashlib.sha256(data).hexdigest() for data in (COAT, KNIT, MOOD)]])
-        self.assertEqual([len(item["images"]) for item in done["position"]["items"]], [2, 2])
-        self.assertEqual((done["balance"], request["settled"]), ({"calls": 8, "images": 2}, {"calls": 1, "images": 4}))
+        self.assertEqual([len(item["images"]) for item in done["position"]["items"]], [1, 1])
+        self.assertEqual((done["balance"], request["settled"]), ({"calls": 8, "images": 4}, {"calls": 1, "images": 2}))
 
         again = self.attach()
-        self.assertEqual(again.submit(self.picture_task(items=2, images=2))["request"]["request_id"], request["request_id"])
+        self.assertEqual(again.submit(self.picture_task(items=2))["request"]["request_id"], request["request_id"])
         self.assertEqual(self.received(), 1)
         for item in again.query("r1")["positions"][0]["items"]:
             for ref in item["images"]:
@@ -146,7 +147,7 @@ class DeliverTest(ImageCase):
 
     def test_broken_or_missing_picture_only_costs_its_own_item(self):
         """坏图、缺图：只有那一项不完整，好的保留，坏图原件和原因可查，补缺只补一项。"""
-        for fault, reason in (("bad_image", "损坏或不完整"), ("no_image", "可用的只有 0 张")):
+        for fault, reason in (("bad_image", "损坏或不完整"), ("no_image", "没有返回图")):
             with self.subTest(fault):
                 harness = self.studio(fault, project=fault, id=fault, faults={"各出一版": fault})
                 mine = {"run_id": fault, "grant_id": fault, "project": fault}
@@ -163,6 +164,46 @@ class DeliverTest(ImageCase):
                 done = harness.submit(self.picture_task(items=1, **mine), again)
                 self.assertEqual((done["position"]["complete"], len(done["position"]["items"])), (True, 2))
                 self.assertEqual(done["position"]["items"][0], first["position"]["items"][0])
+
+    def test_only_the_missing_view_is_redone_and_goes_back_to_its_place(self):
+        """三个视图分成三项，只缺中间一张：另两张不重出，补回的放回第二位，每项仍是自己那张图。"""
+        views = {name: self.file(f"{name}.png", draw(name)) for name in ("正面", "背面", "细节")}
+        harness = self.studio()
+        harness.executor.replies = {"只补背面": ({"title": "背面"},), "各出一版": tuple({"title": name} for name in views)}
+        harness.executor.pictures = {"只补背面": (str(views["背面"]),), "各出一版": tuple(map(str, views.values()))}
+        answer = harness.executor._answer
+
+        def without_middle(*given):
+            receipt = answer(*given)
+            return replace(receipt, images=tuple(image for image in receipt.images if image.item != 1))
+
+        with mock.patch.object(harness.executor, "_answer", without_middle):
+            first = harness.submit(self.picture_task(items=3))
+        self.assertEqual([item["item"]["title"] for item in first["position"]["items"]], ["正面", "细节"])
+        self.assertEqual([(short["index"], short["reason"]) for short in first["request"]["result"]["incomplete"]], [(1, "应带 1 张图，没有返回图")])
+
+        gap = {**self.picture_task(), "segments": [{"source": "brief", "text": "只补背面"}], "must_carry": ["只补背面"]}
+        done = harness.submit(gap, {"predecessor": first["request"]["request_id"], "reason": "fill_gap"})
+        self.assertTrue(done["position"]["complete"])
+        shown = [(item["item"]["title"], harness.open_image("r1", item["images"][0])["data"]) for item in done["position"]["items"]]
+        self.assertEqual(shown, [(name, path.read_bytes()) for name, path in views.items()])
+        self.assertEqual((self.received(), done["request"]["settled"]), (2, {"calls": 1, "images": 1}))
+
+    def test_two_pictures_for_one_item_are_never_chosen_between(self):
+        """执行端给一项带回两张：不猜用哪张，只有这一项不完整，两张都留作证据并计入消耗。"""
+        harness = self.studio()
+        answer, extra = harness.executor._answer, self.file("多出.png", MOOD)
+
+        def doubled(*given):
+            receipt = answer(*given)
+            return replace(receipt, images=(*receipt.images, ReturnedImage(str(extra), 0)))
+
+        with mock.patch.object(harness.executor, "_answer", doubled):
+            done = harness.submit(self.picture_task(items=2))
+        (short,) = done["request"]["result"]["incomplete"]
+        self.assertEqual((short["index"], short["reason"]), (0, "应带 1 张图，返回了 2 张"))
+        self.assertEqual(([item["index"] for item in done["position"]["items"]], done["balance"]), ([1], {"calls": 8, "images": 3}))
+        self.assertEqual(len(done["request"]["result"]["images"]), 3)
 
     def test_unexpected_pictures_are_kept_and_counted(self):
         """R4：没有约定出图却返回了图：保存原件、计入消耗，不算进结果，也不因此放宽权限。"""
@@ -236,6 +277,7 @@ class RefuseTest(ImageCase):
         harness = self.studio()
         self.refused(harness, {**self.picture_task(), "use": "text_task"}, "INVALID_INPUT", "不出图")
         self.refused(harness, {**self.picture_task(items=2), "cost": {"images": 1}}, "INVALID_INPUT", "不能少于")
+        self.refused(harness, self.picture_task(images=2), "UNSUPPORTED", "每项最多返回一张图")
         self.refused(harness, self.picture_task(items=7), "LIMIT", "images 需要 7")
         self.refused(harness, self.picture_task(given=self.images * 2), "UNSUPPORTED", "最多收 5 张")
         wide = self.admit(harness, "r1", "商品:横幅", draw("宽", 6001, 2))

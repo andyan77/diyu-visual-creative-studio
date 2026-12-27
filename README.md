@@ -98,7 +98,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 ## 图像通道与 Codex 适配端（I3.1）
 
-任务可带多张图，返回也可带多张图。下面单独使用 Harness，不需要 CIE。把三处路径换成仓库外的位置，用 `PYTHONPATH=src` 运行：
+任务可带多张图。返回按项带图，每项最多一张，多个视图分成多项或多个请求。下面单独使用 Harness，不需要 CIE。把三处路径换成仓库外的位置，用 `PYTHONPATH=src` 运行：
 
 ```python
 from harness import Harness
@@ -128,7 +128,7 @@ for item in done["position"]["items"]:
 
 - **登记**　图片按来源和版本登记在项目内，换了文件须换版本号。别的项目不能引用，也不能读取。支持 PNG、JPEG、WebP。PNG 能查出任何损坏，JPEG 和 WebP 只能查出截断。
 - **送达**　`visibility` 为 `confirmed` 表示执行端收到的文字和每张图都与原件一致，次序也一致。漏图、错序为 `mismatch`，结果不采用。
-- **返回**　坏图、缺图只影响所属的那一项，可用 `fill_gap` 只补缺的。意外多出的图照样保存并计入消耗。
+- **返回**　`returns` 里的 `images` 只能是 0 或 1，写更大的数会被拒绝。坏图、缺图只影响所属的那一项，可用 `fill_gap` 只补缺的，补回后放在原来的位置。`incomplete` 写明缺的是第几项（从 0 数起），各项内容不同时，补缺任务的文字要写明补哪一项。执行端给同一项带回多张时不猜用哪张，这一项算不完整。意外多出的图照样保存并计入消耗。
 - **尺寸**　图片长边不超过 6000 像素、总像素不超过 980 万，才能原样送达。更大的会被拒绝，请缩小后登记为新版本。
 
 改用 Codex 时，把执行端换成 `CodexExecutor(运行目录, 专用的 CODEX_HOME)`，从 `harness.codex` 导入，其余不变。**这会消耗账号的订阅额度**，次数和张数以授权文件写明的上限为准。使用前：

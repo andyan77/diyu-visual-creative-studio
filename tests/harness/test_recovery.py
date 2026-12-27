@@ -79,6 +79,35 @@ class RecoveryTest(HarnessCase):
         self.assertEqual(harness.resume("r1")["balance"], {"calls": 4})
         self.assertEqual(self.received(), 1)
 
+    def test_process_killed_after_dispatch_but_before_acceptance(self):
+        """已登记发出、执行端没有收下就中断：恢复一次即让出并发并沿用原身份执行，只收下一次。"""
+        for moment in ("between", "arrived"):
+            with self.subTest(moment):
+                harness = self.crash(moment)
+                self.assertEqual((harness.query("r1")["positions"][0]["state"], self.received()), ("sent", 0))
+                done = harness.resume("r1")
+                self.assertEqual((done["positions"][0]["complete"], self.received(), done["balance"]), (True, 1, {"calls": 3}))
+            self.home = self.home / "再来一次"
+            self.home.mkdir()
+
+    def test_process_killed_while_executing(self):
+        """已收下、还没有结果就中断：核实执行进程已不在，让出并发，费用按预留上界计，不重发。"""
+        harness = self.crash("running")
+        for _ in range(2):
+            place = harness.resume("r1")["positions"][0]
+        self.assertEqual((place["state"], place["running"], self.received()), ("failed", [], 1))
+        self.assertIn("预留上界", place["requests"][0]["note"])
+
+    def test_dispatch_recorded_by_an_earlier_version_is_not_called_unaccepted(self):
+        """旧版的发送没有登记过是否开始送达：不能因此当成从未受理，照旧按结果不明处理。"""
+        harness = self.open(faults={"标题": "blind"})
+        first = harness.submit(task())["request"]["request_id"]
+        with harness.store.write() as db:
+            db.execute("DELETE FROM events WHERE kind IN ('delivering', 'accepted')")
+            db.execute("UPDATE events SET body = json_remove(body, '$.delivery') WHERE kind = 'sent'")
+        self.assertEqual(self.attach().resume("r1")["positions"][0]["running"], [first])
+        self.assertEqual(self.received(), 1)
+
     def test_process_killed_after_acceptance(self):
         harness = self.crash("after")
         self.assertEqual(harness.query("r1")["positions"][0]["state"], "sent")
@@ -213,7 +242,13 @@ class RecoveryTest(HarnessCase):
         """查询拿到不合契约的回执：按没查到处理，其他请求照常恢复。"""
         gate = Gate(cancel=False, lookup=True)
         harness = self.open(executor=gate)
-        with mock.patch.object(gate, "send", side_effect=ConnectionError("丢失")):
+
+        def lost(request, timeout_s, accepting):
+            with accepting():
+                pass
+            raise ConnectionError("丢失")
+
+        with mock.patch.object(gate, "send", lost):
             harness.submit(task())
         with mock.patch.object(gate, "lookup", lambda request_id: Receipt("completed", "[]", {"fee": 1.5})):
             after = harness.resume("r1")
@@ -342,7 +377,7 @@ class RecoveryTest(HarnessCase):
         self.assertEqual((done["positions"][0]["state"], done["positions"][0]["items"]), ("unresolved", []))
         self.assertEqual(done["balance"], {"calls": 4, "fee": 8})
         events = [e["kind"] for e in harness.query("r1", first)["request"]["events"]]
-        self.assertEqual(events, ["reserved", "sent", "accepted", "unknown", "unresolved", "unresolved"])
+        self.assertEqual(events, ["reserved", "sent", "delivering", "accepted", "unknown", "unresolved", "unresolved"])
 
     def test_result_arriving_at_the_deadline_is_not_overwritten(self):
         """对账没有查到、尚未登记停位的间隙里结果到了，不能再被停位覆盖。"""

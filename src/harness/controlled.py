@@ -1,6 +1,7 @@
 """H04 可控执行端：本地模拟，不调用模型、不产生费用。
 
 自带落盘账本，记录收到几次、收到的全文和给出的回执，因此进程重启后仍能按请求号对账。
+执行期间一直持有该请求 .alive 文件的锁，进程中断即由系统放开，据此证明执行已停止。
 faults 按“待发全文包含的片段 → 故障”设定，每条只触发一次。
 replies 按“待发全文包含的片段 → 返回的各项”预设内容，用来演练不同的返回，没有命中时返回占位文字。
 pictures 按“待发全文包含的片段 → 本机图片路径”预设返回图，依次取用。没有命中时画一张纯色图。
@@ -91,9 +92,11 @@ class ControlledExecutor:
 
     def _load(self, request_id: str) -> dict:
         path = self.folder / f"{request_id}.json"
-        if not path.exists():
-            return {"received": [], "receipt": None, "hidden": False, "cancelled": False, "dead": False, "images": []}
-        return {"dead": False, "images": [], **json.loads(path.read_text(encoding="utf-8"))}
+        entry = {"arrived": False, "received": [], "receipt": None, "hidden": False, "cancelled": False, "dead": False, "images": []}
+        if path.exists():
+            entry.update(json.loads(path.read_text(encoding="utf-8")))
+        entry["arrived"] = entry["arrived"] or bool(entry["received"])
+        return entry
 
     def _save(self, request_id: str, entry: dict) -> None:
         draft = self.folder / f".{uuid.uuid4().hex}"
@@ -106,7 +109,22 @@ class ControlledExecutor:
                 return self.faults.pop(fragment)
         return None
 
+    def _stopped(self, request_id: str) -> bool:
+        """执行进程是否已不在。没有留下锁文件的不作结论。"""
+        try:
+            with open(self.folder / f"{request_id}.alive") as alive:
+                fcntl.flock(alive, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except (FileNotFoundError, BlockingIOError):
+            return False
+        return True
+
     def send(self, request: Outbound, timeout_s: float, accepting) -> Receipt:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.folder / f"{request.request_id}.alive", "a") as alive:
+            fcntl.flock(alive, fcntl.LOCK_EX)
+            return self._execute(request, timeout_s, accepting)
+
+    def _execute(self, request: Outbound, timeout_s: float, accepting) -> Receipt:
         with self._locked(sending=True):
             entry = self._load(request.request_id)
             if entry["cancelled"]:
@@ -114,6 +132,8 @@ class ControlledExecutor:
             fault = self._take_fault(request.text)
             if fault == "reject":
                 return Receipt("not_accepted", reason="模拟：执行端未受理")
+            entry["arrived"] = True
+            self._save(request.request_id, entry)
             text = request.text[: len(request.text) // 2] if fault == "truncate" else request.text
             entry["received"].append(text)
             pictures = [hashlib.sha256(Path(image.path).read_bytes()).hexdigest() for image in request.images]
@@ -157,16 +177,15 @@ class ControlledExecutor:
             images=self._pictures(request, text, fault, len(items)), **received)
 
     def _pictures(self, request: Outbound, text: str, fault: str | None, items: int) -> tuple[ReturnedImage, ...]:
-        """每项按约定的张数留下返回图。"""
-        wanted = [(item, n) for item in range(items) for n in range(1, request.returns.images + 1)]
-        if fault == "no_image":
-            wanted = [pair for pair in wanted if pair[0] < items - 1]
+        """约定带图时每项留下一张返回图。"""
+        if not request.returns.images:
+            return ()
         given = next((paths for fragment, paths in self.pictures.items() if fragment in text), None)
         made = []
-        for order, (item, n) in enumerate(wanted):
-            data = Path(given[order % len(given)]).read_bytes() if given else draw(f"{request.request_id}/{item}/{n}")
-            path = self.folder / f"{request.request_id}-{item + 1}-{n}.image"
-            path.write_bytes(data[:len(data) * 2 // 3] if fault == "bad_image" and (item, n) == wanted[-1] else data)
+        for item in range(items - 1 if fault == "no_image" else items):
+            data = Path(given[item % len(given)]).read_bytes() if given else draw(f"{request.request_id}/{item}")
+            path = self.folder / f"{request.request_id}-{item + 1}.image"
+            path.write_bytes(data[:len(data) * 2 // 3] if fault == "bad_image" and item == items - 1 else data)
             made.append(ReturnedImage(str(path), item))
         return tuple(made)
 
@@ -174,15 +193,19 @@ class ControlledExecutor:
         with self._locked():
             entry = self._load(request_id)
         # 账本可能是移走后重建的，查无此请求不能证明没有受理过。
-        if not entry["received"]:
+        if not entry["arrived"]:
             return None
         if entry["cancelled"]:
             return Receipt("cancelled", reason="模拟：已取消")
+        if not entry["received"]:
+            return Receipt("not_accepted", reason="模拟：到达后没有收下")
         if entry["dead"]:
             return Receipt("stopped", reason="模拟：已核实执行停止")
-        if entry["hidden"] or not entry["receipt"]:
+        if entry["hidden"]:
             return None
-        return parse(Receipt, entry["receipt"])
+        if entry["receipt"]:
+            return parse(Receipt, entry["receipt"])
+        return Receipt("stopped", reason="模拟：执行进程已退出，没有结果") if self._stopped(request_id) else None
 
     def cancel(self, request_id: str) -> Receipt | None:
         with self._locked():
@@ -191,7 +214,7 @@ class ControlledExecutor:
                 return Receipt("stopped", reason="模拟：已核实执行停止")
             if entry["receipt"] or entry["hidden"]:
                 return None
-            # 没有收到过的也先记下取消，之后才到达就不收，由发送的一方带回结论。此刻不能说已停止。
+            # 没有到达过的也先记下取消，之后才到达就不收，由发送的一方带回结论。此刻不能说已停止。
             entry["cancelled"] = True
             self._save(request_id, entry)
-            return Receipt("cancelled", reason="模拟：已取消") if entry["received"] else None
+            return Receipt("cancelled", reason="模拟：已取消") if entry["arrived"] else None

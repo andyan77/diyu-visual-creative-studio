@@ -230,6 +230,35 @@ class HardLimitTest(HarnessCase):
             gate.release.set()
             running.result()
 
+    def test_a_new_grant_does_not_get_around_an_unconfirmed_stop(self):
+        """撤权后没有确认停止的执行，换授权也照样占并发，拒绝时写明是哪一笔。执行端能不能取消、是不是原来那个都一样。"""
+        for name, cancel, answer in (("不支持取消", False, None), ("没有确认", True, None), ("换了执行端", True, None)):
+            for scope in ("run", "position"):
+                with self.subTest(name, scope=scope), ThreadPoolExecutor() as pool:
+                    key, gate = f"{name}-{scope}", Gate(cancel=cancel)
+                    gate.cancel = lambda request_id: answer
+                    harness = self.open(key, executor=gate, project=key, id=key, concurrency=1)
+                    running = pool.submit(harness.submit, task(run_id=key, grant_id=key, project=key))
+                    self.assertTrue(gate.arrived.wait(5))
+                    other = Gate(cancel=cancel)
+                    other.cancel = gate.cancel
+                    if name == "换了执行端":
+                        other.name = "another"
+                    revoker = self.attach(executor=other, project=key)
+                    (first,) = gate.sent
+                    place = revoker.revoke(key, "me", "停止", first if scope == "position" else None)["positions"][0]
+                    self.assertEqual((place["state"], place["running"]), ("sent", [first]))
+
+                    beside = self.open(f"{key}-2", project=key, id=f"{key}-2", concurrency=1)
+                    given = task(run_id=f"{key}-2", grant_id=f"{key}-2", project=key)
+                    refused = beside.submit(given)
+                    self.assertEqual((refused["status"], self.received()), ("LIMIT", 0))
+                    self.assertIn(f"{first}（运行 {key}）", refused["reason"])
+                    gate.release.set()
+                    running.result()
+                    self.assertTrue(beside.submit(given)["position"]["complete"])
+                self.executor.folder.rename(self.home / f"ledger-{key}")
+
     def test_last_look_counts_even_if_the_sender_has_not_returned(self):
         """执行端还没返回：查无此请求不算未受理；截止前最后一次查到结果就采用。"""
         gate = Gate(cancel=False, lookup=True)

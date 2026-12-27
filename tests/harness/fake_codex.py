@@ -24,11 +24,18 @@ def say(message):
         print(json.dumps(message), flush=True)
 
 
+def keep(session, done):
+    """整份换上。主线程随时可能因标准输入关闭而退出，直接改写会留下半份记录。"""
+    draft = session.with_suffix(".draft")
+    draft.write_text(json.dumps(done))
+    os.replace(draft, session)
+
+
 def turn(params, thread):
     session = HOME / "sessions" / f"{thread}.json"
     done = {"id": "turn-1", "status": "interrupted", "error": None, "items": [
         {"type": "userMessage", "id": "u", "clientId": params["clientUserMessageId"], "content": params["input"]}]}
-    session.write_text(json.dumps(done))
+    keep(session, done)
     parts = [{"type": "input_text", "text": params["input"][0]["text"]}]
     for number, item in enumerate(params["input"][1:], 1):
         data = Path(item["path"]).read_bytes()[: -1 if PLAN["shrink"] else None]
@@ -44,7 +51,7 @@ def turn(params, thread):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"call_{number}.png").write_bytes(base64.b64decode(data))
         done["items"].append({"type": "imageGeneration", "id": f"call_{number}", "status": "completed", "savedPath": str(folder / f"call_{number}.png")})
-        session.write_text(json.dumps(done))
+        keep(session, done)
     if PLAN["linger"]:
         subprocess.Popen(["sleep", str(PLAN["linger"])], close_fds=False)
     time.sleep(PLAN["delay"])
@@ -55,7 +62,7 @@ def turn(params, thread):
     done["items"] += [{"type": "agentMessage", "id": "c", "phase": "commentary", "text": "开始"},
                       {"type": "agentMessage", "id": "a", "phase": "final_answer", "text": PLAN["text"]}]
     done["status"] = PLAN["status"]
-    session.write_text(json.dumps(done))
+    keep(session, done)
     say({"method": "turn/completed", "params": {"threadId": thread, "turn": {**done, "items": []}}})
 
 

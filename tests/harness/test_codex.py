@@ -3,11 +3,14 @@
 import base64
 import json
 import os
+import random
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
@@ -22,15 +25,26 @@ from harness.controlled import draw
 FAKE = (sys.executable, str(Path(__file__).with_name("fake_codex.py")))
 COAT, KNIT = draw("外套正面", 40, 60), draw("毛衣正面", 50, 30)
 ONE, TWO = draw("第一次出图"), draw("第二次出图")
-# 发送方登记、受理之后被杀。
+# 独立的发送方，供强行结束。moment 指定它在哪一刻杀掉自己：early 是适配端还没留下记录，
+# piped 是请求已写入管道、受理还没有提交。留空则由测试从外面杀。
 SENDER = """
-import json, sys
+import json, os, signal, sys
 sys.path[:0] = json.loads(sys.argv[1])
-from support import task
-from harness import Harness
-from harness.codex import CodexExecutor
-folder, home, data = sys.argv[2:5]
-Harness(data, "me", "p", CodexExecutor(folder, home, command=tuple(sys.argv[5:])), lambda: 1000.0).submit(task(executor="codex"))
+from harness import Harness, codex
+data, given, moment = sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
+def die(*given):
+    os.kill(os.getpid(), signal.SIGKILL)
+def piped(app, method, params, post=codex._App.post):
+    sent = post(app, method, params)
+    if method == "turn/start":
+        die()
+    return sent
+if moment == "early":
+    codex.CodexExecutor._unfit = die
+if moment == "piped":
+    codex._App.post = piped
+executor = codex.CodexExecutor(data + "/runs", data + "/codex-home", command=tuple(sys.argv[5:]))
+Harness(data, "me", "p", executor, lambda: 1000.0).submit(given)
 """
 
 
@@ -64,6 +78,11 @@ class CodexCase(HarnessCase):
 
     def text_task(self, name="t1", **changes):
         return task(name, executor="codex", **changes)
+
+    def sender(self, given, moment="", home=None):
+        """在独立进程里提交一项任务。"""
+        return subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", SENDER, json.dumps(sys.path), str(home or self.home), json.dumps(given), moment, *FAKE])
 
     def picture_task(self, harness, name="t1", items=2):
         given = []
@@ -177,8 +196,7 @@ class StopTest(CodexCase):
         """发送方被杀：Codex 随标准输入关闭而退出，重启恢复即核实已停止，不重发。"""
         self.plan(delay=30)
         harness = self.start()
-        sender = subprocess.Popen([
-            sys.executable, "-I", "-B", "-c", SENDER, json.dumps(sys.path), str(self.home / "runs"), str(self.login), str(self.home), *FAKE])
+        sender = self.sender(self.text_task())
         self.assertTrue(until(self.turns))
         (request_id,) = [path.name for path in (self.home / "runs").iterdir()]
         self.assertIsNone(harness.executor.lookup(request_id))
@@ -208,6 +226,111 @@ class StopTest(CodexCase):
         first = executor.send(again, 5, nullcontext)
         self.assertEqual(executor.send(again, 5, lambda: self.fail("不应再次受理")), first)
         self.assertEqual((first.outcome, len(self.turns())), ("completed", 1))
+
+
+class KilledSenderTest(CodexCase):
+    """发送方被 SIGKILL：从未受理的恢复后让出并发并照常执行，可能受理过的不重发，证明不了的继续占着。"""
+
+    def killed(self, moment):
+        harness = self.start()
+        self.assertEqual(self.sender(self.text_task(), moment).wait(), -9)
+        self.assertEqual(harness.query("r1")["positions"][0]["state"], "sent")
+        return harness
+
+    def test_killed_before_the_adapter_left_any_record(self):
+        """适配端还没有留下记录，运行目录都还不存在：恢复一次就让出并沿用原身份执行，总共只调用一次。"""
+        harness = self.killed("early")
+        self.assertFalse((self.home / "runs").exists())
+        place = harness.resume("r1")["positions"][0]
+        self.assertEqual((place["complete"], place["running"], place["requests"][0]["attempts"], len(self.turns())), (True, [], 2, 1))
+
+    def test_never_accepted_frees_the_slot_even_after_stopping_or_giving_up(self):
+        """同一种中断，先撤权、先停位或先放弃，恢复后都让出并发，费用只计已用的次数。"""
+        for name, expected in (("revoked", "cancelled"), ("unresolved", "unresolved"), ("abandoned", "abandoned")):
+            with self.subTest(name):
+                mine = {"run_id": name, "grant_id": name}
+                harness = self.attach(executor=self.codex())
+                harness.open_run(name, "standalone", grant(id=name, concurrency=1, reconcile_s=0))
+                self.assertEqual(self.sender(self.text_task(**mine), "early").wait(), -9)
+                (first,) = [row["request_id"] for row in harness.query(name)["positions"][0]["requests"]]
+                if name == "revoked":
+                    self.assertEqual(harness.revoke(name, "me", "停止")["positions"][0]["running"], [first])
+                else:
+                    # 修复之前的运行会停在这两种状态，仍占着并发。
+                    with harness.store.write() as db:
+                        db.execute("UPDATE requests SET state = ? WHERE request_id = ?", (name, first))
+                after = harness.resume(name)
+                self.assertEqual((after["positions"][0]["state"], after["positions"][0]["running"]), (expected, []))
+                self.assertEqual(after["balance"], {"calls": 4})
+        self.assertEqual(self.turns(), [])
+
+    def test_killed_after_the_request_went_into_the_pipe(self):
+        """已写入管道、受理还没有提交：不能当成从未受理。运行目录被移走时证明不了，继续占着，接回后核实停止，始终不重发。"""
+        self.plan(delay=30)
+        harness = self.killed("piped")
+        (first,) = [path.name for path in (self.home / "runs").iterdir()]
+        self.assertNotIn("accepted", [item["kind"] for item in harness.query("r1", first)["request"]["events"]])
+        self.assertTrue(until(lambda: not harness.executor._alive(self.home / "runs" / first)))
+        (self.home / "runs").rename(self.home / "aside")
+        for _ in range(2):
+            self.assertEqual(harness.resume("r1")["positions"][0]["running"], [first])
+        self.assertEqual(harness.submit(self.text_task("t2"))["status"], "LIMIT")
+        (self.home / "aside").rename(self.home / "runs")
+        place = harness.resume("r1")["positions"][0]
+        self.assertEqual((place["state"], place["running"], place["requests"][0]["attempts"], len(self.turns())), ("failed", [], 1, 1))
+
+    def test_retry_waits_for_the_previous_codex_to_leave(self):
+        """上一次启动的 Codex 还在退出时就恢复：等它退出再启动，不撞锁。"""
+        harness = self.killed("early")
+        (first,) = [row["request_id"] for row in harness.query("r1")["positions"][0]["requests"]]
+        spot = self.home / "runs" / first
+        spot.mkdir(parents=True)
+        holder = subprocess.Popen(["flock", str(spot / "alive"), "sleep", "1"])
+        self.addCleanup(holder.wait)
+        self.assertTrue(until(lambda: harness.executor._alive(spot)))
+        self.assertTrue(harness.resume("r1")["positions"][0]["complete"])
+
+    def test_random_kills_never_hold_the_slot_or_draw_twice(self):
+        """派发后的随机时刻强杀 60 次，覆盖登录检查、启动、送达、出图和取结果：都能收回并发，每笔至多出图一次。"""
+        self.plan([ONE], text=answer({"title": "甲", "images": ["call_1.png"]}), delay=0.15)
+        plan, seed = (self.login / "plan.json").read_text(), random.randrange(10 ** 6)
+        moments = random.Random(seed)
+
+        def strike(number, wait_s):
+            with tempfile.TemporaryDirectory() as folder:
+                home = Path(folder)
+                (home / "codex-home").mkdir()
+                (home / "codex-home" / "auth.json").write_text("chatgpt")
+                (home / "codex-home" / "plan.json").write_text(plan)
+
+                def attach():
+                    return Harness(home, "me", "p", CodexExecutor(home / "runs", home / "codex-home", command=FAKE), lambda: 1000.0)
+
+                harness = attach()
+                for name in ("r1", "r2"):
+                    harness.open_run(name, "standalone", grant(
+                        id=name, uses=["image_task"], limits={"calls": 3, "images": 3}, concurrency=1, request_timeout_s=30))
+                given = self.text_task(use="image_task", returns={"items": 1, "fields": ["title"], "images": 1}, cost={"images": 1})
+                sender = self.sender({**given, "grant_id": "r1"}, home=home)
+                self.assertTrue(until(lambda: [p for p in harness.query("r1")["positions"] if p["state"] != "reserved"], 20))
+                time.sleep(wait_s)
+                sender.kill()
+                sender.wait()
+                before, harness = harness.query("r1")["positions"][0]["state"], attach()
+                # Codex 退出要一点时间，这期间仍如实占着。
+                self.assertTrue(until(lambda: not harness.resume("r1")["positions"][0]["running"], 20), f"种子 {seed} 第 {number} 次")
+                place = harness.resume("r1")["positions"][0]
+                log = home / "codex-home" / "turns.jsonl"
+                drawn = len(log.read_text().splitlines()) if log.exists() else 0
+                self.assertLessEqual(drawn, 1, f"种子 {seed} 第 {number} 次")
+                fresh = harness.submit({**given, "run_id": "r2", "grant_id": "r2"})
+                self.assertTrue(fresh["position"]["complete"], f"种子 {seed} 第 {number} 次：{fresh}")
+                return before, place["state"], drawn
+
+        with ThreadPoolExecutor(8) as pool:
+            found = list(pool.map(strike, range(60), [moments.uniform(0, 0.8) for _ in range(60)]))
+        self.assertEqual(len(found), 60)
+        self.assertLessEqual({state for _, state, _ in found}, {"received", "failed"})
 
 
 class RefuseTest(CodexCase):

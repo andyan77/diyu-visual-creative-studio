@@ -7,7 +7,7 @@
 state    调用方看到的进展。
 attempts 已发送几次，即占用的 calls，发出后不退回。
 running  执行是否尚未核实结束。为真就占并发，与等待是否结束、用户如何决定都无关。
-stopping 是否请执行端停止过。为真则这个身份不再重试，无论停止结论和回执谁先到。
+stopping 是否要求停止过，撤权即算，不论执行端能否取消。为真则这个身份不再重试，无论停止结论和回执谁先到。
 hold     计入授权的资源占用，收到回执后按实更正。
 
 同一运行同一时刻只由一个会话推进（submit、resume），发出的执行没有结束就不交出推进权。
@@ -15,6 +15,9 @@ query 和 revoke 不受此限。会话指一个 Harness 对象。
 
 受理与撤权的先后由数据库的写事务排定：核权、执行端收下、记下受理时刻在同一个写事务里完成，撤权登记也是写事务。
 所以先登记撤权或已到时的一律收不下，先收下的按在途处理，受理时刻取收下之后的实际时间。
+
+交给执行端之前先单独提交一条 delivering。发送方中断后没有这一条，就证明执行端从未有机会收下，不必问执行端。
+有这一条而执行端说不清的，一律按可能受理过处理。
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from contracts.search import TaskPlan
 from harness.cea import content, form
 from harness.images import inspect
 from harness.packing import assemble
-from harness.returns import split
+from harness.returns import place, split
 from harness.store import Busy, Store, event, loads
 
 # 本版支持的用途：构思、普通文字任务。预览、正式制作和发布一律返回 UNSUPPORTED。
@@ -324,6 +327,7 @@ class Harness:
             for row in db.execute("SELECT * FROM requests WHERE run_id = ? AND state = 'reserved'", (run_id,)).fetchall():
                 if position in ("", row["position"]):
                     self._end(db, row, "cancelled", "撤权时尚未发出")
+            db.execute("UPDATE requests SET stopping = 1 WHERE run_id = ? AND running AND ? IN ('', position)", (run_id, position))
         for row in self._rows(run, None):
             if row["running"] and position in ("", row["position"]) and not self._halt(row["request_id"], "执行端已确认停止"):
                 with self.store.write() as db:
@@ -426,6 +430,8 @@ class Harness:
         """核收图和出图是否在执行端能力、用途和额度之内。做不到就拒绝，不改按文字任务执行。"""
         if not task.images and not task.returns.images:
             return
+        if task.returns.images > 1:
+            raise Refused("UNSUPPORTED", "每项最多返回一张图，多个视图请分成多项或多个请求")
         limits, wanted = self.executor.capabilities.images, task.returns.items * task.returns.images
         if not limits:
             raise Refused("UNSUPPORTED", f"执行端 {self.executor.name} 不能收图或出图")
@@ -502,10 +508,10 @@ class Harness:
         ).fetchall()
 
     def _occupying(self, db, run) -> list:
-        """占着并发的执行：本授权下尚未结束的，加上本项目其他授权下查不清的。后者不因换授权而不算。"""
+        """占着并发的执行：本授权下尚未结束的，加上本项目其他授权下查不清的、要求停止而未确认的。后两种不因换授权而不算。"""
         return db.execute(
-            "SELECT q.request_id, q.run_id, q.state FROM requests q JOIN runs r USING (run_id)"
-            " WHERE r.project = ? AND q.running AND (r.grant_id = ? OR q.state IN ('unknown', 'unresolved', 'abandoned'))"
+            "SELECT q.request_id, q.run_id, q.stopping OR q.state IN ('unknown', 'unresolved', 'abandoned') AS stuck"
+            " FROM requests q JOIN runs r USING (run_id) WHERE r.project = ? AND q.running AND (r.grant_id = ? OR stuck)"
             " ORDER BY q.rowid",
             (run["project"], run["grant_id"]),
         ).fetchall()
@@ -528,8 +534,8 @@ class Harness:
         most = loads(run["grant_body"])["concurrency"]
         busy = self._occupying(db, run)
         if len(busy) >= most:
-            stuck = "、".join(f"{row['request_id']}（运行 {row['run_id']}）" for row in busy if row["state"] not in ("reserved", "sent"))
-            way = f"。其中结果不明的有 {stuck}，对它所在的运行执行 resume，核实已停止就会让出" if stuck else "，须先等它结束"
+            stuck = "、".join(f"{row['request_id']}（运行 {row['run_id']}）" for row in busy if row["stuck"])
+            way = f"。其中结果不明或未确认停止的有 {stuck}，对它所在的运行执行 resume，核实已停止就会让出" if stuck else "，须先等它结束"
             raise Refused("LIMIT", f"尚未核实结束的执行已达并发上限 {most}{way}")
 
     def _barred(self, db, run, position: str, need: dict[str, int] | None) -> str | None:
@@ -627,7 +633,7 @@ class Harness:
             db.execute("UPDATE requests SET attempts = attempts + 1 WHERE request_id = ?", (request_id,))
             self._set(
                 db, row, "sent", None, attempt=row["attempts"] + 1, sent_ref=row["sent_ref"],
-                capabilities=self.executor.capabilities,
+                capabilities=self.executor.capabilities, delivery="pending",
             )
         failure: list[Exception] = []
         barred: list[str] = []
@@ -635,7 +641,9 @@ class Harness:
 
         @contextmanager
         def accepting():
-            """在一个写事务里再核授权和单次截止，由执行端收下，再记下实际受理时刻。"""
+            """先登记开始送达，再在一个写事务里核授权和单次截止，由执行端收下，记下实际受理时刻。"""
+            with self.store.write() as db:
+                event(db, run["run_id"], request_id, "delivering", {}, self.clock())
             with self.store.write() as db:
                 try:
                     self._authorize(db, run, row["position"])
@@ -786,6 +794,16 @@ class Harness:
             return "mismatch"
         return "unknown" if any(got is None for got, _ in pairs) else "confirmed"
 
+    def _undelivered(self, request_id: str) -> bool:
+        """最近一次发送是否还没有开始送达。旧版的发送没有 delivery 标记，不作结论。"""
+        with self.store.read() as db:
+            last = db.execute(
+                "SELECT kind FROM events WHERE request_id = ? AND (kind = 'delivering' OR"
+                " kind = 'sent' AND json_extract(body, '$.delivery') = 'pending') ORDER BY seq DESC LIMIT 1",
+                (request_id,),
+            ).fetchone()
+        return bool(last) and last["kind"] == "sent"
+
     def _lookup(self, request_id: str, sending: bool) -> None:
         if not self.executor.capabilities.lookup:
             return
@@ -807,10 +825,13 @@ class Harness:
             mine = not (row["running"] or row["state"] == "not_accepted") or self._mine(row)
             sending = request_id in self._sending
             if row["running"] and row["state"] != "reserved":
-                if not sending:
-                    self._unknown(run, request_id, "执行进程已中断，没有回执")
-                if mine:
-                    self._lookup(request_id, sending)
+                if not sending and self._undelivered(request_id):
+                    self._receive(request_id, Receipt("not_accepted", reason="发送方在交给执行端之前中断，从未受理"))
+                else:
+                    if not sending:
+                        self._unknown(run, request_id, "执行进程已中断，没有回执")
+                    if mine:
+                        self._lookup(request_id, sending)
             with self.store.write() as db:
                 row = self._row(db, request_id)
                 ready = row["state"] == "reserved"
@@ -915,14 +936,15 @@ class Harness:
         }
 
     def _position(self, position: str, chain: list, barred: str | None) -> dict:
-        """采用哪些完整项：从最新一笔往前取。补缺并入前序的完整项，重出未得结果时仍用前序，
+        """采用哪些完整项：从最新一笔往前取。补缺放回前序所缺的位置，重出未得结果时仍用前序，
         送达不符或已按组包错误作废的原返不采用。
         下一步需要派发而现在不能派发时，barred 写明原因，next 不再建议执行。"""
-        items, state = [], chain[-1]["state"]
+        items, state = {}, chain[-1]["state"]
         for row in reversed(chain):
             if row["result"] and row["visibility"] != "mismatch" and row["state"] in ("received", "partial"):
-                found = loads(row["result"])["complete"]
-                items = [{"request_id": row["request_id"], **item} for item in found] + items
+                found = loads(row["result"])
+                found["complete"] = [{"request_id": row["request_id"], **item} for item in found["complete"]]
+                items = place(found, items)
             if row["reason"] == "packaging_error" or (items and row["reason"] != "fill_gap"):
                 break
         latest = chain[-1]["request_id"]
@@ -945,7 +967,7 @@ class Harness:
         if barred:
             hint = f"{'请用户决定是否放弃。' if state == 'unresolved' else ''}现在不能再执行：{barred}"
         return {
-            "position": position, "state": state, "items": items, "next": hint, "barred": barred,
+            "position": position, "state": state, "items": [items[slot] for slot in sorted(items)], "next": hint, "barred": barred,
             "running": [row["request_id"] for row in chain if row["running"]],
             # 最新一笔自己收齐才算完成，沿用前序结果不算。
             "complete": state == "received" and not mismatch,

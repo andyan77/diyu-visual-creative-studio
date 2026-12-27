@@ -12,7 +12,7 @@ def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> d
     """返回 complete、incomplete、surplus 和 missing（还缺几项）。
 
     check 核一项的内容，不足时抛出 ContractError。内容不足的不占名额，后面的完整项按原次序补上。
-    images 是已保存的返回图，全部留在结果里。约定带图的项，可用的图不够就算不完整，坏图写明原因。
+    images 是已保存的返回图，全部留在结果里。约定带图的项须恰好有一张可用的图，坏图写明原因，多出时不猜用哪张。
     """
     result = {"complete": [], "incomplete": [], "surplus": [], "missing": contract.items}
     if images:
@@ -43,11 +43,11 @@ def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> d
         pictures = {}
         if contract.images:
             own = [image for image in images if image["item"] == index]
-            sound = [image["ref"] for image in own if "reason" not in image]
-            pictures = {"images": sound[:contract.images]}
-            if len(sound) < contract.images and not reason:
-                broken = "".join(f"。{image['reason']}" for image in own if "reason" in image)
-                reason = f"应带 {contract.images} 张图，可用的只有 {len(sound)} 张{broken}"
+            pictures = {"images": [image["ref"] for image in own if "reason" not in image]}
+            if len(own) != 1:
+                reason = reason or f"应带 1 张图，{f'返回了 {len(own)} 张' if own else '没有返回图'}"
+            else:
+                reason = reason or own[0].get("reason")
         if reason:
             result["incomplete"].append({"index": index, "reason": reason, "item": item, **pictures})
         elif len(result["complete"]) >= contract.items:
@@ -56,3 +56,15 @@ def split(raw: str | None, contract: ReturnContract, check=None, images=()) -> d
             result["complete"].append({"index": index, "item": item, **pictures})
     result["missing"] = contract.items - len(result["complete"])
     return result
+
+
+def place(result: dict, later: dict[int, dict]) -> dict[int, dict]:
+    """约定中的第几项 → 完整项。本次的按原次序占位，later 是随后补缺得到的，依次放进本次所缺的位置。"""
+    size = slot = len(result["complete"]) + result["missing"]
+    placed = {}
+    for item in reversed(result["complete"]):
+        # 前面有不完整的项、后面多出完整项时，往前靠，次序不变。
+        slot = min(item["index"], slot - 1)
+        placed[slot] = item
+    holes = [slot for slot in range(size) if slot not in placed]
+    return placed | {holes[slot]: item for slot, item in later.items()}

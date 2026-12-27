@@ -72,6 +72,8 @@ class CodexExecutor:
                 raise ConnectionError("这个请求号已经受理过，结果还查不清，不再发送")
             return found
         problem = self._unfit()
+        if not problem and not self._gone(spot, STOP_S):
+            problem = "上一次启动的 Codex 还没有退出"
         if problem:
             return Receipt("not_accepted", reason=problem)
         (spot / "work").mkdir(parents=True, exist_ok=True)
@@ -145,9 +147,7 @@ class CodexExecutor:
             return None
         spot.mkdir(exist_ok=True)
         (spot / "stop").touch()
-        end = time.monotonic() + STOP_S + 1
-        while self._alive(spot) and time.monotonic() < end:
-            time.sleep(0.05)
+        self._gone(spot, STOP_S + 1)
         found = self.lookup(request_id)
         return found if found and found.outcome in ("cancelled", "stopped") else None
 
@@ -244,6 +244,15 @@ class CodexExecutor:
             return True
         return False
 
+    def _gone(self, spot: Path, wait_s: float) -> bool:
+        """等执行进程全部退出，最多等 wait_s 秒。"""
+        end = time.monotonic() + wait_s
+        while self._alive(spot):
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+        return True
+
     @staticmethod
     def _record(spot: Path) -> dict:
         try:
@@ -324,15 +333,16 @@ class _App:
 
 def instructions(request: Outbound) -> str:
     """任务全文原样放在用户消息里，这里只写怎样交回。"""
-    items, each = request.returns.items, request.returns.images
+    items = request.returns.items
     lines = [
         "你在执行一项已经写定的任务。用户消息里的文字和图片是全部依据，图片按 [Image #1]、[Image #2] 的次序，就是任务所说的第几张。",
         "不要提问，不要读取其他文件，不要联网。",
         f"最终只返回给定结构的 JSON。items 就是任务要求返回的列表，恰好 {items} 项。",
     ]
-    if each:
+    if request.returns.images:
+        # 与真实实测时用的说明逐字相同，改动后须重新实测。
         lines += [
-            f"每项用生图工具出 {each} 张图，一次调用出一张，合计 {items * each} 张，不多出。需要参考图时，传入用户消息里给出的本地路径。",
+            f"每项用生图工具出 1 张图，一次调用出一张，合计 {items} 张，不多出。需要参考图时，传入用户消息里给出的本地路径。",
             "每项的 images 写它自己那几张图的文件名，取自生图工具返回的保存路径（output_hint）。某张没有出成就不写，不重试，也不用别的图代替。",
         ]
     return "\n".join(lines)
