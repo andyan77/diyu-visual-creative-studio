@@ -71,6 +71,13 @@ class ExtendingTest(unittest.TestCase):
                 self.assertEqual(cie.inherit(mixed, RULES, RULES, self.done).status, "INVALID_INPUT")
                 self.assertEqual(cie.plan(mixed, RULES, state, {"calls": 9, "images": 9}).status, "INVALID_INPUT")
 
+    def test_the_lock_prefix_is_reserved(self):
+        """委托自己写的固定项不会被当成锁定。"""
+        asked = {**self.asked, "fixed": [{"id": "lock:cast:C-1:calm", "text": "人物不变"}]}
+        done = cie.plan(spec(RULES, **asked), RULES, {}, {"calls": 9})
+        self.assertEqual(done.status, "INVALID_INPUT")
+        self.assertIn("不能以 lock: 开头", done.reasons[0])
+
     def test_a_state_can_travel_as_plain_data(self):
         """外部应用只按契约交换数据，状态存成文字再读回，结果相同。"""
         wanted = spec(RULES, **self.asked, round=2, fill=aim("studio"), opportunities=1)

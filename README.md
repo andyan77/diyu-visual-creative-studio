@@ -2,7 +2,7 @@
 
 **工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-26**
 
-[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。开放发现、反馈改派和按需消融（I3.3）可运行，**没有证实能改善创意结果**。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
+[CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。开放发现、反馈改派和按需消融（I3.3）可运行，**没有证实能改善创意结果**。沿同一项目接续、锁定局部、找回留存和查当时的版本（I3.4）可运行，只用示意图和替代判断验过。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
 
 构建方从 [AGENTS.md](AGENTS.md) 进入。
 
@@ -41,6 +41,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 | `resume` | 对账、安全重试并继续未发项。结果不明到截止时，加 `--request --decide abandon` 或 `reexecute` 和 `--basis` 作决定。原执行没有核实停止前仍占并发 |
 | `redo` | 以某请求为前序再执行：补缺项 `fill_gap`、送达有误 `packaging_error`、要求重出 `user_request` |
 | `revoke` | 撤权并停止新派发。返回的 `running` 列出没有确认停止、仍占并发的请求 |
+| `extend`、`lock`、`shelf`、`trace` | 从已有的运行接续、锁定局部、找回留存、查当时的版本，见下文“运行 I3.4” |
 
 授权文件写明次数、并发和时长上限。每次发送都计入次数，未受理也不退回。次数按授权 ID 累计，换运行 ID 不会得到新的额度，要追加次数须给新的授权 ID 或用 `raise` 增加。授权里的图片上限管的是整个项目的累计张数，换运行、换授权都不重新起算，要多出图须用 `raise` 明确增加，或给上限更高的授权。同一运行同一时刻只由一个会话推进，另一会话最多等一个单次时长，仍未轮到则返回 `CONFLICT`。查询和撤权随时可用。
 
@@ -254,3 +255,48 @@ for item in done["position"]["items"]:
 - **保障与评测**（第 7、8 节）　Harness 管隔离、权限、预算、版本与恢复。未选、未展示、未深化和未执行均可按权限调回，只增量补缺。在线按本次证据行动。离线独立评测分别看最佳质量、覆盖与集中度、有效选择数（Yield）和资源效率。第 8.2 节列出六个独立验证问题，其中 Q5 用同一候选池找评价和筛选损失。评测结果不直接改变创作，策略更新经独立复验和用户批准。
 
 受托施工后，按工程方案核对授权与已完成增量，优先打通委托及矩阵到计划、派发、返回和恢复。真实模型、轻量示范矩阵和少量真图用于集成验收，另核实际用量与权限。后续正式专家、团队运行、商业作品和算法增益分别取证。
+
+## 运行 I3.4：沿同一项目接续
+
+上一次没做完、没选中的都还在。接续时开一次新运行，指明从哪次运行、哪几版接着做，要补哪几项。原来的方案、图、判断、选定和锁定原样带过来，不重问也不重出，上一次的记录一个字不改。
+
+| 命令 | 用途 |
+|---|---|
+| `extend --run 新 --from 旧 --grant 授权` | 接续。`--candidate` 从哪一版接着做，不写就带来现在的全部方案。`--fill 关系=作用` 补一个这类作用的方案，要几个就写几次。`--resume b1/o3` 续做那次计划里没有派发的一项。`--view 方案/视图` 准许给带来的方案补哪张图，`all` 表示缺的都补。`--matrix` 改用新版矩阵。`--plan-only` 只核对，不派发 |
+| `lock --run … --candidate … --relation …` | 锁定某一版的一项关系，例如保留人物、只换场景。加 `--release` 解除。网页上点开大图也能锁定 |
+| `shelf --run …` | 找回已交没选的、因名额没展示的、草稿和值得深化的、没有派发的，连同成立条件和怎样接着做。只读，不生成 |
+| `trace --run …` | 当时实际用的矩阵、策略、程序版本，每项任务和每份判断依据的是哪一版。旧运行没有留下的列在 `unknown`，不会拿现在的版本补 |
+
+**缺口照实写。** 委托的 `wanted` 写明约定要哪些作用、各要几个。`due` 列出现在交得出哪几个、还缺几个，一个方案只抵一项。要补的几项连同出图放不下时返回 `GAP`，写明差多少，一项也不派发，也不会自己减少数量。用 `raise` 增加额度后用同样的命令再执行一次，就接着做。补回来有不合格的，清单仍报还缺几个，`complete` 是 `false`。
+
+**锁定只管这一项。** 只有看图确证的作用才能锁定。之后从那一版改出的、接续新做的，图里都要看得见它。看不见就只暂停那一版，带着这个问题重出并复验，别的方案照常。会改动这项关系的做法不再拿来补缺。它不等于选定整个方案。
+
+**同一张图不出两次。** 几次接续补的是同一版方案的同一个视图，就只登记、预留、发出一次，图共用，费用记在发出的那一次。发出的一方撤权或放弃了，还没有核实停止，别的运行就不补，`refused` 写明在等哪一笔。核实停了又没有图，才接着补一次。图片张数按整个项目累计，换授权不会重新起算。
+
+用示意图走一遍，`DRAWN` 换成仓库外的任一目录。约定五个场景各一版，第一次做出两版，锁定其中一版的人物，再补三个场景。样例里有一个被判不合格，所以最后仍报缺一个，最后两条命令返回非零是正常的：
+
+```bash
+python3 tests/cases/casting/draw.py DRAWN
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/casting/replies.json --pictures DRAWN/pictures.json run --run demo-7 --commission DRAWN/commission.json --matrix tests/cases/casting/matrix.json --grant tests/cases/casting/grant.json --rehearse
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-7 --reviews tests/cases/casting/reviews.json
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio lock --run demo-7 --candidate C-e0b2b91db3c997f6 --relation cast
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/casting/replies.json --pictures DRAWN/pictures.json extend --run demo-8 --from demo-7 --grant tests/cases/casting/grant.json --fill scene=studio --fill scene=stage --fill scene=field
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-8 --reviews tests/cases/casting/reviews.json
+```
+
+接续沿用上一次的性质：演练接着是演练，正式接着是正式。`resume` 只恢复同一次运行，反馈改派只换同一次运行里留着的机会，都不能代替接续。

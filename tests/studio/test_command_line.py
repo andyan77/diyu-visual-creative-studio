@@ -55,6 +55,26 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(self.studio("lock", "--run", "f2", "--candidate", "C-0", "--relation", "r")[0], 1)
         self.assertEqual(self.studio("extend", "--run", "f4", "--from", "没有", "--grant", grant)[1]["status"], "NOT_FOUND")
 
+    def test_the_walk_through_in_the_readme(self):
+        """照 README 走一遍 I3.4：做出两个场景，锁定人物，补三个，有一个不合格，清单仍报缺一个。"""
+        folder, drawn = CASES / "casting", self.home.parent / "drawn"
+        subprocess.run([sys.executable, "-B", str(folder / "draw.py"), str(drawn)], check=True, capture_output=True, timeout=30)
+        fake = ["--replies", str(folder / "replies.json"), "--pictures", str(drawn / "pictures.json")]
+        grant, reviews = str(folder / "grant.json"), ["--reviews", str(folder / "reviews.json")]
+        code, _ = self.studio(*fake, "run", "--run", "demo-7", "--commission", str(drawn / "commission.json"), "--matrix", str(folder / "matrix.json"), "--grant", grant, "--rehearse")
+        self.assertEqual(code, 0)
+        code, first = self.studio("deliver", "--run", "demo-7", *reviews)
+        self.assertEqual((code, first["status"], sum(item["short"] for item in first["due"])), (0, "OK", 3))
+        home = next(item["id"] for item in first["list"] if "窗边" in item["proposal"])
+        self.assertIn(home, (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8"), "README 写的方案编号须与样例一致")
+        self.assertEqual(self.studio("lock", "--run", "demo-7", "--candidate", home, "--relation", "cast")[0], 0)
+        fill = [part for name in ("studio", "stage", "field") for part in ("--fill", f"scene={name}")]
+        code, done = self.studio(*fake, "extend", "--run", "demo-8", "--from", "demo-7", "--grant", grant, *fill)
+        self.assertEqual((code, done["status"], len(done["plan"]["rows"]), done["gaps"]), (1, "OK", 3, []))
+        code, listed = self.studio("deliver", "--run", "demo-8", *reviews)
+        self.assertEqual((code, listed["status"], [item["effect"] for item in listed["due"] if item["short"]]), (1, "OK", ["field"]))
+        self.assertEqual((len(listed["list"]), len(listed["not_listed"]), listed["receipt"]["short"], listed["locks"][0]["candidate"]), (3, 2, [], home))
+
     def test_plan_judge_run_query(self):
         case = "four-pick-three"
         code, first = self.studio("plan", "--run", "f1", *self.inputs(case))

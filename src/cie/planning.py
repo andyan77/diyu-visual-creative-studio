@@ -205,6 +205,8 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
             raise ContractError("接续的机会数应等于获准补的缺项加上续做的任务数")
     elif spec.fill or spec.resumed or spec.locks:
         raise ContractError("fill、resumed 和 locks 只用于接续")
+    if {item.id for item in spec.fixed if item.id.startswith(LOCK)} != {item.id for item in spec.locks}:
+        raise ContractError(f"固定项的编号不能以 {LOCK} 开头，这个前缀留给用户锁定的局部决定")
     for item in (*spec.fill, *spec.locks):
         if item.relation not in rules.names:
             raise ContractError(f"接续引用了不存在的关系 {item.relation}")
