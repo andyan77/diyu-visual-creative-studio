@@ -13,6 +13,8 @@ from pathlib import Path
 
 from support import CASES
 
+from contracts.codec import digest
+
 START = "import json, runpy, sys; sys.path[:0] = json.loads(sys.argv.pop(1)); runpy.run_module('studio', run_name='__main__')"
 
 
@@ -59,7 +61,7 @@ class CommandLineTest(unittest.TestCase):
         code, first = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"])
         self.assertEqual((code, first["status"], len(first["list"]), len(first["not_listed"])), (0, "OK", 3, 1))
         self.assertIn("方案由本地模拟执行端返回，不是模型或专家的创作", first["notices"])
-        self.assertEqual(first["delivery"], "D-4abc4f3ddeb34e0e", "编号由 I2 合入版的代码在同一份输入上算出。改了提示或字段，旧清单就会换编号")
+        self.assertEqual(first["delivery"], "D-a08c9ab5823133ef", "改了提示或字段，旧清单就会换编号")
         code, deep = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"], "--level", "L3", "--direction", "reading", "--top", "1")
         self.assertEqual((code, [d["direction"] for d in deep["directions"]], len(deep["list"])), (0, ["opening"], 1))
         code, limited = self.studio("deliver", "--run", "c1", "--total", "2", "--seed", "3")
@@ -68,6 +70,8 @@ class CommandLineTest(unittest.TestCase):
         self.assertIn(first["list"][0]["proposal"], detail["request"]["raw"])
         code, saved = self.studio("query", "--run", "c1", "--record", f"delivery/{first['delivery']}")
         self.assertEqual((code, saved["content"]["list"]), (0, first["list"]))
+        rest = {name: item for name, item in saved["content"].items() if name != "judgments"}
+        self.assertEqual(digest(rest)[:16], "fe5d8823dda537de", "由 I2 合入版的代码在同一份输入上算出。观察问题换了编号，清单其余内容一字不变")
         self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
 
     def test_choose_from_pictures_on_a_local_page(self):

@@ -10,10 +10,14 @@ from contracts.review import ABSENT, UNKNOWN
 from contracts.search import OPEN, DeliveryDirection, Direction, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
-OPERATORS = ("Vary", "Invert", "Relax", "Reframe", "Transfer", "Recombine")
+# 本版支持的操作和参数，以及写进任务要求时的说法。
+OPERATORS = {
+    "Vary": "变化", "Invert": "反转", "Relax": "解除假设",
+    "Reframe": "重构视角", "Transfer": "机制迁移", "Recombine": "关系重组",
+}
 PARAMETERS = {
-    "viewpoint", "domain_distance", "abstraction", "mechanism",
-    "open_value", "radicality", "temporal_shift", "system_boundary",
+    "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
+    "open_value": "开放项取值", "radicality": "变化幅度", "temporal_shift": "时间尺度", "system_boundary": "系统边界",
 }
 
 
@@ -39,6 +43,17 @@ class CanonicalMatrix:
     def needed(self, task: TaskSpec) -> tuple[str, ...]:
         """看清这项任务的结果所必需的视图。开放发现事先不知道该看哪里，要看全。"""
         return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links))
+
+    def brief(self, task: TaskSpec) -> tuple[str, ...]:
+        """这项任务要求做什么。创作方和判断响应的主责拿到的是同样几句，没有指定的参数不写。最后一句是在哪里观察。"""
+        observe = {key: item.observe for key, item in self.relations.items()}
+        lines = [f"本次任务：{task.text}", f"操作：{OPERATORS.get(task.operator, '不指定，由你自己选')}", f"作用范围：{task.scope}"]
+        lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
+        lines += [f"沿用默认前提：{self.defaults[name].text}" for name in task.keeps]
+        if task.opens:
+            lines.append(f"本任务开放：不再要求“{self.defaults[task.opens].text}”，可以改变它")
+        lines += [f"同时考虑：{observe[name]}" for name in task.links]
+        return (*lines, f"差别在这里观察：{task.observe}")
 
     def views_of(self, relations) -> tuple[str, ...]:
         """看清这些关键关系要用的视图，按矩阵声明的次序。"""
@@ -209,8 +224,8 @@ def _check_discovery(use, relations) -> None:
 def _check_use(use, relations, where: str) -> None:
     if use.op not in OPERATORS:
         raise Unsupported(f"{where} 不是本版支持的操作")
-    if set(use.parameters) - PARAMETERS:
-        raise Unsupported(f"{where} 含本版不支持的参数：{'、'.join(sorted(set(use.parameters) - PARAMETERS))}")
+    if unknown := sorted(set(use.parameters) - set(PARAMETERS)):
+        raise Unsupported(f"{where} 含本版不支持的参数：{'、'.join(unknown)}")
     if not all(use.parameters.values()):
         raise ContractError(f"{where} 有参数没有取值")
     _known(use.links, relations, where)

@@ -9,17 +9,9 @@ from __future__ import annotations
 import cie
 from contracts.execution import Segment
 from contracts.review import CandidateVersion
-from contracts.search import OPEN, UNSPECIFIED, Matrix, SearchSpec, TaskSpec, View
+from contracts.search import OPEN, Matrix, SearchSpec, TaskSpec, View
 
 FIELDS = ("proposal", "key_relations", "conditions")
-OPERATORS = {
-    "Vary": "变化", "Invert": "反转", "Relax": "解除假设",
-    "Reframe": "重构视角", "Transfer": "机制迁移", "Recombine": "关系重组", UNSPECIFIED: "不指定，由你自己选",
-}
-PARAMETERS = {
-    "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
-    "open_value": "开放项取值", "radicality": "变化幅度", "temporal_shift": "时间尺度", "system_boundary": "系统边界",
-}
 ROLES = {"product": "商品原图，商品以它为准", "reference": "参考图，只按委托写明的用途参考"}
 # 重出时要改正的问题单独成段，之后据此复验。
 ISSUE = "issue"
@@ -46,18 +38,11 @@ def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
 
 def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, list[str]]:
     """来源 → 必须原样送达的句子。"""
-    defaults = {item.id: item.text for item in matrix.shared_defaults}
-    observe = {item.id: item.observe for item in matrix.relations}
-    lines = [f"本次任务：{task.text}", f"操作：{OPERATORS[task.operator]}", f"作用范围：{task.scope}"]
-    lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
-    lines += [f"沿用默认前提：{defaults[name]}" for name in task.keeps]
-    if task.opens:
-        lines.append(f"本任务开放：不再要求“{defaults[task.opens]}”，可以改变它")
-    lines += [f"同时考虑：{observe[name]}" for name in task.links]
+    *lines, where = cie.brief(matrix, task)
     if task.direction == OPEN:
-        lines += [f"已列的关系，新关系须在它们之外：{text}" for text in observe.values()]
+        lines += [f"已列的关系，新关系须在它们之外：{item.observe}" for item in matrix.relations]
         lines.append("没有找到新关系也可以，照常交一份完整方案，在 key_relations 写明它靠的是哪项已列关系")
-    lines.append(f"差别在这里观察：{task.observe}")
+    lines.append(where)
     # 不先说明，方案里写的取景会与选稿图对不上。
     lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
     return {

@@ -132,6 +132,15 @@ class ModelJudge:
                 "basis": answer["basis"], "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
         return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
 
+    def _response(self, question: Question):
+        """只重核响应。不带已认出的响应和依据，免得照抄。"""
+        pictures = self.pictures[question.subject]
+        fields = {"response": "full、partial、none 或 unknown", "basis": "依据，写明对照哪条要求、在原文或图里哪个位置看到"}
+
+        def read(answer, q):
+            return parse(Observation, {**answer, "effects": {}, **self._signed(q)})
+        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+
     def _appraisal(self, question: Question):
         name = question.subject
         fields = {"verdict": "qualified、rejected 或 pending", "basis": "依据", "develop": f"值得深化时还缺什么，没有就写{NONE}"}

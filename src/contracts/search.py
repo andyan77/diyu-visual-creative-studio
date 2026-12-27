@@ -252,10 +252,13 @@ class TaskSpec:
 
 @dataclass(frozen=True)
 class Question:
-    """需要有资格的人回答的一个判断。ID 由问题和材料算出。"""
+    """需要有资格的人回答的一个判断。ID 由问题和材料算出。
+
+    response 只重核响应，用在以前观察时没有给出任务要求的方案上，回答写成不带作用的 Observation。
+    """
 
     id: str
-    kind: Literal["shared_limit", "viewing", "observation", "appraisal", "interchange", "ranking", "merge", "finding", "reassign"]
+    kind: Literal["shared_limit", "viewing", "observation", "response", "appraisal", "interchange", "ranking", "merge", "finding", "reassign"]
     subject: str
     text: str
     answer_by: str

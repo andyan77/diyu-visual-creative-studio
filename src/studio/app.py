@@ -31,7 +31,7 @@ from studio.receive import Receiver, cea_id, dossier
 ANSWERS = {
     "shared_limit": ("judgment", Judgment), "observation": ("observation", Observation),
     "appraisal": ("appraisal", Appraisal), "interchange": ("interchange", Interchange), "ranking": ("ranking", Ranking),
-    "viewing": ("viewing", Viewing), "finding": ("finding", Finding),
+    "viewing": ("viewing", Viewing), "finding": ("finding", Finding), "response": ("observation", Observation),
 }
 KIND_OF = {cls: kind for kind, cls in ANSWERS.values()}
 

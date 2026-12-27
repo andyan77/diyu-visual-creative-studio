@@ -2,7 +2,7 @@
   "schema": "reviews/1",
   "observations": [
     {
-      "question_id": "Q-da119956898b4e6a",
+      "question_id": "Q-a331de59ea7eadff",
       "response": "full",
       "effects": {
         "reading_order": "scene_first",
@@ -13,7 +13,7 @@
       "basis": "“开头写雨天通勤”在“随后列面料克重”之前。“检测编号统一放在页尾”"
     },
     {
-      "question_id": "Q-3a3e789ef1628bf2",
+      "question_id": "Q-5fe4e209d3fab2a6",
       "response": "full",
       "effects": {
         "reading_order": "scene_first",
@@ -24,7 +24,7 @@
       "basis": "“从旧外套湿透的困扰写起”在“再交代面料和接缝”之前。“检测编号集中列在最后”"
     },
     {
-      "question_id": "Q-519c2cd7bfc212b3",
+      "question_id": "Q-01b45827a84b8520",
       "response": "full",
       "effects": {
         "reading_order": "fact_first",
@@ -35,7 +35,7 @@
       "basis": "“先列面料克重”，“最后写使用场景”。“每项后面紧跟检测编号”"
     },
     {
-      "question_id": "Q-34bc2691dbcaac17",
+      "question_id": "Q-81cd9719f649ec40",
       "response": "none",
       "effects": {
         "reading_order": "scene_first",

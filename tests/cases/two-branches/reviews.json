@@ -2,14 +2,14 @@
   "schema": "reviews/1",
   "observations": [
     {
-      "question_id": "Q-5758d79f3bc3438b",
+      "question_id": "Q-21b8ee048e281de0",
       "response": "full",
       "effects": {"layer_boundary": "hem_line", "cuff_exposure": "uneven"},
       "by": "搭配主责", "stand_in": true,
       "basis": "“衬衫作为外露主层，毛衣只覆盖上段”，分界随衬衫落到下摆。“左袖翻出两折，右袖平放”，两侧露出不同"
     },
     {
-      "question_id": "Q-86841f29b269749d",
+      "question_id": "Q-d282eacd63c57a1a",
       "response": "full",
       "effects": {"layer_boundary": "waist_line", "cuff_exposure": "uneven"},
       "by": "搭配主责", "stand_in": true,
