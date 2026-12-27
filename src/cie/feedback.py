@@ -250,8 +250,14 @@ def _said(rules: CanonicalMatrix, relation: str, effect: str) -> str:
     return next((item.text for item in rules.relations[relation].effects if item.id == effect), effect)
 
 
-def _names(state: SearchState, tasks) -> str:
-    return "、".join(f"“{state.tasks[key].text}”" for key in tasks)
+def _name(rules: CanonicalMatrix, task: TaskSpec) -> str:
+    """任务的叫法：文字之后写明操作、范围、参数等要求，写法与创作方拿到的一致。文字相同、只差参数的几项也分得清。"""
+    _, *lines, _ = rules.brief(task)
+    return f"“{task.text}”（{'；'.join(lines)}）"
+
+
+def _names(rules: CanonicalMatrix, state: SearchState, tasks) -> str:
+    return "、".join(_name(rules, state.tasks[key]) for key in tasks)
 
 
 def _to_lead(rules: CanonicalMatrix, state: SearchState, ground: Ground) -> str:
@@ -259,13 +265,13 @@ def _to_lead(rules: CanonicalMatrix, state: SearchState, ground: Ground) -> str:
     lacking = f"委托还缺“{_said(rules, want.relation, want.effect)}”"
     if ground.kind == "converged":
         fact = (
-            f"任务 {_names(state, ground.tasks)} 确证同向：{relation.observe} 都是“{_said(rules, want.relation, ground.effect)}”。{lacking}。"
-            f"是否三件事都成立：这几项任务的探索意图确有区别，这项关系本来允许变化，改做“{ground.task.text}”适合补这个缺口？")
+            f"任务 {_names(rules, state, ground.tasks)} 确证同向：{relation.observe} 都是“{_said(rules, want.relation, ground.effect)}”。{lacking}。"
+            f"是否三件事都成立：这几项任务的探索意图确有区别，这项关系本来允许变化，改做{_name(rules, ground.task)}适合补这个缺口？")
     else:
         default = rules.defaults[ground.limit]
         fact = (
-            f"任务 {_names(state, ground.tasks)} 都沿用“{default.text}”，它来自{SOURCES[default.source]}。{lacking}。"
-            f"看过原件，它是否并非必要，确实挡住了这个缺口，而且改做“{ground.task.text}”适合补上？")
+            f"任务 {_names(rules, state, ground.tasks)} 都沿用“{default.text}”，它来自{SOURCES[default.source]}。{lacking}。"
+            f"看过原件，它是否并非必要，确实挡住了这个缺口，而且改做{_name(rules, ground.task)}适合补上？")
     return f"{fact}都成立答 confirmed，有一件不成立答 rejected。现有的图分不清答 unknown，要对照就在 probe 写明只改哪一处"
 
 
@@ -276,5 +282,5 @@ def _to_user(rules: CanonicalMatrix, state: SearchState, plan: TaskPlan, place: 
     else:
         fact = f"{names} 是否确实都受“{rules.defaults[ground.limit].text}”限制"
     return (
-        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2].lstrip('o')} 改为尝试“{ground.task.text}”，"
-        f"不再执行原来的“{_planned(plan, place).text}”。不回答就按原计划执行。这不表示它们可以互相替代")
+        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2].lstrip('o')} 改为尝试{_name(rules, ground.task)}，"
+        f"不再执行原来的{_name(rules, _planned(plan, place))}。不回答就按原计划执行。这不表示它们可以互相替代")
