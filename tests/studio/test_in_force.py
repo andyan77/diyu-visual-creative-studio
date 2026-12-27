@@ -128,17 +128,6 @@ class AnswerTest(FeedbackCase):
         self.assertEqual([item["answer"] for item in self.now.harness.recorded("r1", "finding").values()], ["rejected"])
         self.assertEqual(self.got(), (0, 1))
 
-    def test_a_request_once_registered_counts_as_dispatched(self):
-        """替代任务的请求没有被受理：照样算派发过，之后改口明说来不及，重试的还是它，不会两项都发。"""
-        question = self.offered()
-        self.now.confirm("r1", question, "confirmed")
-        self.now = self.studio({NEW: "reject"})
-        self.now.resume("r1")
-        self.assertEqual(self.got(), (0, 0))
-        self.assertIn("已经派发", self.now.confirm("r1", question, "rejected")["next"])
-        self.now.resume("r1")
-        self.assertEqual((self.got(), self.now.query("r1")["complete"]), ((0, 1), True))
-
 
 if __name__ == "__main__":
     unittest.main()

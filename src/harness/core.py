@@ -17,15 +17,17 @@ query 和 revoke 不受此限。会话指一个 Harness 对象。
 所以先登记撤权或已到时的一律收不下，先收下的按在途处理，受理时刻取收下之后的实际时间。
 
 一个机会现在是哪项任务，只从 current_plan 取：封存的计划，加上 assign 登记的替换。封存的计划不改。
-登记替换和登记请求都是写事务，前者核“还没有任何请求”，后者核“任务就是现行的那项”，所以原任务和替代任务最多派发一个。
-替换写明依据了哪几条记录的哪一版，后者一并核它们没有变，所以派发前改口一定算数。
+登记替换和真正发出都由写事务排定，前者核“执行端还没有可能收下过任何一笔”，后者核“任务就是现行的那项”，所以原任务和替代任务最多被收下一个。
+替换写明依据了哪几条记录的哪一版，后者一并核它们没有变。登记和重发时核一次，执行端收下的那个事务里再核一次，所以被收下之前改口一定算数。
+能证明从未收下的（_taken）不算派发：换了任务就以它为前序接着发，每笔只能被接续一次。说不清的按收下过算，不换。
+这样的机会现在该发哪一项还会变，resume 对它只对账，由提出的一方定下之后指明请求再发。
 这里只认计划准许调整哪个机会，不过问为什么要换。
 
 计划以外的附加执行（EXTRA）由系统自己提出，要仍有必要才发。resume 对它们只对账，不重发，
 由提出的一方确认仍要做之后，指明请求再发。预览图只为现在还在用的方案重发。leave 写明发出之后至少还要给别的任务留多少，在登记的事务里核。
 
 交给执行端之前先单独提交一条 delivering。发送方中断后没有这一条，就证明执行端从未有机会收下，不必问执行端。
-有这一条而执行端说不清的，一律按可能受理过处理。
+有这一条而执行端说不清的，一律按可能受理过处理。还没开始送达就已停止的，和执行端想收下时被授权或时限拦住的，当场留一条 untaken，也证明从未收下。
 """
 
 from __future__ import annotations
@@ -239,9 +241,9 @@ class Harness:
 
     @entry
     def assign(self, run_id: str, place: str, task, basis: dict | None = None, relies: dict | None = None) -> dict:
-        """把计划准许调整、还没有任何请求的一个机会换成另一项任务，basis 写明依据。task 为空时撤回，换回原来的任务。
+        """把计划准许调整、执行端还没有收下过的一个机会换成另一项任务，basis 写明依据。task 为空时撤回，换回原来的任务。
 
-        relies 是“记录种类 → {键: 内容}”：派发之前其中任何一条改过，这份替换就不能派发，须撤回重定。
+        relies 是“记录种类 → {键: 内容}”：被收下之前其中任何一条改过，这份替换就不能再发，须撤回重定。
         只登记，不派发，也不占额度。机会数不变，额度在登记请求时照常核对和预留。
         同一份替换重复登记只算一次。要换成别的，或依据变了，须先撤回。各次登记和撤回都留在事件里。
         """
@@ -258,7 +260,7 @@ class Harness:
             if (known and known["ref"] == ref) or (old is None and task is None):
                 return {"changed": False}
             if self._begun(db, run_id, place):
-                raise Refused("CONFLICT", f"机会 {place} 已经派发，不能再换任务")
+                raise Refused("CONFLICT", f"机会 {place} 已经派发，或说不清执行端是否收下，不能再换任务")
             if old and task:
                 raise Refused("CONFLICT", f"机会 {place} 已登记过另一份替换，须先撤回")
             self._authorize(db, run, place)
@@ -266,11 +268,32 @@ class Harness:
             self._note(db, run_id, "assignment", place, ref, revise=True)
         return {"changed": True}
 
+    def _begun(self, db, run_id: str, place: str, but: str | None = None) -> bool:
+        """执行端可能已经收下过这个机会的某一笔，正要请它收下的 but 不算。"""
+        return any(row["request_id"] != but and self._taken(db, row) is not False for row in db.execute(
+            "SELECT * FROM requests WHERE run_id = ? AND substr(position, 1, ?) = ?", (run_id, len(place) + 1, f"{place}/")).fetchall())
+
     @staticmethod
-    def _begun(db, run_id: str, place: str) -> bool:
-        """这个机会已经登记过请求。"""
-        return bool(db.execute("SELECT 1 FROM requests WHERE run_id = ? AND substr(position, 1, ?) = ?", (
-            run_id, len(place) + 1, f"{place}/")).fetchone())
+    def _taken(db, row) -> bool | None:
+        """执行端有没有收下这一笔，说不清的返回 None，按可能收下过处理。能证明没有的只有三种：登记了还没发，确认未受理，留下过 untaken。
+
+        只是没有受理的记录不算证明：执行端收下之后、这边登记之前也会中断。到截止仍查不清和用户已放弃的（CLOSED），一律算说不清。
+        """
+        if row["state"] in ("reserved", "not_accepted"):
+            return False
+        last = db.execute(
+            "SELECT kind FROM events WHERE request_id = ? AND kind IN ('sent', 'accepted', 'untaken') ORDER BY seq DESC LIMIT 1",
+            (row["request_id"],)).fetchone()
+        if last and last["kind"] == "untaken" and row["state"] not in CLOSED:
+            return False
+        return True if row["state"] in ("received", "partial") or last and last["kind"] == "accepted" else None
+
+    def _movable(self, db, run_id: str, row) -> bool:
+        """这一笔从未被收下，而它所占的机会现在该发哪一项还会变，或者已经换成别的。"""
+        place, found = row["position"].rpartition("/")[0], self._current(db, run_id)
+        mine = found and next((item for item in found[0].rows if f"{item.batch}/{item.opportunity}" == place), None)
+        return bool(mine) and self._taken(db, row) is False and (
+            loads(self.store.fetch(row["task_ref"]))["task_id"] != mine.task_id or place in found[0].held and not self._begun(db, run_id, place))
 
     def _unchanged(self, db, run_id: str, relies: dict) -> None:
         for kind, items in relies.items():
@@ -601,8 +624,8 @@ class Harness:
         with self.store.read() as db:
             self._bind_plan(db, run, task)
 
-    def _bind_plan(self, db, run, task: ExecutionTask) -> None:
-        """任务须是它所占机会现行的那一项。登记请求时在同一写事务里再核一次。"""
+    def _bind_plan(self, db, run, task: ExecutionTask, request_id: str | None = None) -> None:
+        """任务须是它所占机会现行的那一项，依据也没有改过。登记、重发和执行端收下时，都在写事务里核。request_id 是正要收下的那一笔。"""
         plan, ref = self._current(db, run["run_id"]) or (None, None)
         if ref is None or ref != task.source.plan_ref:
             raise Refused("INVALID_INPUT", "任务引用的计划不是本次运行已保存的计划")
@@ -611,7 +634,7 @@ class Harness:
         if not row:
             raise Refused("INVALID_INPUT", "任务与计划中该机会的 TaskSpec 或版本不一致")
         place = f"{row.batch}/{row.opportunity}"
-        if row.replaces and not self._begun(db, run["run_id"], place):
+        if row.replaces and not self._begun(db, run["run_id"], place, request_id):
             known = db.execute("SELECT ref FROM records WHERE run_id = ? AND kind = 'assignment' AND key = ?", (run["run_id"], place)).fetchone()
             self._unchanged(db, run["run_id"], loads(self.store.fetch(known["ref"])).get("relies", {}))
         outputs = next(t.outputs for t in plan.tasks if t.id == task.task_id)
@@ -779,9 +802,8 @@ class Harness:
                     self._authorize(db, run, position)
                     if task.source:
                         self._bind_plan(db, run, task)
-                    if again:
-                        self._may_follow(db, run, position, task, again, decision)
-                    self._afford(db, run, position, need, decision is not None, leave)
+                    moved = bool(again) and self._may_follow(db, run, position, task, again, decision)
+                    self._afford(db, run, position, need, moved or decision is not None, leave)
                     db.execute(
                         "INSERT INTO requests (request_id, run_id, position, predecessor, reason, task_ref, sent_ref,"
                         " state, need, hold) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)",
@@ -798,8 +820,11 @@ class Harness:
 
     def _may_follow(
         self, db, run, position: str, task: ExecutionTask, again: Reexecution, decision: Decision | None
-    ) -> None:
-        """H09：再执行须以同一位置上已结束的一笔为前序，且每笔只能被接续一次。"""
+    ) -> bool:
+        """H09：再执行须以同一位置上已结束的一笔为前序，且每笔只能被接续一次。
+
+        返回是否只是换了任务：前序从未被收下，这个机会现在改做另一项。这是头一次做这一项，不算重发，不用请用户决定。
+        """
         last = self._row(db, again.predecessor)
         if not last or (last["run_id"], last["position"]) != (run["run_id"], position):
             raise Refused("INVALID_INPUT", "前序请求不在同一运行的同一位置")
@@ -807,7 +832,8 @@ class Harness:
             raise Refused("CONFLICT", "前序结果不明或仍在途，先用 resume 对账")
         if last["state"] in ("cancelled", "abandoned"):
             raise Refused("CONFLICT", f"前序状态为 {last['state']}，不能再执行")
-        if last["state"] == "not_accepted" and not decision:
+        moved = self._taken(db, last) is False and loads(self.store.fetch(last["task_ref"]))["task_id"] != task.task_id
+        if last["state"] == "not_accepted" and not (decision or moved):
             raise Refused("CONFLICT", "前序确认未受理，用 resume 沿用原身份重试，次数用尽后由用户决定")
         if last["state"] == "unresolved" and not decision:
             raise Refused("LIMIT", "结果不明已到截止，须由用户决定放弃，或接受可能重复扣费后再执行一次")
@@ -819,6 +845,7 @@ class Harness:
         returns = self._returns(db, last, again.reason)
         if task.returns != returns:
             raise Refused("INVALID_INPUT", f"再执行须沿用原返回约定：{returns.items} 项，每项含 {'、'.join(returns.fields)}")
+        return moved
 
     def _sends(self, db, run, position: str) -> int:
         return db.execute(
@@ -846,12 +873,12 @@ class Harness:
                 capabilities=self.executor.capabilities, delivery="pending",
             )
         failure: list[Exception] = []
-        barred: list[str] = []
+        barred: list[Refused] = []
         lease = self.store.lease(run["run_id"])
 
         @contextmanager
         def accepting():
-            """先登记开始送达，再在一个写事务里核授权和单次截止，由执行端收下，记下实际受理时刻。"""
+            """先登记开始送达，再在一个写事务里核授权、单次截止和现行任务，由执行端收下，记下实际受理时刻。"""
             with self.store.write() as db:
                 event(db, run["run_id"], request_id, "delivering", {}, self.clock())
             with self.store.write() as db:
@@ -859,8 +886,13 @@ class Harness:
                     self._authorize(db, run, row["position"])
                     if time.monotonic() >= deadline:
                         raise Refused("DENIED", "等待已到时，未被收下")
+                    if task.source:
+                        try:
+                            self._bind_plan(db, run, task, request_id)
+                        except Refused as refusal:
+                            raise Refused("CONFLICT", f"执行端收下之前，这个机会该做的已经变了：{refusal.reason}")
                 except Refused as refusal:
-                    barred.append(refusal.reason)
+                    barred.append(refusal)
                     raise
                 yield
                 late = time.monotonic() >= deadline
@@ -871,7 +903,11 @@ class Harness:
                 self._receive(request_id, self.executor.send(outbound, timeout, accepting))
             except Exception as error:
                 if barred:
-                    self._receive(request_id, Receipt("cancelled", reason=barred[0]))
+                    with self.store.write() as db:
+                        event(db, run["run_id"], request_id, "untaken", {"note": barred[0].reason}, self.clock())
+                    # 授权和时限不会再放行，任务或依据变了的还可以按现在的重新决定。
+                    outcome = "not_accepted" if barred[0].status == "CONFLICT" else "cancelled"
+                    self._receive(request_id, Receipt(outcome, reason=barred[0].reason))
                 else:
                     failure.append(error)
             finally:
@@ -891,6 +927,8 @@ class Harness:
                 self._unknown(run, request_id, f"等待超过 {timeout:g} 秒，执行端未确认停止")
         elif failure:
             self._unknown(run, request_id, f"没有取得可确认的回执：{failure[0]}")
+        elif barred and barred[0].status == "CONFLICT":
+            raise barred[0]
 
     # ---- 回执、对账与结算 ----
 
@@ -907,6 +945,8 @@ class Harness:
     def _end(self, db, row, state: str, note: str | None, free: bool = True) -> None:
         """核实没有执行或已经停止：让出并发，已发送的次数不退。不计费的释放资源，费用不清楚的按预留上界计。"""
         spent = canonical({"calls": row["attempts"]}) if free else row["hold"]
+        if row["state"] == "reserved":
+            event(db, row["run_id"], row["request_id"], "untaken", {"note": note}, self.clock())
         self._set(db, row, state, note, hold=spent, settled=spent, running=0)
 
     def _halt(self, request_id: str, note: str) -> bool:
@@ -956,10 +996,13 @@ class Harness:
         """先存原返再拆分和结算。停位或放弃之后才到的，只留证据并更正费用。note 是主动要求停止的原因。"""
         receipt = parse(Receipt, receipt)
         raw_ref, images = None if receipt.raw is None else self.store.keep(receipt.raw), self._keep_images(receipt)
+        early = receipt.outcome == "cancelled" and self._undelivered(request_id)
         with self.store.write() as db:
             row = self._row(db, request_id)
             if not row["running"]:
                 return
+            if early:
+                event(db, row["run_id"], request_id, "untaken", {"note": note or receipt.reason}, self.clock())
             task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
             if images and receipt.outcome == "stopped":
                 # 停止之前已经出好的图留作证据。费用按预留上界计，实际收到的图更多时按收到的计。
@@ -1029,7 +1072,7 @@ class Harness:
             self._receive(request_id, receipt)
 
     def _recover(self, run, request_id: str, named: bool = False, leave: dict[str, int] | None = None) -> None:
-        """H08：按已提交状态恢复一笔请求。没有指明（named）的附加执行只对账，登记了还没发的退回未受理，让出占用。
+        """H08：按已提交状态恢复一笔请求。没有指明（named）的，不该自行重发的只对账，登记了还没发的退回未受理，让出占用。
 
         推进权在手，且本会话没有等着执行端返回，就说明没有别人在处理它。
         """
@@ -1059,6 +1102,8 @@ class Harness:
                 replaced = db.execute("SELECT 1 FROM requests WHERE predecessor = ?", (request_id,)).fetchone()
                 retry = row["state"] == "not_accepted" and not replaced and not idle
                 waiting = row["running"] or retry
+                if (ready or retry) and mine and (task := parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))).source:
+                    self._bind_plan(db, run, task)
                 if retry and mine:
                     self._authorize(db, run, row["position"])
                     need = loads(row["need"])
@@ -1076,6 +1121,9 @@ class Harness:
     def _needless(self, run, row) -> bool:
         """没有发出或没有被受理的，resume 是否不该自行重发。"""
         task = loads(self.store.fetch(row["task_ref"]))
+        if task["source"]:
+            with self.store.read() as db:
+                return self._movable(db, run["run_id"], row)
         return task["use"] in EXTRA or (
             task["use"] == "preview" and task["task_id"] not in {item["id"] for item in self.candidates(run["run_id"])["candidates"]})
 
@@ -1132,6 +1180,8 @@ class Harness:
                 key: self._barred(db, run, key, None if chain[-1]["state"] in ("reserved", "unresolved") else loads(chain[-1]["need"]))
                 for key, chain in chains.items()
             }
+            taken = {row["request_id"]: self._taken(db, row) for row in rows}
+            movable = {key for key, chain in chains.items() if chain[-1]["state"] in ("reserved", "not_accepted") and self._movable(db, run["run_id"], chain[-1])}
         chosen = next((row for row in rows if row["request_id"] == request_id), None)
         if request_id and not chosen:
             raise Refused("NOT_FOUND", f"运行 {run['run_id']} 下没有请求 {request_id}")
@@ -1141,29 +1191,32 @@ class Harness:
         }
         if request_id is None:
             view["records"] = {f"{r['kind']}/{r['key']}": r["ref"] for r in records}
-            view["positions"] = [self._position(position, chain, barred[position]) for position, chain in sorted(chains.items())]
+            view["positions"] = [
+                self._position(position, chain, barred[position], taken, position in movable) for position, chain in sorted(chains.items())]
             return view
         view["request"] = {
-            **self._summary(chosen),
+            **self._summary(chosen, taken),
             "task": loads(self.store.fetch(chosen["task_ref"])),
             "sent_text": self.store.fetch(chosen["sent_ref"]),
             "raw": chosen["raw_ref"] and self.store.fetch(chosen["raw_ref"]),
             "events": [{"kind": e["kind"], "at": e["at"], **loads(e["body"])} for e in events],
         }
-        view["position"] = self._position(chosen["position"], chains[chosen["position"]], barred[chosen["position"]])
+        name = chosen["position"]
+        view["position"] = self._position(name, chains[name], barred[name], taken, name in movable)
         return view
 
     @staticmethod
-    def _summary(row) -> dict:
+    def _summary(row, taken: dict) -> dict:
+        """taken 是执行端有没有收下，假是能证明从未收下，空是说不清。"""
         return {
             "request_id": row["request_id"], "position": row["position"], "state": row["state"],
-            "predecessor": row["predecessor"], "reason": row["reason"], "attempts": row["attempts"],
+            "predecessor": row["predecessor"], "reason": row["reason"], "attempts": row["attempts"], "taken": taken[row["request_id"]],
             "note": row["note"], "running": bool(row["running"]), "visibility": row["visibility"], "reserved": loads(row["need"]),
             "settled": loads(row["settled"]), "metered": loads(row["metered"]), "result": loads(row["result"]),
             "task_ref": row["task_ref"], "sent_ref": row["sent_ref"], "raw_ref": row["raw_ref"],
         }
 
-    def _position(self, position: str, chain: list, barred: str | None) -> dict:
+    def _position(self, position: str, chain: list, barred: str | None, taken: dict, movable: bool) -> dict:
         """采用哪些完整项：从最新一笔往前取。补缺放回前序所缺的位置，重出未得结果时仍用前序，
         送达不符或已按组包错误作废的原返不采用。
         下一步需要派发而现在不能派发时，barred 写明原因，next 不再建议执行。"""
@@ -1191,6 +1244,8 @@ class Harness:
                 "unknown": "结果不明，resume 会先对账",
                 "unresolved": "请用户决定：放弃，或接受可能重复扣费后再执行一次",
             }.get(state)
+        if movable:
+            hint = "执行端从未收下，不算派发。接下来发哪一项，由 resume 按现在的依据决定"
         if state not in ("reserved", "partial", "failed", "not_accepted", "unresolved") and not (mismatch and state == "received"):
             barred = None
         if barred:
@@ -1200,5 +1255,5 @@ class Harness:
             "running": [row["request_id"] for row in chain if row["running"]],
             # 最新一笔自己收齐才算完成，沿用前序结果不算。
             "complete": state == "received" and not mismatch,
-            "requests": [self._summary(row) for row in chain],
+            "requests": [self._summary(row, taken) for row in chain],
         }

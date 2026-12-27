@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 
 import cie
 from contracts.codec import ContractError, digest, dump, parse
-from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract, SearchSource
+from contracts.execution import Decision, ExecutionTask, Grant, ImageInput, ReturnContract, SearchSource
 from contracts.review import (
     Appraisal, CandidateVersion, Choice, Confirmation, DeliveryPolicy, Finding, Interchange, Observation, ProbeResult, Ranking,
     ReassignResult, Reviews, Viewing,
@@ -60,6 +60,17 @@ def by_question(answers) -> dict:
     return found
 
 
+# 交给执行端之后没有下文的，接下来怎么办。
+LOST = {
+    "sent": "执行 resume 会先对账", "unknown": "执行 resume 会先对账",
+    "unresolved": "到截止仍查不清，请用户决定放弃还是再执行一次", "abandoned": "用户已决定放弃"}
+
+
+def taken(positions, place: str) -> bool:
+    """执行端可能收下过这个机会的某一笔。能证明从未收下的，这个机会就还没有派发。"""
+    return any(request["taken"] is not False for item in positions if item["position"].startswith(f"{place}/") for request in item["requests"])
+
+
 def number(place: str) -> str:
     """机会的编号，与网页上的方案编号一致。"""
     return place.rpartition("/")[2].lstrip("o")
@@ -69,7 +80,8 @@ def number(place: str) -> str:
 class Weighing:
     """反馈模式下，核对留下的机会要不要换所需的全部材料。
 
-    sent 表示它已经派发，不能再换，只核当初的依据还在不在。assigned 是已登记的替换。
+    sent 表示执行端可能已经收下它，不能再换，只核当初的依据还在不在。其中 unclear 不为空，是说不清到底收下没有、或收下之后没有下文，写明接下来怎么办。
+    能证明从未收下的不算派发。assigned 是已登记的替换。closed 是现在一律不能再派发的原因。
     late 表示过了 until 还没有派发：只认那之前存下的回答，不再问也不再等。
     """
 
@@ -77,6 +89,8 @@ class Weighing:
     compute: object
     kinds: dict
     sent: bool
+    unclear: str | None
+    closed: str | None
     assigned: dict | None
     until: float
     late: bool
@@ -152,8 +166,10 @@ class Studio:
         """
         def work():
             with self.harness.lead(run_id):
+                if request_id and (decision is None or parse(Decision, decision).choice == "reexecute"):
+                    self._due(run_id, request_id)
                 refused = accepted(self.harness.resume(run_id, request_id, decision)).get("refused", [])
-                return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused)
+                return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused, True)
         return self._guard(run_id, work)
 
     def redo(self, run_id: str, request_id: str, reason: str, issue: str | None = None, candidate: str | None = None) -> dict:
@@ -164,6 +180,7 @@ class Studio:
         这张图还被改版沿用时，须用 candidate 写明要改哪一版。改的是沿用的一方，就在它自己的位置上出图，上一版不动。
         """
         def work():
+            self._due(run_id, request_id)
             task, again = self.harness.follow_up(run_id, request_id, reason), {"predecessor": request_id, "reason": reason}
             if task.use == "preview":
                 task, again = self._redraw(run_id, task, again, issue, candidate)
@@ -196,7 +213,7 @@ class Studio:
     def confirm(self, run_id: str, question_id: str, answer: str, stand_in: bool = False) -> dict:
         """收下用户对一组合并或一次改派的看图决定。只应由用户本人的操作触发，演练时须写明 stand_in。
 
-        同意改派之后，由 resume 换任务并派发。派发之前改口的，照改口后的执行，来不及的在 next 写明。
+        同意改派之后，由 resume 换任务并派发。执行端收下之前改口的，照改口后的执行，已经收下和说不清的在 next 写明。
         改派会花掉真实的机会，所以正式运行不收演练的改派确认。过了时限或已经按原计划派发的，不再收同意。
         """
         def work():
@@ -211,7 +228,8 @@ class Studio:
             if asked["kind"] == "reassign" and given.answer == "confirmed" and self.harness.recorded(run_id, name).get(question_id) != dump(given):
                 found = self._weigh(run_id)
                 if found.sent and (found.basis or {}).get("confirmation") != question_id:
-                    raise Refused("CONFLICT", f"机会 {number(found.place)} 已经派发，来不及改派")
+                    raise Refused("CONFLICT", f"机会 {number(found.place)} " + (
+                        "已经交给执行端，还说不清是否收下，不能再改派" if found.unclear else "已经派发，来不及改派"))
                 if found.late:
                     raise Refused("DENIED", f"等用户确认的时限已过，机会 {number(found.place)} 按原计划执行")
             self.harness.record(run_id, name, question_id, given, revise=True)
@@ -276,7 +294,8 @@ class Studio:
         except ContractError as error:
             return {"status": "INVALID_INPUT", "run_id": run_id, "reasons": [str(error)]}
 
-    def _advance(self, run_id: str, judgments, dispatch: bool, refused=()) -> dict:
+    def _advance(self, run_id: str, judgments, dispatch: bool, refused=(), resend: bool = False) -> dict:
+        """resend 表示由 resume 推进：留下的机会从未被收下的，仍要做就再发。"""
         if not self.harness.recorded(run_id, "plan"):
             result = self._plan(run_id, by_question(judgments))
             if result.status != "OK":
@@ -290,7 +309,7 @@ class Studio:
             return self._report(run_id, refused)
         for _ in range(3):
             kept, trouble = self._settle(run_id)
-            unsent = self._dispatch(run_id, kept)
+            unsent = self._dispatch(run_id, kept, resend)
             # 决定之后、派发之前，依据的回答又改了：Harness 不放行，这里按现在的回答重新决定。
             if not any(item["status"] == "CONFLICT" for item in (*trouble, *unsent)):
                 break
@@ -454,9 +473,17 @@ class Studio:
             return None
         sealed = parse(TaskPlan, self.harness.recorded(run_id, "plan")["plan"])
         view, place = accepted(self.harness.query(run_id)), next(iter(plan.held), None)
-        sent = any(item["position"].startswith(f"{place}/") for item in view["positions"])
+        mine = [request for item in view["positions"] if item["position"].startswith(f"{place}/") for request in item["requests"]]
+        went = [request for request in mine if request["taken"] is not False]
+        sent, unclear = bool(went), None
+        if went and all(request["taken"] is None or request["state"] in LOST and request["state"] != "sent" for request in went):
+            unclear = LOST.get(went[-1]["state"], "它已经停止，没有结果")
+        revoked = any(item["position"] == "整个运行" or item["position"].startswith(f"{place}/") for item in view["revoked"])
+        closed = "已撤权" if revoked else "授权已到期" if self.harness.clock() >= view["expires_at"] else None
         assigned = self.harness.recorded(run_id, "assignment").get(place)
-        left = {name: max(amount, 0) for name, amount in view["balance"].items()}
+        # 登记了还没发的，占用随时可以让出，不算用掉。
+        held = sum((Counter(request["reserved"]) for request in mine if request["state"] == "reserved"), Counter())
+        left = {name: max(amount + held[name], 0) for name, amount in view["balance"].items()}
         if sent and assigned and assigned["task"]:
             # 已经派发的，按当初的余量重算，看依据还在不在。
             left = assigned["basis"]["resources"]
@@ -489,7 +516,21 @@ class Studio:
             return replace(
                 result, status="OK", change=None, waiting=(), needs=(), offers=(), members=(), relation=None, ablations=idle,
                 reasons=(*result.reasons, "等到时限，改派的依据还没有齐全") if change or result.waiting else result.reasons)
-        return Weighing(place, compute, kinds, sent, assigned, until, late)
+        return Weighing(place, compute, kinds, sent, unclear, closed, assigned, until, late)
+
+    def _due(self, run_id: str, request_id: str) -> None:
+        """指明一笔再发之前：它属于留下的机会、又从未被收下的，须正是按现在的依据该做的那一项。"""
+        request = accepted(self.harness.query(run_id, request_id))["request"]
+        if request["taken"] is not False or not request["task"]["source"]:
+            return
+        found = self._weigh(run_id)
+        if not found or found.sent or request["position"].rpartition("/")[0] != found.place:
+            return
+        result, _ = self._amended(run_id, found, {})
+        row = next(row for row in self._saved(run_id)[2].rows if f"{row.batch}/{row.opportunity}" == found.place)
+        wanted = None if result.waiting else result.change.task.id if result.change else row.replaces or row.task_id
+        if request["task"]["task_id"] != wanted:
+            raise Refused("CONFLICT", f"请求 {request_id} 从未被收下，按现在的依据不再发出。{self._next(run_id, found, result)}")
 
     @staticmethod
     def _answers(change, answers, kinds: dict) -> dict:
@@ -574,27 +615,28 @@ class Studio:
     def _owed(self, run_id: str, only: str | None = None, gaps=None) -> dict[str, int]:
         """计划里的任务从现在到出齐图还要用多少，only 时只算那一个机会。系统自己提出的对照图和模型判断要先给它们留够。
 
-        还没派发的按原任务算，替代任务不会比它多。结果还没回来的算上它要出的图，确认未受理的还要重发一次。gaps 是现在还缺的图，已经算过就直接给。
+        留下的机会还没派发时按原任务从头算，替代任务不会比它多。结果还没回来的算上它要出的图，确认未受理的还要重发一次。gaps 是现在还缺的图，已经算过就直接给。
         """
         _, matrix, plan, _ = self._saved(run_id)
         tasks, found = {task.id: task for task in plan.tasks}, Counter()
-        places = {item["position"]: item for item in self.harness.query(run_id)["positions"]}
+        positions = self.harness.query(run_id)["positions"]
+        places = {item["position"]: item for item in positions}
         for row in plan.rows:
             if only and f"{row.batch}/{row.opportunity}" != only:
                 continue
-            begun = any(name.startswith(f"{row.batch}/{row.opportunity}/") for name in places)
-            task = tasks[row.task_id if begun or not row.replaces else row.replaces]
+            fixed = f"{row.batch}/{row.opportunity}" not in plan.held or taken(positions, f"{row.batch}/{row.opportunity}")
+            task = tasks[row.task_id if fixed or not row.replaces else row.replaces]
             pictures = len(cie.needed(matrix, task))
             for slot in (f"s{i}" for i in range(1, task.outputs + 1)):
-                place = places.get(f"{row.batch}/{row.opportunity}/{slot}")
-                if not place:
+                place = places.get(f"{row.batch}/{row.opportunity}/{slot}") if fixed else None
+                if not place or place["state"] == "not_accepted":
                     found.update({**self._share(task, slot), "calls": 1})
                 if not place or place["state"] in ("reserved", "sent", "unknown", "not_accepted"):
                     found.update({"calls": pictures, "images": pictures})
         if not only:
             using = {item["id"] for item in accepted(self.harness.candidates(run_id))["candidates"]}
             for name, place in places.items():
-                if place["state"] == "not_accepted" and (place["use"] == "ideation" or name.partition("/")[0] in using):
+                if place["state"] == "not_accepted" and name.partition("/")[0] in using:
                     found.update(place["requests"][-1]["reserved"])
             missing = sum(not gap.request_id for gap in (self._look(run_id)[0].gaps if gaps is None else gaps))
             found.update({"calls": missing, "images": missing})
@@ -605,9 +647,15 @@ class Studio:
         if not found.place:
             return f"这次运行不会改派，全部任务照常派发：{'；'.join(result.reasons)}"
         name = f"机会 {number(found.place)}"
+        doing, stale = f"{'改派后' if found.basis else '原计划'}的任务", found.stale(result.change)
+        if found.unclear:
+            lapsed = "改派的依据后来变了：对账查明从未收下才会重新决定，否则不再换回。" if stale else ""
+            return f"{name} 的请求已经交给执行端，说不清是否收下、有没有结果，按可能已经收下处理，不换任务。交出去的是{doing}。{lapsed}{found.unclear}"
         if found.sent:
-            lapsed = "。改派的依据后来变了，已经来不及换回，成果照常保留" if found.stale(result.change) else ""
-            return f"{name} 已经派发，执行的是{'改派后' if found.basis else '原计划'}的任务{lapsed}"
+            lapsed = "。改派的依据后来变了，已经来不及换回，成果照常保留" if stale else ""
+            return f"{name} 已经派发，执行的是{doing}{lapsed}"
+        if found.closed:
+            return f"{name} 没有派发，{found.closed}，不会再派发"
         if result.change:
             return f"{name} 的改派依据已经齐全，执行 resume 就会换任务并派发"
         if not result.waiting:
@@ -805,25 +853,43 @@ class Studio:
         first = slot == "s1"
         return {name: amount // task.outputs + (amount % task.outputs if first else 0) for name, amount in task.cost.items()}
 
-    def _dispatch(self, run_id: str, kept: set[str]) -> list[dict]:
-        """提交现行计划中还没有登记过请求的位置，kept 里的机会先留着。并发由授权限定，返回未被受理的项。"""
-        spec, matrix, plan, plan_ref = self._saved(run_id)
-        started = {item["position"] for item in self.harness.query(run_id)["positions"]}
-        outputs = {task.id: task.outputs for task in plan.tasks}
-        waiting = [
-            (f"{row.batch}/{row.opportunity}/s{i}", row, f"s{i}")
-            for row in plan.rows for i in range(1, outputs[row.task_id] + 1)
-            if f"{row.batch}/{row.opportunity}/s{i}" not in started and f"{row.batch}/{row.opportunity}" not in kept
-        ]
-        return self._submit(run_id, [self._task(run_id, spec, matrix, plan, plan_ref, row, slot) for _, row, slot in waiting])
+    def _dispatch(self, run_id: str, kept: set[str], resend: bool = False) -> list[dict]:
+        """提交现行计划中还没有交出去的位置，kept 里的机会先留着。并发由授权限定，返回未被受理的项。
 
-    def _submit(self, run_id: str, tasks: list[ExecutionTask], leave: dict[str, int] | None = None) -> list[dict]:
-        """在授权的并发内提交，返回没有被受理的项。leave 是发出之后还要给别的任务留下的。"""
+        换了任务的位置，以从未被收下的那一笔为前序接着发。任务没换的沿用原来的身份，其中留下的机会由 resend 决定是否再发，其余的 Harness 已经重试过。
+        """
+        spec, matrix, plan, plan_ref = self._saved(run_id)
+        positions = self.harness.query(run_id)["positions"]
+        last = {item["position"]: item["requests"][-1] for item in positions}
+        outputs = {task.id: task.outputs for task in plan.tasks}
+        fresh, after, refused = [], {}, []
+        for row in plan.rows:
+            place = f"{row.batch}/{row.opportunity}"
+            for slot in (f"s{i}" for i in range(1, outputs[row.task_id] + 1) if place not in kept):
+                position, before = f"{place}/{slot}", last.get(f"{place}/{slot}")
+                if before and before["taken"] is not False:
+                    continue
+                if before and self.harness.query(run_id, before["request_id"])["request"]["task"]["task_id"] == row.task_id:
+                    if resend and place in plan.held and not taken(positions, place) and before["state"] in ("reserved", "not_accepted"):
+                        refused += [{"position": position, "status": item["status"], "reason": item["reason"]}
+                                    for item in self.harness.resume(run_id, before["request_id"])["refused"]]
+                    continue
+                if before:
+                    after[position] = {"predecessor": before["request_id"], "reason": "user_request"}
+                fresh.append(self._task(run_id, spec, matrix, plan, plan_ref, row, slot))
+        return [*refused, *self._submit(run_id, fresh, after=after)]
+
+    def _submit(self, run_id: str, tasks: list[ExecutionTask], leave: dict[str, int] | None = None, after: dict | None = None) -> list[dict]:
+        """在授权的并发内提交，返回没有被受理的项。leave 是发出之后还要给别的任务留下的，after 是各位置接续哪一笔。"""
         if not tasks:
             return []
         workers = self.harness.recorded(run_id, "input")["grant"]["concurrency"]
+
+        def send(task: ExecutionTask) -> dict:
+            follows = after and task.source and after.get(f"{task.source.batch}/{task.source.opportunity}/{task.slot}")
+            return self.harness.submit(task, follows or None, leave)
         with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
-            answers = list(pool.map(lambda task: self.harness.submit(task, None, leave), tasks))
+            answers = list(pool.map(send, tasks))
         return [
             {"position": f"{f'{task.source.batch}/{task.source.opportunity}' if task.source else task.task_id}/{task.slot}",
              "status": answer["status"], "reason": answer["reason"]}

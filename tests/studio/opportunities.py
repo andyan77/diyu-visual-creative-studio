@@ -2,6 +2,7 @@
 
 规则只有三条。还没派发时，做什么只看现在的依据：齐全就换，还可能变就等，已有结论或到时就按原计划。
 派发之后，做过什么就是什么，不换也不补发，依据变了只标明。撤权之后一律不再派发，也不再换。
+交出去而执行端从未收下的，不算派发，与还没派发的同样对待。
 """
 
 import shutil
@@ -12,6 +13,7 @@ from reassign import PLACE, ROLES, FeedbackCase
 
 OLD, NEW = "改变袖口露出的数量与节奏", "借用幕布垂落的机制"
 GROUNDS = ("齐全", "缺证", "用户改口", "判断更正")
+SWAPPED = ("已换未发", "换后送出中", "换后已返回", "换后没收下")
 
 
 class Combination(FeedbackCase):
@@ -33,10 +35,11 @@ class Combination(FeedbackCase):
             self.shift = 0
             offer, = self.begin()["feedback"]["offers"]
             (self.ready / "question").write_text(offer["question_id"], encoding="utf-8")
-            changed = state in ("已换未发", "换后送出中", "换后已返回")
+            changed = state in SWAPPED
             if changed:
                 self.agree()
-            fault = {"送出中": {OLD: "blind"}, "换后送出中": {NEW: "blind"}, "失败": {OLD: "fail"}}.get(state)
+            fault = {"送出中": {OLD: "blind"}, "换后送出中": {NEW: "blind"}, "失败": {OLD: "fail"},
+                     "没收下": {OLD: "reject"}, "换后没收下": {NEW: "reject"}}.get(state)
             self.now = self.studio(fault)
             if state == "已换未发":
                 # 登记替换之后、派发之前中断。
@@ -72,7 +75,7 @@ class Combination(FeedbackCase):
 
     def expected(self, state, ground, action, before):
         """按上面三条规则推出操作之后应有的样子。"""
-        after, sent = dict(before), before["进展"] is not None
+        after, sent = dict(before), before["进展"] not in (None, "not_accepted")
         if not sent and action != "撤权":
             swap = ground == "齐全"
             wait = ground in ("缺证", "判断更正") and action != "到时"
@@ -88,7 +91,7 @@ class Combination(FeedbackCase):
     def walk(self):
         for state in self.states:
             for ground in GROUNDS:
-                if ground == "缺证" and state in ("已换未发", "换后送出中", "换后已返回"):
+                if ground == "缺证" and state in SWAPPED:
                     continue
                 for action in ("继续", "撤权", "到时"):
                     with self.subTest(state=state, ground=ground, action=action):
