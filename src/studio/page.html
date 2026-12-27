@@ -149,7 +149,7 @@ async function act(name, body, after) {
     await ask(name, body);
     await load();
     after?.();
-  } catch (error) { alert(error.message); }
+  } catch (error) { alert(error.message); await load(); }
 }
 
 function draw() {
@@ -219,7 +219,7 @@ function choice(item, labels) {
 // 留作反馈改派的机会。只在依据齐全、需要用户决定时才请他看图。
 function reassign() {
   const found = data.feedback;
-  if (!found || found.sent) return null;
+  if (!found) return null;
   if (found.offers.length) return found.offers.map(item => choice(item, ["确实如此，同意改派", "不是，按原计划", "跳过，按原计划"]));
   return h("p", {class: "soft"}, found.next);
 }

@@ -115,18 +115,20 @@ def propose(
 
 def discover(spec: SearchSpec, matrix: CanonicalMatrix) -> tuple[TaskSpec, ...]:
     """开放发现预留的任务：先用专业方声明的做法，按记录的种子排次序，不够时加一次不指定做法的。占用原有机会，不计方向。"""
-    declared = sorted(matrix.discovery, key=lambda use: digest([spec.seed, use]))
-    if spec.discovery > len(declared) + 1:
-        raise ContractError(f"矩阵声明了 {len(declared)} 种开放发现的做法，加上一次不指定做法的，最多预留 {len(declared) + 1} 次")
-    found = []
-    for use in (*declared, FREE)[:spec.discovery]:
+    found: dict[str, TaskSpec] = {}
+    for use in (*sorted(matrix.discovery, key=lambda use: digest([spec.seed, use])), FREE):
         meaning = {
             "relation": OPEN, "operator": use.op, "parameters": {name: sorted(values)[0] for name, values in sorted(use.parameters.items())},
             "scope": use.scope, "constraints": tuple(sorted(item.id for item in spec.fixed)), "keeps": (), "opens": None, "links": use.links}
-        found.append(TaskSpec(
+        task = TaskSpec(
             id="T-" + digest([meaning, use.text])[:12], direction=OPEN, opens_priority=None, text=use.text, observe=use.observe,
-            mechanism=use.mechanism, outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=0, **meaning))
-    return tuple(found)
+            mechanism=use.mechanism, outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=0, **meaning)
+        # 含义相同的是同一项任务，不重复占机会。份数、资源或观察点不同就是自相矛盾，无从判断该按哪一条派发。
+        if found.setdefault(task.id, task) != task:
+            raise ContractError(f"矩阵为开放发现声明了两条含义相同的做法“{use.text}”，但份数、资源、机制或观察点不同，请合成一条，或用参数、范围写明区别")
+    if spec.discovery > len(found):
+        raise ContractError(f"矩阵为开放发现声明了 {len(found) - 1} 种不同的做法，加上一次不指定做法的，最多预留 {len(found)} 次")
+    return tuple(found.values())[:spec.discovery]
 
 
 def task_matches(task: TaskSpec, required) -> bool:

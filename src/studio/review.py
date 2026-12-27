@@ -25,9 +25,11 @@ class Places:
     用哪张图、来自哪一版、能否打开，由 Harness 给出。还有哪些问题没有复验、再出要接续哪一笔，在这里算。
     问题记在“哪一版看哪张图”上（looks），图以出它的请求为准，同案别的图换了不受影响。
     这一版没有看过的图，沿用上一版对它的结论。都没有看过，就是出图时要求改正的问题（asked）。
+    对照图不占图位，能不能用也由 Harness 一并给出（contrasts），打不开的不在其中。
     """
 
-    def __init__(self, previews, positions, revisions: dict, candidates, looks: dict, asked):
+    def __init__(self, previews, positions, revisions: dict, candidates, looks: dict, asked, contrasts=None):
+        self.contrasts = contrasts or {}
         self.now = {(item["candidate"], item["view"]): item for item in previews}
         self.rows = {place["position"]: place["requests"] for place in positions if place["use"] == "preview"}
         self.kept = {(name, view): image["request_id"] for name, item in revisions.items() for view, image in item["previews"].items()}

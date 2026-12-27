@@ -28,6 +28,7 @@ class ReassignTest(FeedbackCase):
         done = self.now.resume("r1")
         self.assertEqual((done["complete"], self.received(OLD), self.received(NEW), len(done["plan"]["rows"])), (True, 0, 1, 3))
         self.assertEqual({key: before[key] - done["balance"][key] for key in before}, {"calls": 2, "images": 1})
+        self.assertNotIn(done["plan"]["rows"][2]["task_id"], [item["task_id"] for item in done["plan"]["unselected"]], "换上的不再列为落选")
 
         final = self.now.deliver("r1", stand_in=True)
         item = final["list"][0]

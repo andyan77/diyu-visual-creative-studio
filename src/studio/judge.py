@@ -21,10 +21,10 @@ NEW = {
 
 
 class ModelJudge:
-    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。reserved 是要留给还没派发的机会的调用次数。"""
+    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
 
-    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, reserved: int = 0):
-        self.harness, self.run_id, self.spec, self.reserved = harness, run_id, spec, reserved
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
+        self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
         self.candidates = {item.id: item for item in candidates}
         self.relations = {item.id: item for item in matrix.relations if item.effects}
         used = {view for item in self.relations.values() for view in item.views}
@@ -52,6 +52,7 @@ class ModelJudge:
         parts["question"] = [question.text]
         parts["returns"] = ["返回一个 JSON 列表，共 1 项，字段如下，每个都要写：", *(f"{name}：{text}" for name, text in fields.items())]
         again = None
+        self._retry(question)
         for _ in range(2):
             request, answer = self._send(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields), again)
             try:
@@ -70,18 +71,26 @@ class ModelJudge:
             return "packaging_error"
         return "fill_gap" if request["state"] == "partial" else "user_request"
 
+    def _retry(self, question: Question) -> None:
+        """上次没有被受理的，现在仍要问，才沿用原身份再发。"""
+        place = next((item for item in self.harness.query(self.run_id)["positions"] if item["position"] == f"{question.id}/a1"), None)
+        if place and place["state"] == "not_accepted":
+            for item in self.harness.resume(self.run_id, place["requests"][-1]["request_id"], leave=self.leave)["refused"]:
+                raise Refused(item["status"], self._unsent(item["reason"]))
+
+    def _unsent(self, reason: str) -> str:
+        return f"看图判断没有发出{'，要先给计划里还没做完的任务留够次数' if self.leave.get('calls') else ''}：{reason}"
+
     def _send(self, question: Question, parts: dict, images: list, fields: tuple[str, ...], again) -> tuple[dict, dict | None]:
         grant = parse(Grant, self.harness.recorded(self.run_id, "input")["grant"])
-        if self.reserved and (short := self.harness.barred(self.run_id, {"calls": 1 + self.reserved})):
-            raise Refused("LIMIT", f"看图判断没有发出，要先给还没派发的机会留够次数：{short}")
         done = self.harness.submit(ExecutionTask(
             schema="execution-task/1", run_id=self.run_id, project=self.spec.project, operator=self.harness.operator,
             grant_id=grant.id, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),
             slot="a1", segments=segments(parts), visible=tuple(dict.fromkeys([*parts, *(image.source for image in images)])),
             must_carry=tuple(line for lines in parts.values() for line in lines), returns=ReturnContract(1, fields),
-            images=tuple(images)), again)
+            images=tuple(images)), again, self.leave)
         if done["status"] != "OK":
-            raise Refused(done["status"], f"看图判断没有发出：{done['reason']}")
+            raise Refused(done["status"], self._unsent(done["reason"]))
         # 不能证明看到了全部图和文字的回答不用。
         items = done["position"]["items"] if done["request"]["visibility"] == "confirmed" else []
         return done["request"], items[0]["item"] if items else None

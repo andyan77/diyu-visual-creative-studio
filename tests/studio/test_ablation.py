@@ -55,9 +55,19 @@ class AblationTest(FeedbackCase):
         self.assertEqual((self.received(OLD), self.received(NEW)), (1, 0))
         self.assertEqual(sum(PROBE["change"] in text for _, text in self.texts()), 1, "同一次对照只做一次")
 
+    def test_nothing_is_asked_when_the_change_itself_is_out_of_reach(self):
+        """图片已经用完：换了任务也出不了图，主责不必核对，也就没有对照。写明缺什么。"""
+        self.grant["limits"] = {"calls": 40, "images": 2}
+        self.propose()
+        found = self.now.deliver("r1", stand_in=True)["feedback"]
+        self.assertEqual((found["ablations"], found["offers"], "finding" in [kind for kind, _ in self.asked]), ([], [], False))
+        self.assertIn("images 需要 1，可用 0", found["next"])
+        self.now.resume("r1")
+        self.assertEqual((sum(PROBE["change"] in text for _, text in self.texts()), self.received(OLD), self.now.query("r1")["complete"]), (0, 1, False))
+
     def test_no_room_or_permission_means_unknown_without_spending(self):
         for name, change in (
-            ("没有额度", {"limits": {"calls": 40, "images": 2}}), ("只剩留给那个机会的图", {"limits": {"calls": 40, "images": 3}}),
+            ("只剩留给那个机会的图", {"limits": {"calls": 40, "images": 3}}),
             ("只剩留给那个机会的次数", {"limits": {"calls": 6, "images": 8}}), ("没有许可", {"uses": ["ideation", "preview", "review"]})):
             with self.subTest(name):
                 self.setUp()
@@ -66,7 +76,7 @@ class AblationTest(FeedbackCase):
                 self.assertEqual(self.outcome(), (["unknown"], 0))
                 self.now.resume("r1")
                 self.assertEqual((sum(PROBE["change"] in text for _, text in self.texts()), self.received(OLD)), (0, 1))
-                self.assertEqual(self.now.query("r1")["complete"], name != "没有额度", "留下的机会照样有图")
+                self.assertTrue(self.now.query("r1")["complete"], "留下的机会照样有图")
 
     def test_needless_once_the_answer_no_longer_matters(self):
         """提出对照之后，缺口已由更正后的判断补上：不出图，按原计划继续。"""

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import itertools
+from collections import Counter
 from dataclasses import replace
 
-from cie.matrix import Unsupported, check_effect, frozen
+from cie.matrix import Unsupported, check_effect, frozen, normalize
 from cie.questions import Answers
 from cie.tasks import discover, propose, task_matches
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.search import (
-    Judgment, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
+    Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -41,13 +42,17 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     if answers.needs:
         return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
     # 开放发现先占住原有的机会、份数和资源，其余任务在剩下的里面选。
-    spent = {name: sum(need(task).get(name, 0) for task in opens) for name in {key for task in opens for key in need(task)}}
-    left = {name: resources.get(name, 0) - spent.get(name, 0) for name in {*resources, *spent}}
-    room = replace(
-        spec, opportunities=max(spec.opportunities - len(opens), 0), max_outputs=max(spec.max_outputs - sum(t.outputs for t in opens), 0))
-    short = [f"{name}不够留给开放发现：需要 {spent[name]}，可用 {resources.get(name, 0)}" for name, amount in sorted(left.items()) if amount < 0]
-    chosen, dropped = ([], {}) if short else choose(candidates.tasks, room, left, order)
-    if not chosen:
+    given = {**resources, "机会": spec.opportunities, "方案份数": spec.max_outputs}
+    for opens in (opens, ()) if spec.discovery_spare else (opens,):
+        spent = total({**need(task), "机会": 1, "方案份数": task.outputs} for task in opens)
+        left = {name: given.get(name, 0) - spent.get(name, 0) for name in {*given, *spent}}
+        short = [f"{name}不够留给开放发现：需要 {spent[name]}，可用 {given.get(name, 0)}" for name, amount in sorted(left.items()) if amount < 0]
+        room = replace(spec, opportunities=max(left["机会"], 0), max_outputs=max(left["方案份数"], 0))
+        chosen, dropped = ([], {}) if short else choose(candidates.tasks, room, left, order)
+        if not opens or not spec.discovery_spare or _room_beside(chosen, opens, spec, rules, resources):
+            break
+    # 委托写明全部机会都用来开放发现时，没有定向任务也是完整的计划。
+    if not chosen and (short or not opens or spec.required or (room.opportunities and room.max_outputs)):
         reasons = short or _explain_gap(candidates.tasks, room, left)
         if opens:
             reasons.append(f"其中已为开放发现预留 {len(opens)} 次")
@@ -73,6 +78,13 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         truncated=candidates.truncated, resources=resources, mode=spec.mode, wanted=wanted,
         held=tuple(f"{row.batch}/{row.opportunity}" for row in rows if spare and row.task_id == spare.id),
     ), used=answers.used)
+
+
+def _room_beside(chosen, opens, spec, rules, resources) -> bool:
+    """没有写明的那次开放发现放得下：必保任务都在，它们和开放发现连同出图，资源都够。没有必保任务时，至少做得成一项定向任务。"""
+    return any(
+        not lacking(total(whole(rules, task) for task in (*firsts, *opens)), resources)
+        for firsts in itertools.combinations(chosen, max(len(spec.required), 1)) if _covers_required(firsts, spec.required))
 
 
 def _spare(chosen: list[TaskSpec], spec: SearchSpec, wanted) -> TaskSpec | None:
@@ -130,6 +142,29 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
 def need(task: TaskSpec) -> dict[str, int]:
     """一行的资源需要。隔离生成时每份一次执行。"""
     return {**task.cost, "calls": task.outputs}
+
+
+def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
+    """这项任务的一份方案要出哪几个视图的图。"""
+    return normalize(parse(Matrix, matrix)).needed(task)
+
+
+def whole(rules, task: TaskSpec) -> dict[str, int]:
+    """一行从构思做到全部必要视图都有图，一共要多少。每张图一次执行。"""
+    pictures = len(rules.needed(task)) * task.outputs
+    return total([need(task), {"calls": pictures, "images": pictures} if pictures else {}])
+
+
+def total(needs) -> dict[str, int]:
+    found = Counter()
+    for item in needs:
+        found.update(item)
+    return dict(found)
+
+
+def lacking(wanted: dict[str, int], left: dict[str, int]) -> list[str]:
+    """哪几项不够，各差在哪里。"""
+    return [f"{name} 需要 {amount}，可用 {max(left.get(name, 0), 0)}" for name, amount in sorted(wanted.items()) if amount > left.get(name, 0)]
 
 
 def _limits(tasks, spec, resources) -> list[tuple[str, int, object]]:

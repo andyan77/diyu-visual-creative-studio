@@ -6,6 +6,7 @@ statements 和 picture 列出必须原样送达的句子，express 负责排版�
 
 from __future__ import annotations
 
+import cie
 from contracts.execution import Segment
 from contracts.review import CandidateVersion
 from contracts.search import OPEN, UNSPECIFIED, Matrix, SearchSpec, TaskSpec, View
@@ -39,7 +40,7 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
 
 def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
     """这项任务的一份方案要出哪几个视图的选稿图。"""
-    needed = {view for item in matrix.relations if task.direction == OPEN or item.id in (task.relation, *task.links) for view in item.views}
+    needed = cie.needed(matrix, task)
     return [view for view in matrix.views if view.id in needed]
 
 

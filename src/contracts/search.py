@@ -106,6 +106,8 @@ class SearchSpec:
     images: tuple[ImageInput, ...] = added(())
     wanted: tuple[Want, ...] = added(())
     wait_s: int | None = added(None)
+    # 委托没有写明开放发现的次数，discovery 是缺省值：必保任务连同出图放得下之后才留。
+    discovery_spare: bool = added(False)
 
 
 @dataclass(frozen=True)

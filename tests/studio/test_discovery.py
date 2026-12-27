@@ -88,9 +88,13 @@ class DefaultTest(StudioCase):
     case = "four-pick-three"
 
     def reserved(self, **changes):
-        """不写 discovery 时预留几次。"""
-        given = {**{key: value for key, value in self.commission.items() if key != "discovery"}, **changes}
-        return intake.freeze(parse(Commission, given), parse(Matrix, self.matrix)).discovery
+        """不写 discovery 时，计划里实际留了几次。"""
+        self.setUp()
+        self.matrix["discovery"] = [{"op": "Transfer", "text": "从使用过程切入", "scope": "整个委托", "observe": "写明在哪里看"}]
+        self.commission = {**{key: value for key, value in self.commission.items() if key != "discovery"}, **changes}
+        done = self.start(self.studio(ask=self.lead), dispatch=False)
+        self.assertEqual(done["status"], "OK", done)
+        return sum(row["direction"] == OPEN for row in done["plan"]["rows"])
 
     def test_one_chance_is_reserved_when_there_is_room(self):
         must = [{"direction": item["id"]} for item in self.matrix["search_directions"]]
@@ -111,7 +115,7 @@ class DefaultTest(StudioCase):
     def test_a_run_frozen_under_older_defaults_goes_on_with_the_same_input(self):
         """缺省值改变之前登记、派发前就中断的运行：用原来的输入重新执行 run，照当时冻结的规范续跑。换了输入照旧拒绝。"""
         del self.commission["discovery"]
-        with mock.patch.object(app, "freeze", lambda *given: replace(intake.freeze(*given), discovery=0)):
+        with mock.patch.object(app, "freeze", lambda *given: replace(intake.freeze(*given), discovery=0, discovery_spare=False)):
             planned = self.start(self.studio(ask=self.lead), dispatch=False)
         done = self.start(self.studio())
         self.assertEqual((done["status"], done["complete"], done["plan"]), ("OK", True, planned["plan"]))

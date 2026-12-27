@@ -86,6 +86,43 @@ class AssignTest(SearchCase):
             self.assertEqual(harness.assign("s1", PLACE, *given)["status"], answer)
         self.assertEqual((self.now(harness)[1], harness.recorded("s1", "assignment")[PLACE]["basis"]), (("o2", "T-3", "T-2"), {"why": "y"}))
 
+    def test_a_replacement_lapses_when_what_it_relies_on_changes(self):
+        """依据改过，替换就不能派发，也不能登记。撤回后原任务照常。已经派发的不受影响，同一机会余下的份数照发。"""
+        yes = {"answer": "yes"}
+        for moment in ("登记前", "派发前", "派发后"):
+            with self.subTest(moment):
+                run_id = f"s{moment}"
+                harness = self.begin(run_id)
+                double = {**self.other, "outputs": 2}
+                harness.record(run_id, "finding", "Q", yes)
+                if moment == "登记前":
+                    harness.record(run_id, "finding", "Q", {"answer": "no"}, revise=True)
+                done = harness.assign(run_id, PLACE, double, {}, {"finding": {"Q": yes}})
+                self.assertEqual(done["status"], "CONFLICT" if moment == "登记前" else "OK")
+                if moment == "登记前":
+                    self.assertEqual(self.now(harness, run_id)[1][1], "T-2")
+                    continue
+                if moment == "派发后":
+                    self.assertEqual(harness.submit(self.job(double, run_id=run_id))["status"], "OK")
+                harness.record(run_id, "finding", "Q", {"answer": "no"}, revise=True)
+                late = harness.submit(self.job(double, run_id=run_id, slot="s2"))
+                if moment == "派发后":
+                    self.assertEqual(late["status"], "OK")
+                    continue
+                self.assertEqual((late["status"], "finding/Q 刚改过" in late["reason"], harness.query(run_id)["positions"]), ("CONFLICT", True, []))
+                self.assertEqual(harness.submit(self.job(self.kept, run_id=run_id))["status"], "INVALID_INPUT", "撤回之前原任务也不能发")
+                harness.assign(run_id, PLACE, None)
+                self.assertEqual(harness.submit(self.job(self.kept, run_id=run_id))["status"], "OK")
+
+    def test_what_was_on_record_at_a_moment(self):
+        harness = self.begin()
+        for answer in ("一", "二"):
+            harness.record("s1", "finding", "Q", {"answer": answer}, revise=True)
+            self.clock.now += 10
+        seen = [harness.recorded("s1", "finding", before=self.clock.now - ago) for ago in (20, 15, 10, 0)]
+        self.assertEqual(seen, [{}, {"Q": {"answer": "一"}}, {"Q": {"answer": "一"}}, {"Q": {"answer": "二"}}])
+        self.assertEqual(harness.recorded("s1", "finding"), {"Q": {"answer": "二"}})
+
     def test_only_what_the_plan_allows(self):
         harness = self.begin()
         for place in ("b1/o1", "b1/o9", "b1"):
@@ -158,6 +195,23 @@ class AssignTest(SearchCase):
         harness.store.keep = swap
         self.assertEqual(harness.submit(self.job(self.kept))["status"], "INVALID_INPUT")
         self.assertEqual((harness.query("s1")["positions"], harness.query("s1")["balance"], self.received()), ([], before, 0))
+
+    def test_extra_work_is_not_retried_on_its_own(self):
+        """对照图没有被受理：resume 只对账。指明请求才重发，发出之后要给别的任务留够。"""
+        harness = self.begin(limits={"calls": 3, "images": 2})
+        harness.record("s1", "probe", "P-1", {"question_id": "Q-1"})
+        harness.executor.faults["对照"] = "reject"
+        job = {**self.job({**self.kept, "text": "对照"}), "use": "probe", "task_id": "P-1", "slot": "full", "source": None,
+               "returns": {"items": 1, "fields": ["caption"], "images": 1}, "cost": {"images": 1}}
+        tight = harness.submit(job, None, {"calls": 3})
+        self.assertEqual((tight["status"], "另须留下 3" in tight["reason"], harness.query("s1")["positions"]), ("LIMIT", True, []))
+        self.assertEqual(harness.submit(job, None, {"calls": 2, "fee": 9})["request"]["state"], "not_accepted", "用不到的资源不必留")
+        request, = [item["requests"][0]["request_id"] for item in harness.query("s1")["positions"]]
+        self.assertEqual((harness.resume("s1")["refused"], self.received()), ([], 0))
+        self.assertIn("仍需要时", harness.query("s1")["positions"][0]["next"])
+        for leave, state, refused in (({"images": 2}, "not_accepted", 1), ({"calls": 1, "images": 1}, "received", 0)):
+            done = harness.resume("s1", request, leave=leave)
+            self.assertEqual((done["request"]["state"], len(done["refused"])), (state, refused))
 
     def test_a_contrast_picture_needs_its_own_permission(self):
         """对照图是单独的用途，须对应已登记的一次对照，和预览图共用图片额度。"""

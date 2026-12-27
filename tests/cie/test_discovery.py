@@ -60,6 +60,52 @@ class ReserveTest(unittest.TestCase):
         many = solve(given, opportunities=4, discovery=2)
         self.assertEqual((many.status, "最多预留 1 次" in many.reasons[0]), ("INVALID_INPUT", True))
 
+    def test_an_unwritten_reservation_gives_way_to_what_is_required(self):
+        """没有写明次数的，按必保任务实际占用的机会、份数和资源（连同出图）判断。写明的照办，放不下就报缺口。"""
+        double = {**vary("a 任务"), "outputs": 2}
+        plain, two = rules("a", "b", "c"), {**matrix([direction("a", double), direction("b", vary("b 任务"))])}
+        costly = {**matrix([direction("a", {**vary("a 任务"), "cost": {"fee": 2}}), direction("b", vary("b 任务"))]), "discovery": [{**WAY, "cost": {"fee": 2}}]}
+        seen = {**review_rules("preview", relations=("a", "b")), "views": [{"id": "v", "text": "全身"}]}
+        for item in seen["relations"]:
+            item["views"] = ["v"]
+        must = [{"direction": "a"}]
+        for name, given, left, changes, expected in (
+            ("有余量", plain, {}, {"opportunities": 3, "required": must}, 1), ("机会占满", plain, {}, {"opportunities": 1, "required": must}, 0),
+            ("总共一次", plain, {}, {"opportunities": 1}, 0), ("一项就占满份数", two, {}, {"opportunities": 2, "max_outputs": 2, "required": must}, 0),
+            ("份数还有余", two, {}, {"opportunities": 3, "max_outputs": 3, "required": must}, 1),
+            ("资源只够必保", costly, {"fee": 3}, {"opportunities": 3, "required": must}, 0), ("资源都够", costly, {"fee": 4}, {"opportunities": 3, "required": must}, 1),
+            ("图只够必保", seen, {"images": 1}, {"opportunities": 3, "required": must}, 0), ("图都够", seen, {"images": 2}, {"opportunities": 3, "required": must}, 1)):
+            with self.subTest(name):
+                found = solve(given, left, discovery=1, discovery_spare=True, **changes)
+                self.assertEqual(found.status, "OK", found.reasons)
+                self.assertEqual(sum(direction == OPEN for direction, _ in chosen(found)), expected)
+        self.assertEqual(solve(two, opportunities=2, max_outputs=2, required=must, discovery=1).status, "GAP")
+        self.assertEqual(solve(two, opportunities=2, max_outputs=2, required=must).status, "OK")
+
+    def test_every_chance_may_go_to_discovery_when_asked(self):
+        given = rules("a", "b", discovery=[WAY])
+        found = solve(given, opportunities=2, discovery=2)
+        self.assertEqual((found.status, [name for name, _ in chosen(found)]), ("OK", [OPEN, OPEN]), found.reasons)
+        self.assertEqual(solve(given, opportunities=2, discovery=2, mode="FEEDBACK_REASSIGN", **{"wanted": [], "wait_s": 1}).status, "INVALID_INPUT")
+        for changes in ({"opportunities": 1}, {"opportunities": 2, "required": [{"direction": "a"}]}, {"opportunities": 2, "max_outputs": 1}):
+            with self.subTest(changes):
+                self.assertEqual(solve(given, discovery=2, **changes).status, "GAP")
+        self.assertEqual(solve(given, {"calls": 1}, opportunities=2, discovery=2).status, "GAP")
+
+    def test_the_same_way_declared_twice_is_one_task(self):
+        """含义相同的归并，不重复占机会。份数、资源、机制或观察点不同的自相矛盾，规划前就拒绝。"""
+        other = {**WAY, "op": "Transfer", "text": "借用雨具的收纳"}
+        found = solve(rules("a", discovery=[WAY, {**WAY, "label": "另一个名字"}, other]), opportunities=4, discovery=3)
+        opened = [row.task_id for row in found.plan.rows if next(t for t in found.plan.tasks if t.id == row.task_id).direction == OPEN]
+        self.assertEqual((len(opened), len(set(opened))), (3, 3))
+        self.assertEqual(solve(rules("a", discovery=[WAY, WAY]), opportunities=4, discovery=3).status, "INVALID_INPUT", "只有两种不同的做法")
+        for change in ({"outputs": 2}, {"cost": {"fee": 1}}, {"mechanism": "视角"}, {"observe": "看背面"}):
+            with self.subTest(change):
+                wrong = solve(rules("a", discovery=[WAY, {**WAY, **change}]), discovery=1)
+                self.assertEqual((wrong.status, "含义相同的做法" in wrong.reasons[0]), ("INVALID_INPUT", True), wrong.reasons)
+        apart = solve(rules("a", discovery=[WAY, {**WAY, "scope": "收纳", "outputs": 2}]), opportunities=4, discovery=2)
+        self.assertEqual(apart.status, "OK", "用范围写明了区别")
+
     def test_bad_declarations_are_refused(self):
         for message, way in {
             "须在 observe 写明": {key: value for key, value in WAY.items() if key != "observe"},

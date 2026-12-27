@@ -36,8 +36,9 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         opportunities=opportunities,
         max_outputs=max_outputs,
         max_candidates=default(commission.max_candidates, MAX_CANDIDATES),
-        # 必保任务之外还有余量就预留 1 次。总共只有一次机会时留给定向任务，否则这次委托要的方向一个也不做。
-        discovery=default(commission.discovery, int(min(opportunities, max_outputs) > max(len(commission.required), 1))),
+        # 没有写明就想留 1 次，放不放得下由规划按必保任务实际占用的机会、份数和资源判断。
+        discovery=default(commission.discovery, 1),
+        discovery_spare=commission.discovery is None,
         seed=commission.seed,
         images=commission.images,
         wanted=commission.wanted,

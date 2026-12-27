@@ -3,7 +3,8 @@
 import unittest
 from dataclasses import replace
 
-from support import Desk, review_rules
+from support import review_rules
+from test_evidence import Eyes
 
 from cie import plan, reassign
 from contracts.codec import digest, parse
@@ -18,12 +19,14 @@ PROBE = {"candidate": "甲", "view": "v", "change": "去掉颜色", "tells": "�
 
 def rules(fill=FILL, more=(), defaults=()):
     """甲乙都改变 ra，各属一个方向。留下的任务改变 rb。fill 是专业方预先提供、没有入选的替代。"""
-    found = review_rules(defaults=defaults)
+    found = review_rules("preview", defaults=defaults)
     found["search_directions"] = [
         {"id": "a1", "relation": "ra", "operators": [{"op": "Invert", "text": "对调主次", "scope": "整身"}, *([fill] if fill else []), *more]},
         {"id": "a2", "relation": "ra", "operators": [{"op": "Vary", "text": "改变比例", "scope": "长短"}]},
         {"id": "b", "relation": "rb", "priority": 2, "operators": [{"op": "Vary", "text": "改变袖口", "scope": "袖口"}]}]
-    found["views"] = [{"id": "v", "text": "全身"}]
+    found["views"] = [{"id": "v", "text": "全身"}, {"id": "w", "text": "背面"}]
+    for item in found["relations"]:
+        item["views"] = ["v"]
     return found
 
 
@@ -42,14 +45,14 @@ def linked():
     return found
 
 
-class Board(Desk):
-    """甲、乙已返回，袖口那项留着。answers 是主责和用户的回答，按问到的次序给。"""
+class Board(Eyes):
+    """甲、乙已返回并各有一张全身图，袖口那项留着。answers 是主责和用户的回答，按问到的次序给。"""
 
     def __init__(self, works=None, given=None, answers=("confirmed", "confirmed"), **changes):
         works = works or {"甲": {"task": ONE, "effects": {"ra": "e1"}}, "乙": {"task": TWO, "effects": {"ra": "e1"}}}
-        super().__init__(works, given or rules(), **{
+        super().__init__(works, {name: {"v": f"{name}图"} for name in works}, matrix=given or rules(), **{
             "opportunities": 3, "mode": "FEEDBACK_REASSIGN", "wanted": LACK, "wait_s": 60, **changes})
-        self.answers, self.left, self.probes = answers, {"calls": 9}, ()
+        self.answers, self.left, self.probes = answers, {"calls": 9, "images": 9}, ()
 
     def weigh(self, places=None, levels=None):
         """问到什么答什么，直到没有新问题，返回最后的结论和问过的问题。"""
@@ -57,7 +60,7 @@ class Board(Desk):
         state, findings, agreed, questions = self.follow(places, **levels or {}).state, [], [], []
         waiting = iter(self.answers)
         while True:
-            found = reassign(self.spec, self.rules, self.plan, state, self.left, findings, agreed, self.probes)
+            found = reassign(self.spec, self.rules, self.plan, state, self.left, findings, agreed, self.probes, self.previews())
             assert found.status in ("OK", "NEEDS"), found.reasons
             asked = [*found.needs, *found.offers]
             answer = next(waiting, None) if asked else None
@@ -151,13 +154,17 @@ class ConditionTest(unittest.TestCase):
 
     def test_a_replacement_takes_no_more_than_the_chance_it_replaces(self):
         """余额再多，替代任务要的份数和资源也不能超过原任务。余额已经不够时也不换。"""
-        board = Board()
-        board.left = {"calls": 0}
-        self.assertIsNone(board.weigh()[0].change)
+        for left, enough in (({"calls": 0, "images": 9}, False), ({"calls": 1, "images": 9}, False), ({"calls": 2, "images": 0}, False), ({"calls": 2, "images": 1}, True)):
+            with self.subTest(left):
+                board = Board()
+                board.left = left
+                found, asked = board.weigh()
+                self.assertEqual((found.change is not None, bool(asked)), (enough, enough))
+                self.assertEqual("余量不够改派" in "".join(found.reasons), not enough)
         for extra, fits in (({}, True), ({"cost": {"fee": 1}}, False), ({"outputs": 2}, False)):
             with self.subTest(extra):
                 board = Board(given=rules(fill={**FILL, **extra}), max_outputs=9)
-                board.left = {"calls": 99, "fee": 99}
+                board.left = {"calls": 99, "images": 99, "fee": 99}
                 self.assertEqual(board.weigh()[0].change is not None, fits)
 
     def test_the_best_replacement_does_not_depend_on_input_order(self):
@@ -172,6 +179,20 @@ class ConditionTest(unittest.TestCase):
                 given["search_directions"].reverse()
             picked.add(Board(given=given).weigh()[0].change.task.text)
         self.assertEqual(picked, {"从背面收尾"})
+
+    def test_the_user_must_have_something_to_look_at(self):
+        """依据成立，但有一版的图打不开，或这项关系不靠图确证：主责和用户都不问。"""
+        lost = Board()
+        state = lost.follow().state
+        views = [{**item, "lost": item["candidate"] == "乙"} for item in lost.previews()]
+        found = reassign(lost.spec, lost.rules, lost.plan, state, lost.left, previews=views)
+        self.assertEqual((found.needs, found.offers, found.waiting), ((), (), ()))
+        self.assertIn("乙 在 ra 上没有对应的图可看", found.reasons[0])
+        given = rules()
+        given["relations"][0] |= {"views": [], "confirmed_by": "text"}
+        found, asked = Board(given=given).weigh()
+        self.assertEqual((found.change, found.waiting, asked), (None, (), []))
+        self.assertIn("没有对应的图可看", found.reasons[0])
 
     def test_poor_quality_alone_is_not_a_reason_to_change(self):
         """缺的那种已经出现但不合格：不同向就不换。另外两项同向的才换。"""
@@ -328,17 +349,23 @@ class AblationTest(unittest.TestCase):
         first = Board(answers=()).weigh()[0].needs[0]
         given = [{"question_id": first.id, "answer": "unknown", "by": "主责", "stand_in": False, "basis": "分不清", "probe": PROBE}]
         met = Board({"甲": {"task": ONE, "effects": {"ra": "e1"}}, "乙": {"task": TWO, "effects": {"ra": "e2"}}})
-        found = reassign(met.spec, met.rules, met.plan, met.follow().state, {"calls": 9}, given)
+        found = reassign(met.spec, met.rules, met.plan, met.follow().state, met.left, given, previews=met.previews())
         self.assertEqual(self.outcome(found), ["needless"])
         planned = Board(mode="PREPLAN")
         self.assertEqual(self.outcome(reassign(planned.spec, planned.rules, planned.plan, planned.follow().state, {}, given)), ["needless"])
+
+    def test_a_view_without_a_usable_picture_cannot_be_contrasted(self):
+        """矩阵声明了背面，这一版没有背面图：没有底图可改，按未知处理，不去执行。"""
+        found, asked = Board(answers=({"answer": "unknown", "probe": {**PROBE, "view": "w"}},)).weigh()
+        self.assertEqual((found.change, found.waiting, self.outcome(found), len(asked)), (None, (), ["unknown"], 1))
+        self.assertIn("没有可用的图", found.ablations[0].reason)
 
     def test_a_probe_outside_the_question_is_refused(self):
         first = Board(answers=()).weigh()[0].needs[0]
         board = Board()
         for wrong in ({"candidate": "别的"}, {"view": "没有这个视图"}):
             given = [{"question_id": first.id, "answer": "unknown", "by": "主责", "stand_in": False, "basis": "分不清", "probe": {**PROBE, **wrong}}]
-            found = reassign(board.spec, board.rules, board.plan, board.follow().state, {"calls": 9}, given)
+            found = reassign(board.spec, board.rules, board.plan, board.follow().state, board.left, given, previews=board.previews())
             self.assertEqual(found.status, "INVALID_INPUT")
 
 

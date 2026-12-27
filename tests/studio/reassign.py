@@ -6,6 +6,8 @@ from visual import VisualCase, painter
 
 ROLES, LENGTH, DRAPE, RHYTHM, BACK = "罩在毛衣外面", "向上收短一截", "一直垂到胯下", "左袖翻出两折", "前后反穿"
 PLACE = "b1/o3"
+# 留下的机会原来的任务，和替代任务。
+OLD, NEW = "改变袖口露出的数量与节奏", "借用幕布垂落的机制"
 
 
 class FeedbackCase(VisualCase):
@@ -63,6 +65,37 @@ class FeedbackCase(VisualCase):
         for key, answer in self.now.harness.recorded("r1", "observation").items():
             if asked[key]["subject"] == mine:
                 return self.now.deliver("r1", None, {"schema": "reviews/1", "observations": [{**answer, **changes}]}, stand_in=True)
+
+    def offered(self):
+        """停在等用户确认，返回那个问题。"""
+        offer, = self.begin()["feedback"]["offers"]
+        return offer["question_id"]
+
+    def amend(self, answer):
+        """主责更正对改派依据的核对。"""
+        (key, saved), = self.now.harness.recorded("r1", "finding").items()
+        return self.now.deliver("r1", None, {"schema": "reviews/1", "findings": [{**saved, "question_id": key, "answer": answer}]})
+
+    def lose(self, ref):
+        """一张图的原件丢了。"""
+        (self.now.harness.store.originals / ref).unlink()
+
+    def spend(self, keep):
+        """同一授权下的另一个运行把调用次数用到只剩 keep 次。授权须含 text_task。"""
+        harness, number = self.now.harness, 0
+        harness.open_run("other", "standalone", self.grant)
+        while harness.balance("other")["calls"] > keep:
+            number += 1
+            done = harness.submit({
+                "schema": "execution-task/1", "run_id": "other", "project": "demo", "operator": "local-user", "grant_id": self.grant["id"],
+                "use": "text_task", "executor": "controlled", "task_id": f"t{number}", "version": "1", "slot": "s1",
+                "segments": [{"source": "brief", "text": "改短"}], "visible": ["brief"], "must_carry": ["改短"],
+                "returns": {"items": 1, "fields": ["title"]}})
+            self.assertEqual(done["status"], "OK", done)
+
+    def got(self):
+        """执行端收到原任务和替代任务各几次。"""
+        return self.received(OLD), self.received(NEW)
 
     def received(self, fragment):
         """执行端实际收到、含这段文字的构思请求数。"""

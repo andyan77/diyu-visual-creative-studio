@@ -6,17 +6,18 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, replace
 
 from cie.matrix import CanonicalMatrix, frozen
 from cie.observing import grounds
-from cie.planning import by_row, aims, compare, need
+from cie.planning import aims, by_row, compare, lacking, whole
 from cie.questions import Answers, answered, question
 from cie.state import TRIED, align, respond, short
 from cie.tasks import SOURCES, firm, propose
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Feature, Finding, ProbeResult, ReassignResult, SearchState,
+    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Feature, Finding, Preview, ProbeResult, ReassignResult, SearchState,
 )
 from contracts.search import OPEN, SearchSpec, TaskPlan, TaskSpec, Want
 
@@ -37,8 +38,9 @@ class Ground:
 
 
 @answered(ReassignResult)
-def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=(), probes=()) -> ReassignResult:
-    """plan 是封存的计划，state 是目前的搜索状态，resources 是可用余量，probes 是已经出过的对照图。
+def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=(), probes=(), previews=()) -> ReassignResult:
+    """plan 是封存的计划，state 是目前的搜索状态，resources 是可用余量，probes 是已经出过的对照图，
+    previews 是各版现在的预览图，与 observe 收到的相同。
 
     依次核对：是否允许改派，还缺哪类作用，其他机会是否都有结果且判断齐全，有没有两项不同任务确证同向、
     或共同沿用的前提挡住了缺口，有没有放得下的替代任务。都成立才先问主责，主责确认后再请用户看图确认，一次只问一件事。
@@ -51,6 +53,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
     asked = Answers(spec.lead, findings)
     agreed = Answers(None, parse(tuple[Confirmation, ...], confirmations, "用户确认"))
     shown = {item.question_id: item for item in parse(tuple[ProbeResult, ...], probes, "对照图")}
+    seen = {(item.candidate, item.view) for item in parse(tuple[Preview, ...], previews, "预览图") if not item.lost}
     ablations: dict[str, Ablation] = {}
 
     def result(early: bool = False, **found) -> ReassignResult:
@@ -75,14 +78,14 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
         return result(early=True, waiting=waiting)
 
     reasons: list[str] = []
-    for ground in _grounds(spec, rules, plan, rest, resources, wants, place, reasons):
+    for ground in _grounds(spec, rules, plan, rest, resources, wants, place, seen, reasons):
         # 问句写明了全部前提，连同它一起算进编号，前提或图有一处变了就是新问题。
         basis = [place, _planned(plan, place).id, ground.want, ground.task, {name: grounds(rest.features[name]) for name in ground.candidates}]
         subject, text = f"{place}:{ground.task.id}", _to_lead(rules, state, ground)
         first = question("finding", subject, text, spec, basis, [text])
         found = asked.get(first)
         if found and found.answer == "unknown" and found.probe:
-            step = _ablate(rules, found, shown.get(first.id), ground)
+            step = _ablate(rules, found, shown.get(first.id), ground, seen)
             ablations[first.id] = step
             if step.outcome in ("run", "waiting"):
                 return result(waiting=(step.reason,))
@@ -153,14 +156,25 @@ def _unsettled(state: SearchState, wants) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, resources, wants, place, reasons):
-    """按 wanted 的次序，逐条给出可以据以改派的依据。每条都已找好替代任务。"""
+def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, resources, wants, place, seen, reasons):
+    """按 wanted 的次序，逐条给出可以据以改派的依据。每条都已找好替代任务，用户要看的图也都在。"""
     # 只有核实收到的就是实发内容、有响应、并且是任务原返的，才说明这项任务做出了什么。
     visible = {name for item in state.progress.values() if item.visible for name in item.candidates if name not in item.revised}
     tried = replace(state, features={
         name: item for name, item in state.features.items() if name in visible and item.response in TRIED})
     aligned = align(tried, respond(tried))["confirmed"]
     spare = _planned(plan, place)
+
+    def ready(names, task: TaskSpec | str, where: str) -> bool:
+        """用户要看着图确认，所以每一版都要有看清这项关系的图。"""
+        views = rules.views_of([want.relation])
+        blind = [name for name in names if not views or any((name, view) not in seen for view in views)]
+        if blind:
+            reasons.append(f"{'、'.join(blind)} 在 {want.relation} 上没有对应的图可看，不能请用户看图确认")
+        elif isinstance(task, str):
+            reasons.append(f"还缺 {where}，{task}")
+        return not blind and not isinstance(task, str)
+
     for want in wants:
         where = f"{want.relation}={want.effect}"
         if aims(spare, want):
@@ -170,10 +184,9 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
         if not same:
             reasons.append(f"还缺 {where}，但没有两项不同任务在 {want.relation} 上确证同向")
         for item in same:
-            if task := _pick(rules, plan, spare, resources, plan.tasks, want):
+            task = _pick(rules, plan, spare, resources, plan.tasks, want)
+            if ready(item.candidates, task, where):
                 yield Ground("converged", want, item.tasks, item.candidates, item.effect, None, task)
-            else:
-                reasons.append(f"没有预先提供、能补 {where} 又放得下的替代任务")
         for key, default in sorted(rules.defaults.items()):
             kept = {
                 name: item for name, item in sorted(tried.features.items())
@@ -183,7 +196,8 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
             if len(tasks) < 2 or firm(spec, default):
                 continue
             opened = propose(spec, rules, Answers(None, ()), plan.direction_order, opened=key).tasks
-            if task := _pick(rules, plan, spare, resources, [task for task in opened if task.opens == key], want):
+            task = _pick(rules, plan, spare, resources, [task for task in opened if task.opens == key], want)
+            if ready(kept, task, where):
                 yield Ground("limit", want, tasks, tuple(kept), None, key, task)
 
 
@@ -191,28 +205,35 @@ def _seen(item: Feature, relation: str) -> bool:
     return item.traits[relation].level == "confirmed" and item.traits[relation].effect not in (UNKNOWN, ABSENT)
 
 
-def _pick(rules: CanonicalMatrix, plan: TaskPlan, spare: TaskSpec, resources, pool, want: Want) -> TaskSpec | None:
-    """从没有用过、适合补缺口、又放得下的任务里，按整批比较选一项。其余行不动，份数、资源和要出的图都不超过原任务。"""
+def _pick(rules: CanonicalMatrix, plan: TaskPlan, spare: TaskSpec, resources, pool, want: Want) -> TaskSpec | str:
+    """从没有用过、适合补缺口的任务里，按整批比较选一项，没有就说明为什么。
+
+    其余行不动。从构思到出图，它要的都不超过原任务，现在的余量也都够。
+    """
     known, used = {task.id: task for task in plan.tasks}, {row.task_id for row in plan.rows}
     others = tuple(known[row.task_id] for row in plan.rows if row.task_id != spare.id)
-    pictures = len(rules.needed(spare)) * spare.outputs
-    room = {name: min(amount, resources.get(name, 0)) for name, amount in need(spare).items()}
     fit = sorted((
         task for task in pool if task.id not in used and task.direction != OPEN and aims(task, want)
-        and len(rules.needed(task)) * task.outputs <= pictures and all(amount <= room.get(name, 0) for name, amount in need(task).items())
-    ), key=by_row)
+        and not lacking(whole(rules, task), whole(rules, spare))), key=by_row)
+    if not fit:
+        return "没有预先提供、能补上又放得下的替代任务"
+    if not any(affordable := [not lacking(whole(rules, task), resources) for task in fit]):
+        return f"余量不够改派：“{fit[0].text}”连同出图，{'；'.join(lacking(whole(rules, fit[0]), resources))}"
+    fit = list(itertools.compress(fit, affordable))
     rows = tuple(task for task in others if task.direction != OPEN)
     left = [(*rows, task) for task in fit]
     for *_, left in compare(left, sorted((*rows, *fit), key=by_row), plan.direction_order):
         pass
-    return left[0][-1] if left else None
+    return left[0][-1]
 
 
-def _ablate(rules, found: Finding, shown: ProbeResult | None, ground: Ground) -> Ablation:
+def _ablate(rules, found: Finding, shown: ProbeResult | None, ground: Ground, seen) -> Ablation:
     """现有证据分不开时，主责提出的那一次对照现在到了哪一步。每条依据只对照一次，已经做过的以实际做的为准。"""
     probe = shown.probe if shown else found.probe
     if probe.candidate not in ground.candidates or probe.view not in rules.views:
         raise ContractError(f"对照须针对这条依据里的方案和矩阵声明的视图，实际是 {probe.candidate} 的 {probe.view}")
+    if not shown and (probe.candidate, probe.view) not in seen:
+        return Ablation(found.question_id, probe, "unknown", f"{probe.candidate} 的 {probe.view} 没有可用的图，没有底图可改")
     if not shown:
         return Ablation(found.question_id, probe, "run", "主责提出了一次对照，等出对照图")
     if shown.state == "pending":
