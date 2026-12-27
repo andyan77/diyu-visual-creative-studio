@@ -186,6 +186,16 @@ class StopTest(CodexCase):
         self.plan(text=answer({"title": "短"}))
         self.assertTrue(harness.submit(self.text_task("t2"))["position"]["complete"])
 
+    def test_pictures_beyond_the_agreed_number_are_counted_even_when_stopped(self):
+        """约定一张、实际出了两张后停止：按收到的两张计。出得比约定少时，仍按预留上界计。"""
+        harness = self.start(request_timeout_s=2, limits={"calls": 9, "images": 9})
+        for name, drawn, left in (("t1", [ONE, TWO], 7), ("t2", [ONE], 6), ("t3", [], 5)):
+            with self.subTest(name):
+                self.plan(drawn, delay=30)
+                done = harness.submit(self.picture_task(harness, name, 1))
+                self.assertEqual((done["request"]["state"], done["request"]["running"], done["balance"]["images"]), ("failed", False, left))
+                self.assertEqual(len((done["request"]["result"] or {}).get("images", [])), len(drawn))
+
     def test_another_session_can_stop_it(self):
         self.plan(delay=30)
         harness, other, done = self.start(), self.attach(executor=self.codex()), []

@@ -752,9 +752,12 @@ class Harness:
                 return
             task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
             if images and receipt.outcome == "stopped":
-                # 停止之前已经出好的图留作证据，费用按预留上界计。
-                db.execute("UPDATE requests SET result = ? WHERE request_id = ?",
-                           (canonical(split(None, task.returns, None, images)), request_id))
+                # 停止之前已经出好的图留作证据。费用按预留上界计，实际收到的图更多时按收到的计。
+                hold = loads(row["hold"])
+                hold["images"] = max(hold.get("images", 0), len(images))
+                db.execute("UPDATE requests SET result = ?, hold = ? WHERE request_id = ?",
+                           (canonical(split(None, task.returns, None, images)), canonical(hold), request_id))
+                row = self._row(db, request_id)
             late = row["state"] in CLOSED
             if receipt.outcome in ("cancelled", "stopped") or (receipt.outcome == "not_accepted" and row["stopping"]):
                 self._stopped(db, row, note or receipt.reason, receipt.outcome != "stopped")
