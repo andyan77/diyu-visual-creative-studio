@@ -86,7 +86,7 @@ class Places:
 def progress(plan, pool: dict, barred) -> list[Progress]:
     """计划中每个输出位置的进展。barred(任务, 位置) 说明还没有请求的位置现在为什么不能派发。"""
     found = {place["position"]: place for place in pool["positions"]}
-    tasks = {task.id: task for task in plan.tasks}
+    tasks, revised = {task.id: task for task in plan.tasks}, {item["id"] for item in pool["candidates"] if item.get("parent")}
     result = []
     for row in plan.rows:
         for number in range(1, tasks[row.task_id].outputs + 1):
@@ -106,6 +106,7 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
                 position, row.task_id, state, sent=any(r["attempts"] for r in place["requests"]),
                 visible=source["visibility"] == "confirmed", candidates=mine, request_id=last["request_id"],
                 note="。".join(filter(None, [last["note"], place["next"]])) or None, barred=place["barred"],
+                revised=tuple(name for name in mine if name in revised),
             ))
     return result
 
@@ -133,6 +134,7 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
             "response": feature.response, "effects": {key: dump(trait) for key, trait in feature.traits.items()},
             "basis": feature.basis, "by": feature.by, "stand_in": feature.stand_in,
             **({"viewing": feature.viewing} if feature.viewing else {}), **({"model": feature.model} if feature.model else {}),
+            **({"discovery": dump(feature.discovery)} if feature.discovery else {}),
         },
         "verdict": verdict and {key: value for key, value in dump(verdict).items() if key not in ("candidate", "premise")},
     }
@@ -187,6 +189,16 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
     if missing:
         lines.append(f"还有 {missing} 个位置没有收齐，见 actions")
     return lines
+
+
+def reassigned(item: dict) -> str:
+    """换过任务的机会，写进清单的说明。"""
+    line = f"机会 {item['opportunity'].rpartition('/')[2]} 按反馈换过任务，改为“{item['text']}”"
+    if item["stand_in"]:
+        line += "。换的依据里有替代数据，不是用户的决定"
+    if item["stale"]:
+        line += "。依据后来变了，" + ("已经派发的结果照常保留" if item["sent"] else "下次 resume 会换回原来的任务")
+    return line
 
 
 def snapshot_id(content: dict) -> str:

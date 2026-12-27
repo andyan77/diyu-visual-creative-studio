@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 
-from cie.matrix import Unsupported, frozen
+from cie.matrix import Unsupported, check_effect, frozen
 from cie.questions import Answers
-from cie.tasks import propose, task_matches
+from cie.tasks import discover, propose, task_matches
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.search import (
-    Judgment, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected,
+    Judgment, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
 MOST_CANDIDATES = 16
+
+
+def by_row(task: TaskSpec) -> tuple[str, str, str]:
+    """与输入次序无关的规范次序。"""
+    return task.direction, task.operator, task.id
 
 
 def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
@@ -23,8 +29,8 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         resources = parse(dict[str, int], resources, "资源快照")
         judgments = parse(tuple[Judgment, ...], judgments, "判断")
         rules = frozen(matrix, spec.matrix_ref)
-        _check(spec, rules, state)
-        answers = Answers(spec.lead, judgments)
+        wanted = _check(spec, rules, state)
+        answers, opens = Answers(spec.lead, judgments), discover(spec, rules)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:
@@ -34,9 +40,17 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     candidates = propose(spec, rules, answers, order)
     if answers.needs:
         return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
-    chosen, dropped = choose(candidates.tasks, spec, resources, order)
+    # 开放发现先占住原有的机会、份数和资源，其余任务在剩下的里面选。
+    spent = {name: sum(need(task).get(name, 0) for task in opens) for name in {key for task in opens for key in need(task)}}
+    left = {name: resources.get(name, 0) - spent.get(name, 0) for name in {*resources, *spent}}
+    room = replace(
+        spec, opportunities=max(spec.opportunities - len(opens), 0), max_outputs=max(spec.max_outputs - sum(t.outputs for t in opens), 0))
+    short = [f"{name}不够留给开放发现：需要 {spent[name]}，可用 {resources.get(name, 0)}" for name, amount in sorted(left.items()) if amount < 0]
+    chosen, dropped = ([], {}) if short else choose(candidates.tasks, room, left, order)
     if not chosen:
-        reasons = _explain_gap(candidates.tasks, spec, resources)
+        reasons = short or _explain_gap(candidates.tasks, room, left)
+        if opens:
+            reasons.append(f"其中已为开放发现预留 {len(opens)} 次")
         reasons += [f"{item.direction} 的 {item.operator}：{item.reason}" for item in candidates.excluded]
         if candidates.truncated:
             reasons.append(f"另有 {candidates.truncated} 行备选超出上限未比较，只能说明所列备选内无解")
@@ -49,22 +63,45 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
         OpenLimit(task.opens, f"能尝试解除它的 {task.id} 未入选：{dropped[task.id]}")
         for task in candidates.tasks if task.opens and task.opens not in opened
     ]
+    rows = tuple(PlanRow("b1", f"o{i}", task.id, digest(task)) for i, task in enumerate((*chosen, *opens), 1))
+    spare = _spare(chosen, spec, wanted) if spec.mode == "FEEDBACK_REASSIGN" else None
     return PlanResult("OK", plan=TaskPlan(
         schema="task-plan/1", spec_ref=digest(spec), matrix_ref=spec.matrix_ref, algorithm=ALGORITHM,
-        direction_order=order,
-        rows=tuple(PlanRow("b1", f"o{i}", task.id, digest(task)) for i, task in enumerate(chosen, 1)),
-        tasks=candidates.tasks,
+        direction_order=order, rows=rows, tasks=(*candidates.tasks, *opens),
         unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()),
         excluded=candidates.excluded, unresolved_limits=tuple(unresolved),
-        truncated=candidates.truncated, resources=resources,
+        truncated=candidates.truncated, resources=resources, mode=spec.mode, wanted=wanted,
+        held=tuple(f"{row.batch}/{row.opportunity}" for row in rows if spare and row.task_id == spare.id),
     ), used=answers.used)
 
 
-def _check(spec, rules, state) -> None:
+def _spare(chosen: list[TaskSpec], spec: SearchSpec, wanted) -> TaskSpec | None:
+    """留作反馈改派的一项：换掉它不影响必保任务，也不丢掉唯一的突破办法。没有就不留。
+
+    先选不冲着缺口去的，再选次序靠后的。留下它之后，至少还要有两项不同的任务先执行，否则不可能出现跨任务的依据。
+    """
+    def rest(task):
+        return [other for other in chosen if other is not task]
+
+    def aimed(task) -> bool:
+        return any(aims(task, want) and not any(aims(other, want) for other in rest(task)) for want in wanted)
+    free = [
+        task for task in chosen
+        if _covers_required(tuple(rest(task)), spec.required) and (not task.opens or task.opens in {t.opens for t in rest(task)})]
+    return max(free, key=lambda task: (not aimed(task), chosen.index(task))) if free and len(chosen) > 2 else None
+
+
+def aims(task: TaskSpec, want: Want) -> bool:
+    """专业方认为这项任务适合尝试这一类作用。"""
+    return any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)
+
+
+def _check(spec, rules, state) -> tuple[Want, ...]:
+    """返回已换成规范关系的 wanted。"""
     if state:
         raise Unsupported("按已有搜索状态规划随接续在 I3 接入，本版只接受空状态")
-    if spec.discovery:
-        raise Unsupported("开放发现在 I3 接入，本版 discovery 只能为 0")
+    if spec.mode == "FEEDBACK_REASSIGN" and not (spec.wanted and spec.wait_s):
+        raise ContractError("反馈改派须在 wanted 写明需要哪些作用，并在 wait_s 写明最多等多少秒")
     if not spec.opportunities or not spec.max_outputs:
         raise ContractError("机会数和最多方案份数至少为 1")
     if not 1 <= spec.max_candidates <= MOST_CANDIDATES:
@@ -76,6 +113,15 @@ def _check(spec, rules, state) -> None:
     for item in spec.fixed:
         if set(item.locks) - set(rules.defaults):
             raise ContractError(f"固定项 {item.id} 锁定了不存在的共同默认")
+    found = []
+    for item in spec.wanted:
+        if item.relation not in rules.names or not item.count:
+            raise ContractError(f"wanted 引用了不存在的关系 {item.relation}，或数量为 0")
+        found.append(replace(item, relation=rules.names[item.relation]))
+        check_effect(rules.relations, found[-1], "wanted")
+    if len({(item.relation, item.effect) for item in found}) < len(found):
+        raise ContractError("wanted 里同一类作用写了两次")
+    return tuple(found)
 
 
 def need(task: TaskSpec) -> dict[str, int]:
@@ -109,7 +155,7 @@ def _combinations(tasks):
 
 def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dict[str, str]]:
     """按架构第 4.2.1 节逐级比较。返回入选行与其余各行的落选原因。"""
-    tasks = sorted(tasks, key=lambda task: (task.direction, task.operator, task.id))
+    tasks = sorted(tasks, key=by_row)
     limits = _limits(tasks, spec, resources)
     left = [
         c for c in _combinations(tasks)
@@ -124,6 +170,19 @@ def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dic
         elif not any(task in c for c in left):
             dropped[task.id] = "没有同时满足必保任务与各项限额的组合能包含它"
 
+    for label, value, best, before, left in compare(left, tasks, direction_order):
+        for task in tasks:
+            if task.id not in dropped and not any(task in c for c in left):
+                mine = max(value(c) for c in before if task in c)
+                dropped[task.id] = (
+                    f"含此行的组合最多{label.format(mine)}，入选组合{label.format(best)}" if label
+                    else "各项比较均并列，按记录的种子次序选了其他行"
+                )
+    return (list(left[0]) if left else []), dropped
+
+
+def compare(left, tasks, direction_order):
+    """逐级比较各组合。每级给出比法、最好值，以及比较前后留下的组合。"""
     priorities = sorted({task.priority for task in tasks})
     limit_priorities = sorted({task.opens_priority for task in tasks if task.opens})
     tiers = [
@@ -147,15 +206,8 @@ def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dic
             continue
         best = max(map(value, left), default=None)
         kept = [c for c in left if value(c) == best]
-        for task in tasks:
-            if task.id not in dropped and not any(task in c for c in kept):
-                mine = max(value(c) for c in left if task in c)
-                dropped[task.id] = (
-                    f"含此行的组合最多{label.format(mine)}，入选组合{label.format(best)}" if label
-                    else "各项比较均并列，按记录的种子次序选了其他行"
-                )
+        yield label, value, best, left, kept
         left = kept
-    return (list(left[0]) if left else []), dropped
 
 
 def _explain_gap(tasks, spec, resources) -> list[str]:

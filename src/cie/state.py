@@ -15,6 +15,7 @@ from contracts.codec import ContractError, parse
 from contracts.review import (
     ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Gap, Progress, SearchStart, SearchState,
 )
+from contracts.search import OPEN, Want
 
 ORDER = ("pause", "repair", "stop", "exploit", "explore", "keep")
 TRIED = ("full", "partial")
@@ -37,8 +38,8 @@ def advance(state, event) -> AdvanceResult:
         state = _start(event.start)
     else:
         state = _update(parse(SearchState, state), event)
-    responses = _responses(state)
-    cells, aligned = _cells(state), _aligned(state, responses)
+    responses = respond(state)
+    cells, aligned = _cells(state), align(state, responses)
     return AdvanceResult(
         "OK", state, _coverage(state, responses, cells), cells, aligned["confirmed"],
         tuple(sorted(_actions(state, responses, cells, aligned), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
@@ -54,7 +55,7 @@ def _start(start: SearchStart) -> SearchState:
             position = f"{row.batch}/{row.opportunity}/s{number}"
             progress[position] = Progress(position, row.task_id, "unsent")
     effects = {key: relation.effects for key, relation in frozen(start.matrix, start.plan.matrix_ref).key_relations.items()}
-    return SearchState(tasks, effects, progress)
+    return SearchState(tasks, effects, progress, mode=start.plan.mode, held=start.plan.held, wanted=start.plan.wanted)
 
 
 def _update(state: SearchState, event: Event) -> SearchState:
@@ -92,7 +93,7 @@ def _update(state: SearchState, event: Event) -> SearchState:
         gaps={k: v for k, v in state.gaps.items() if v.candidate != item.candidate})
 
 
-def _responses(state: SearchState) -> dict[str, str]:
+def respond(state: SearchState) -> dict[str, str]:
     """候选 → 对任务的响应。没有核实送达时，没响应不能归因于创作，记为未知。"""
     visible = {name for place in state.progress.values() if place.visible for name in place.candidates}
     return {
@@ -126,7 +127,8 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
         return len({place.task_id for place in state.progress.values() if test(place)})
 
     def tried(answer: str) -> set[str]:
-        return {state.tasks[state.features[name].task_id].relation for name, found in responses.items() if found == answer}
+        """开放发现没有对应的已列关系，不计。"""
+        return {state.tasks[state.features[name].task_id].relation for name, found in responses.items() if found == answer} - {OPEN}
 
     def by_level(test) -> dict[str, int]:
         return {level: sum(cell.level == level and test(cell) for cell in cells) for level in ("confirmed", "claimed")}
@@ -139,7 +141,15 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
     )
 
 
-def _aligned(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
+def short(state: SearchState, want: Want) -> int:
+    """这类作用还差几个合格且确证的方案。"""
+    met = sum(
+        verdict.verdict == "qualified" and (trait := state.features[name].traits[want.relation]).effect == want.effect
+        and trait.level == "confirmed" for name, verdict in state.verdicts.items())
+    return max(want.count - met, 0)
+
+
+def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
     """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
 
     至少两项任务都确证才是跨任务趋同，只列确证的候选。不足两项的归入 claimed，只提示待取证。
@@ -181,6 +191,8 @@ def _actions(state: SearchState, responses, cells, aligned):
             if place.barred and kind != "pause":
                 kind, advice = "pause", "执行保障现在不放行，先不派发"
             finished = False
+            if place.state == "unsent" and not place.barred and position.rpartition("/")[0] in state.held:
+                kind, advice = "keep", "留作反馈改派。依据齐全且用户看图确认后才换成别的任务，否则按原计划派发"
             yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
 
     for key, item in sorted(state.gaps.items()):
@@ -192,6 +204,12 @@ def _actions(state: SearchState, responses, cells, aligned):
         if item:
             if responses[name] == "none":
                 yield Action("keep", name, "没有响应指定的操作，不能据此说该操作无效。方案本身照常参加择优", "unresponsive", (name,))
+            if new := item.discovery:
+                sure = "已核" if new.level == "confirmed" else "只有文字主张，图证齐了再算新增"
+                yield Action("keep", name, (
+                    f"提出了已列关系之外的 {new.id}：{_clause(new.relation)}。{sure}。只在本次参加择优，不写回矩阵"), None, (name,))
+            elif state.tasks[item.task_id].direction == OPEN:
+                yield Action("keep", name, "开放发现这次没有得到新关系，属于允许的结果，不因此加跑", None, (name,))
             unclear = sorted(key for key, trait in item.traits.items() if trait.effect == UNKNOWN)
             if unclear or responses[name] == "unknown":
                 what = "、".join(unclear) or "对任务的响应"
@@ -209,7 +227,8 @@ def _actions(state: SearchState, responses, cells, aligned):
             "几项不同任务看来同向，但确证的不足两项，不算跨任务趋同，也不作合并或改派的依据"), "evidence", item.candidates)
     for item in aligned["confirmed"]:
         source = f"它们共同沿用 {'、'.join(item.shared_defaults)}，先查这些前提的来源" if item.shared_defaults else "没有共同沿用的默认前提"
-        yield Action("keep", f"{item.relation}={item.effect}", f"几项不同任务确证同向。{source}。预先规划模式不改派，同向的方案可作变体保留", None, item.candidates)
+        rule = "预先规划模式不改派" if state.mode == "PREPLAN" else "能否改派另按反馈改派的条件核对"
+        yield Action("keep", f"{item.relation}={item.effect}", f"几项不同任务确证同向。{source}。{rule}，同向的方案可作变体保留", None, item.candidates)
 
     if finished:
         if placed - set(state.features) or placed - set(state.verdicts):
@@ -219,7 +238,11 @@ def _actions(state: SearchState, responses, cells, aligned):
             rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
                 rest += "，其中有的只有文字主张，没有都确证"
-        yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。没有预先约定所需作用，不据此报充分")
+        if lacking := [f"{want.relation}={want.effect}" for want in state.wanted if short(state, want)]:
+            promise = f"约定需要的作用还缺：{'、'.join(lacking)}"
+        else:
+            promise = "约定需要的作用都已有合格选择" if state.wanted else "没有预先约定所需作用，不据此报充分"
+        yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。{promise}")
 
 
 def _clause(text: str) -> str:

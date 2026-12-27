@@ -99,6 +99,36 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual([(item["candidate"], item["recheck"]) for item in again["choices"]], [(mine, False)])
         self.assertEqual(again["delivery"] != listed["delivery"], True)
 
+    def test_feedback_from_the_first_batch_to_the_changed_task(self):
+        """I3.3：先发两项，看图确认趋同，留下的一项换任务后派发。与 README 的步骤相同。"""
+        case, shelf = CASES / "converge", self.home.parent / "drawn"
+        subprocess.run([sys.executable, "-I", "-B", str(case / "draw.py"), str(shelf)], check=True, capture_output=True, timeout=30)
+        fakes = ["--replies", str(case / "replies.json"), "--pictures", str(shelf / "pictures.json")]
+        code, first = self.studio(
+            *fakes, "run", "--run", "w1", "--commission", str(shelf / "commission.json"), "--matrix", str(case / "matrix.json"),
+            "--grant", str(case / "grant.json"))
+        self.assertEqual((code, first["status"], first["complete"], first["balance"]), (1, "OK", False, {"calls": 36, "images": 6}))
+        code, listed = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"), "--rehearse")
+        self.assertEqual((listed["status"], len(listed["list"]), listed["feedback"]["waiting"]), ("OK", 2, ["等用户看图确认"]))
+        offer, = listed["feedback"]["offers"]
+        page = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(self.home), "desk", "--run", "w1", "--rehearse"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            url = page.stderr.readline().rsplit("：", 1)[1].strip()
+            body = json.dumps({"question": offer["question_id"], "answer": "confirmed"}).encode()
+            urllib.request.urlopen(urllib.request.Request(url + "confirm", body, {"Content-Type": "application/json"}), timeout=20).close()
+        finally:
+            page.send_signal(signal.SIGINT)
+            page.communicate(timeout=20)
+        code, held = self.studio(*fakes, "resume", "--run", "w1")
+        self.assertEqual((code, held["balance"]), (1, {"calls": 36, "images": 6}), "正式的一侧还没有人确认")
+        code, done = self.studio(*fakes, "resume", "--run", "w1", "--rehearse")
+        self.assertEqual((code, done["complete"], done["balance"], "replaces" in done["plan"]["rows"][2]), (0, True, {"calls": 34, "images": 5}, True))
+        code, final = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"), "--rehearse")
+        self.assertEqual((code, len(final["list"]), final["reassigned"][0]["stale"]), (0, 3, False))
+        self.assertEqual(len(final["unused_answers"]), 1, "只有两案时的那次排序，加进第三案后不再适用")
+
     def test_mistakes_with_pictures_are_answered_plainly(self):
         case, shelf = CASES / "visual-boundary", self.home.parent / "drawn"
         rest = ["--matrix", str(case / "matrix.json"), "--grant", str(case / "grant.json")]

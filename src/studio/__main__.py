@@ -68,6 +68,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--request")
     command.add_argument("--decide", choices=("abandon", "reexecute"), help="放弃，或接受可能重复扣费后再执行一次。原执行未核实停止前仍占并发")
     command.add_argument("--basis", help="决定依据")
+    command.add_argument("--rehearse", action="store_true", help="反馈改派采用演练中的看图确认，换了任务会标明是替代数据")
     command = commands.add_parser("redo", help="以某请求为前序再执行")
     command.add_argument("--run", required=True)
     command.add_argument("--request", required=True)
@@ -140,7 +141,7 @@ def work(options: argparse.Namespace) -> dict:
     decision = None
     if options.decide:
         decision = {"choice": options.decide, "by": options.operator, "basis": options.basis}
-    return studio.resume(options.run, options.request, decision)
+    return studio.resume(options.run, options.request, decision, options.rehearse)
 
 
 def main() -> int:

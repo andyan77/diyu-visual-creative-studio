@@ -12,10 +12,10 @@ from cie.matrix import CanonicalMatrix, frozen
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Gap, Observation,
+    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
-from contracts.search import SearchSpec, TaskSpec
+from contracts.search import OPEN, UNSPECIFIED, SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
@@ -46,7 +46,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         if ready:
             viewing = looked.get(_viewing(spec, rules, pictures)) if pictures else None
             answer = (viewing or not pictures) and seen.get(_observation(spec, rules, task, item, pictures, viewing))
-            feature = _feature(rules, item, answer, temporary, pictures, viewing) if answer else None
+            feature = _feature(rules, item, task, answer, temporary, pictures, viewing) if answer else None
         waiting = _waiting(item, needed, mine, feature, ready)
         gaps += waiting
         if not feature:
@@ -77,8 +77,9 @@ def _waiting(item: CandidateVersion, needed, mine: dict[str, Preview], feature: 
 
 
 def grounds(feature: Feature):
-    """判断所依据的全部实际作用及证据级别。看过图的，连同每张图、其中的问题和所对照的独立观察。"""
-    return [feature.traits, feature.evidence, feature.viewing] if feature.evidence else feature.traits
+    """判断所依据的全部实际作用及证据级别。看过图的，连同每张图、其中的问题和所对照的独立观察。提出新关系的也算在内。"""
+    found = [feature.traits, feature.evidence, feature.viewing] if feature.evidence else feature.traits
+    return [found, feature.discovery] if feature.discovery else found
 
 
 def premise(feature: Feature) -> str:
@@ -121,6 +122,8 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
         f"在每项关系上起到哪一类作用？{choices}。看不清写 {UNKNOWN}，不涉及写 {ABSENT}，"
         "都不符合的在 temporary 立临时类"
     )
+    if task.direction == OPEN:
+        text += "。这是开放发现：若它靠已列关系之外的新关系成立，在 discovery 写明，只是换了名字的不算。没有新关系就不写"
     basis = [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]
     if not pictures:
         return question("observation", item.id, text, spec, item.id, basis)
@@ -133,7 +136,7 @@ def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVe
         spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS)
 
 
-def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation, temporary: dict, pictures, viewing) -> Feature:
+def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, answer: Observation, temporary: dict, pictures, viewing) -> Feature:
     where, relations = f"对候选 {item.id} 的观察", rules.key_relations
     flaws = {flaw.view: flaw.text for flaw in answer.flaws}
     if len(flaws) != len(answer.flaws) or not set(flaws) <= {picture.view for picture in pictures}:
@@ -158,7 +161,17 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, answer: Observation
         traits[key] = Trait(effect, "confirmed" if proven else "claimed", text)
     return Feature(
         item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence,
-        digest(viewing) if viewing else None, answer.model)
+        digest(viewing) if viewing else None, answer.model, _found(rules, task, answer.discovery, evidence, sound))
+
+
+def _found(rules: CanonicalMatrix, task: TaskSpec, new, evidence, sound: set[str]) -> Found | None:
+    """新关系的临时编号、来源和证据级别。矩阵全凭文字确证的看原文即可，否则要有图，且图都没有问题。"""
+    if not new:
+        return None
+    source = "natural" if task.direction != OPEN else "free" if task.operator == UNSPECIFIED else "reserved"
+    textual = all(relation.confirmed_by == "text" for relation in rules.key_relations.values())
+    proven = textual or (evidence and len(sound) == len(evidence))
+    return Found("N-" + digest(new)[:8], new.relation, new.subject, new.effect, new.where, source, "confirmed" if proven else "claimed")
 
 
 @answered(CompareResult)
@@ -194,6 +207,8 @@ def weakest(*levels: str) -> str:
 
 
 def alike(a: Feature, b: Feature) -> bool:
-    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。"""
+    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。一方另有新关系的，有独立价值，不算同向。"""
+    if a.discovery or b.discovery:
+        return False
     found = [item for item in (assess(a, b, relation) for relation in a.traits) if item.result != "not_applicable"]
     return bool(found) and all(item.result == "same" and item.level == "confirmed" for item in found)

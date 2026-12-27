@@ -16,6 +16,10 @@ query 和 revoke 不受此限。会话指一个 Harness 对象。
 受理与撤权的先后由数据库的写事务排定：核权、执行端收下、记下受理时刻在同一个写事务里完成，撤权登记也是写事务。
 所以先登记撤权或已到时的一律收不下，先收下的按在途处理，受理时刻取收下之后的实际时间。
 
+一个机会现在是哪项任务，只从 current_plan 取：封存的计划，加上 assign 登记的替换。封存的计划不改。
+登记替换和登记请求都是写事务，前者核“还没有任何请求”，后者核“任务就是现行的那项”，所以原任务和替代任务最多派发一个。
+这里只认计划准许调整哪个机会，不过问为什么要换。
+
 交给执行端之前先单独提交一条 delivering。发送方中断后没有这一条，就证明执行端从未有机会收下，不必问执行端。
 有这一条而执行端说不清的，一律按可能受理过处理。
 """
@@ -34,7 +38,7 @@ from contracts.execution import (
     Decision, ExecutionTask, Executor, Grant, Outbound, OutboundImage, Receipt, Reexecution, ReturnContract,
 )
 from contracts.review import Preview, Revision
-from contracts.search import TaskPlan
+from contracts.search import TaskPlan, TaskSpec
 from harness.cea import content, form, revised
 from harness.images import inspect
 from harness.packing import assemble
@@ -42,9 +46,9 @@ from harness.returns import place, split
 from harness.store import Busy, Store, event, loads
 
 # 本版支持的用途。正式制作和发布一律返回 UNSUPPORTED。
-USES = {"ideation", "text_task", "image_task", "preview", "review"}
-# 搜索运行里不对应计划行的两种用途，任务 ID 须是本次运行已登记的哪种记录：预览图对候选，看图判断对问题。
-SUBJECTS = {"preview": ("candidate", 1), "review": ("question", 0)}
+USES = {"ideation", "text_task", "image_task", "preview", "review", "probe"}
+# 搜索运行里不对应计划行的用途，任务 ID 须是本次运行已登记的哪种记录，每次出几张图：预览图对候选，看图判断对问题，对照图对一次对照。
+SUBJECTS = {"preview": ("candidate", 1), "review": ("question", 0), "probe": ("probe", 1)}
 # 本系统出的预览图登记为可引用图片时，来源都以此开头。
 DRAWN = "preview:"
 IN_FLIGHT = ("reserved", "sent", "unknown")
@@ -194,6 +198,56 @@ class Harness:
         with self.store.read() as db:
             rows = db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = ?", (run_id, kind)).fetchall()
         return {row["key"]: loads(self.store.fetch(row["ref"])) for row in rows}
+
+    def current_plan(self, run_id: str) -> tuple[TaskPlan, str]:
+        """现行计划和封存计划的引用。换过任务的机会在 replaces 写明原来的任务。"""
+        self._run(run_id)
+        with self.store.read() as db:
+            found = self._current(db, run_id)
+        if not found:
+            raise Refused("NOT_FOUND", f"运行 {run_id} 还没有计划")
+        return found
+
+    def _current(self, db, run_id: str) -> tuple[TaskPlan, str] | None:
+        rows = db.execute("SELECT kind, key, ref FROM records WHERE run_id = ? AND kind IN ('plan', 'assignment')", (run_id,)).fetchall()
+        sealed = next((row["ref"] for row in rows if row["kind"] == "plan"), None)
+        if not sealed:
+            return None
+        plan = parse(TaskPlan, loads(self.store.fetch(sealed)))
+        for item in rows:
+            task = loads(self.store.fetch(item["ref"]))["task"] if item["kind"] == "assignment" else None
+            if task:
+                task = parse(TaskSpec, task)
+                plan = replace(
+                    plan, tasks=plan.tasks if any(known.id == task.id for known in plan.tasks) else (*plan.tasks, task),
+                    rows=tuple(
+                        replace(row, task_id=task.id, task_ref=digest(task), replaces=row.task_id)
+                        if f"{row.batch}/{row.opportunity}" == item["key"] else row for row in plan.rows))
+        return plan, sealed
+
+    @entry
+    def assign(self, run_id: str, place: str, task, basis: dict | None = None) -> dict:
+        """把计划准许调整、还没有任何请求的一个机会换成另一项任务，basis 写明依据。task 为空时换回原来的任务。
+
+        只登记，不派发，也不占额度。机会数不变，额度在登记请求时照常核对和预留。
+        """
+        run, task = self._run(run_id), None if task is None else parse(TaskSpec, task)
+        ref = self.store.keep(canonical({"task": task, "basis": basis}))
+        with self.lead(run_id), self.store.write() as db:
+            found = self._current(db, run_id)
+            if not found or place not in found[0].held:
+                raise Refused("INVALID_INPUT", f"计划没有准许调整机会 {place}")
+            known = db.execute(
+                "SELECT ref FROM records WHERE run_id = ? AND kind = 'assignment' AND key = ?", (run_id, place)).fetchone()
+            old = loads(self.store.fetch(known["ref"]))["task"] if known else None
+            if (known and known["ref"] == ref) or (old is None and task is None):
+                return {"changed": False}
+            if db.execute("SELECT 1 FROM requests WHERE run_id = ? AND substr(position, 1, ?) = ?", (
+                    run_id, len(place) + 1, f"{place}/")).fetchone():
+                raise Refused("CONFLICT", f"机会 {place} 已经派发，不能再换任务")
+            self._authorize(db, run, place)
+            self._note(db, run_id, "assignment", place, ref, revise=True)
+        return {"changed": True}
 
     @entry
     def admit_image(self, run_id: str, path, source: str, version: str) -> dict:
@@ -511,12 +565,13 @@ class Harness:
         if task.returns.items != 1:
             raise Refused("INVALID_INPUT", "搜索的每个输出位置只接纳一份方案")
         with self.store.read() as db:
-            saved = db.execute(
-                "SELECT ref FROM records WHERE run_id = ? AND kind = 'plan'", (run["run_id"],)
-            ).fetchone()
-        if not saved or saved["ref"] != task.source.plan_ref:
+            self._bind_plan(db, run, task)
+
+    def _bind_plan(self, db, run, task: ExecutionTask) -> None:
+        """任务须是它所占机会现行的那一项。登记请求时在同一写事务里再核一次。"""
+        plan, ref = self._current(db, run["run_id"]) or (None, None)
+        if ref is None or ref != task.source.plan_ref:
             raise Refused("INVALID_INPUT", "任务引用的计划不是本次运行已保存的计划")
-        plan = parse(TaskPlan, loads(self.store.fetch(saved["ref"])))
         wanted = (task.source.batch, task.source.opportunity, task.task_id, task.source.task_ref)
         if wanted not in {(r.batch, r.opportunity, r.task_id, r.task_ref) for r in plan.rows}:
             raise Refused("INVALID_INPUT", "任务与计划中该机会的 TaskSpec 或版本不一致")
@@ -533,8 +588,8 @@ class Harness:
         limits, wanted = self.executor.capabilities.images, task.returns.items * task.returns.images
         if not limits:
             raise Refused("UNSUPPORTED", f"执行端 {self.executor.name} 不能收图或出图")
-        if wanted and task.use not in ("image_task", "preview"):
-            raise Refused("INVALID_INPUT", f"用途 {task.use} 不出图，要出图须用 image_task 或 preview 并取得授权")
+        if wanted and task.use not in ("image_task", "preview", "probe"):
+            raise Refused("INVALID_INPUT", f"用途 {task.use} 不出图，要出图须用 image_task、preview 或 probe 并取得授权")
         if task.cost.get("images", 0) < wanted:
             raise Refused("INVALID_INPUT", f"约定出图 {wanted} 张，cost 里的 images 不能少于这个数")
         most = limits.references if wanted else limits.inputs
@@ -676,6 +731,8 @@ class Harness:
                     if not leading:
                         raise Refused("CONFLICT", f"运行 {run['run_id']} 正由另一会话推进，请等它结束后再试")
                     self._authorize(db, run, position)
+                    if task.source:
+                        self._bind_plan(db, run, task)
                     if again:
                         self._may_follow(db, run, position, task, again, decision)
                     self._afford(db, run, position, need, decided=decision is not None)
@@ -1002,6 +1059,7 @@ class Harness:
             revoked = db.execute(
                 "SELECT position, decided_by, basis FROM revocations WHERE run_id = ?", (run["run_id"],)
             ).fetchall()
+            started = db.execute("SELECT MIN(at) FROM events WHERE run_id = ? AND kind = 'reserved'", (run["run_id"],)).fetchone()[0]
             events = db.execute(
                 "SELECT kind, body, at FROM events WHERE run_id = ? AND request_id = ? ORDER BY seq",
                 (run["run_id"], request_id),
@@ -1018,7 +1076,7 @@ class Harness:
         if request_id and not chosen:
             raise Refused("NOT_FOUND", f"运行 {run['run_id']} 下没有请求 {request_id}")
         view = {
-            "run_id": run["run_id"], "project": run["project"], "kind": run["kind"], "balance": balance,
+            "run_id": run["run_id"], "project": run["project"], "kind": run["kind"], "balance": balance, "started_at": started,
             "revoked": [{"position": r["position"] or "整个运行", "by": r["decided_by"], "basis": r["basis"]} for r in revoked],
         }
         if request_id is None:

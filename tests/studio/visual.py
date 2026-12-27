@@ -6,6 +6,7 @@ import json
 
 from support import CASES, StudioCase, load
 
+from contracts.execution import Receipt
 from contracts.review import OBSERVER
 from harness import Harness
 from harness.controlled import ControlledExecutor
@@ -13,9 +14,17 @@ from studio import Studio
 from studio.intake import attach
 
 CASE = "visual-boundary"
-_spec = importlib.util.spec_from_file_location("draw_case", CASES / CASE / "draw.py")
-drawing = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(drawing)
+
+
+def painter(case):
+    """样例自带的画图脚本。"""
+    found = importlib.util.spec_from_file_location("draw_case", CASES / case / "draw.py")
+    module = importlib.util.module_from_spec(found)
+    found.loader.exec_module(module)
+    return module
+
+
+drawing = painter(CASE)
 
 # 每张图里实际画了什么。与方案文字无关，看图的一方只能知道这些。
 SEEN = {
@@ -30,15 +39,56 @@ EFFECTS = {"衬衫作为外露主层": ("hem_line", "even"), "左袖翻出两折
 ORDER = ("衬衫作为外露主层", "左袖翻出两折", "一侧袖口外翻")
 
 
+class Reader(ControlledExecutor):
+    """收到看图判断时按图和全文作答，其余照旧。broken 是前几次要答坏的问题种类，facts 和 works 换样例时一起换。"""
+
+    names, broken, blind, facts, works = {}, [], False, SEEN, EFFECTS
+
+    def _answer(self, request, text, fault, pictures):
+        fields = request.returns.fields
+        if "字段如下" not in text or fault:
+            return super()._answer(request, text, fault, pictures)
+        kind = next(kind for kind, name in (("viewing", "goods"), ("observation", "response"), ("appraisal", "verdict"),
+                                            ("interchange", "answer"), ("ranking", "order")) if name in fields)
+        self.seen.append((kind, text, [self.names[ref] for ref in pictures]))
+        answer = getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])
+        if kind in self.broken:
+            self.broken.remove(kind)
+            answer = {name: "说不好" for name in fields}
+        return Receipt("completed", json.dumps([answer], ensure_ascii=False), received_digest=super()._answer(
+            request, text, None, pictures).received_digest, received_images=None if self.blind else tuple(pictures))
+
+    def viewing(self, text, fields, names):
+        facts = {f"seen_{k}" if k != "goods" else k: v for name in names for k, v in self.facts[name].items()}
+        return {name: facts[name] for name in fields}
+
+    def observation(self, text, fields, names):
+        boundary, cuff = next(found for work, found in self.works.items() if work in text)
+        return {"response": "full", "effect_layer_boundary": boundary, "basis": ["下摆", "袖口"],
+                "effect_cuff_exposure": cuff if "flaw_cuffs" in fields else "unknown", **{n: "无" for n in fields if n.startswith("flaw_")}}
+
+    def appraisal(self, text, fields, names):
+        return {"verdict": "qualified", "basis": "成立", "develop": "无"}
+
+    def interchange(self, text, fields, names):
+        return {"answer": "rejected", "basis": "折法不同"}
+
+    def ranking(self, text, fields, names):
+        listed = [line.removeprefix("候选 ") for line in text.splitlines() if line.startswith("候选 C-")]
+        return {"order": ", ".join(listed), **{name: "理由" for name in fields if name.startswith("reason_")}}
+
+
 class VisualCase(StudioCase):
-    case = CASE
+    """facts、effects、order 是各案的图里有什么、实际作用和推荐次序，换样例时一起换。"""
+
+    case, drawing, facts, effects, order = CASE, drawing, SEEN, EFFECTS, ORDER
 
     def setUp(self):
         super().setUp()
         self.shelf = self.home / "drawn"
-        commission, self.pictures = drawing.prepare(self.shelf)
+        commission, self.pictures = self.drawing.prepare(self.shelf)
         self.commission, self.paths = attach(commission, self.shelf)
-        self.names = {hashlib.sha256((self.shelf / f"{name}.png").read_bytes()).hexdigest(): name for name in drawing.PICTURES}
+        self.names = {hashlib.sha256((self.shelf / f"{name}.png").read_bytes()).hexdigest(): name for name in self.drawing.PICTURES}
         self.asked, self.interchange = [], {"form": "confirmed", "detail": "rejected"}
 
     def studio(self, faults=None, executor=ControlledExecutor, **options):
@@ -62,7 +112,7 @@ class VisualCase(StudioCase):
 
     def works(self, candidate):
         """候选是哪一案。改版沿用原案的写法。"""
-        return next(name for name in ORDER if name in self.record("candidate", candidate)["proposal"])
+        return next(name for name in self.order if name in self.record("candidate", candidate)["proposal"])
 
     def shown(self, candidate):
         return {item["view"]: self.names[item["ref"]] for item in self.sessions[-1].previews("r1")["previews"] if item["candidate"] == candidate}
@@ -72,10 +122,10 @@ class VisualCase(StudioCase):
         self.asked.append((question.kind, question.subject))
         base = {"question_id": question.id, "by": question.answer_by, "stand_in": True}
         if question.kind == "viewing":
-            facts = [SEEN[self.names[ref]] for ref in question.materials if ref in self.names]
+            facts = [self.facts[self.names[ref]] for ref in question.materials if ref in self.names]
             return {**base, "by": OBSERVER, "goods": facts[0]["goods"], "seen": {k: v for fact in facts for k, v in fact.items() if k != "goods"}}
         if question.kind == "observation":
-            shown, (boundary, cuff) = self.shown(question.subject), EFFECTS[self.works(question.subject)]
+            shown, (boundary, cuff) = self.shown(question.subject), self.effects[self.works(question.subject)]
             flaws = [{"view": "full", "text": "六粒扣画成了四粒"}] if shown.get("full") == "invert-wrong" else []
             return {**base, "response": "full", "basis": "看图", "flaws": flaws,
                     "effects": {"layer_boundary": boundary, "cuff_exposure": cuff if "cuffs" in shown else "unknown"}}
@@ -83,7 +133,7 @@ class VisualCase(StudioCase):
             return {**base, "verdict": "qualified", "basis": "关系成立，商品无误"}
         if question.kind == "interchange":
             return {**base, "answer": self.interchange[question.subject.split(":")[0]], "basis": "看图比较"}
-        names = sorted(question.materials[2:], key=lambda name: ORDER.index(self.works(name)))
+        names = sorted(question.materials[2:], key=lambda name: self.order.index(self.works(name)))
         return {**base, "order": [[name] for name in names], "reasons": {name: f"{self.works(name)}更清楚" for name in names}}
 
     # 核对
@@ -109,4 +159,4 @@ class VisualCase(StudioCase):
         return next(item["request_id"] for item in found if (item["candidate"], item["view"]) == (self.id_of(name), view))
 
 
-__all__ = ["CASE", "CASES", "EFFECTS", "ORDER", "VisualCase", "drawing", "json", "load"]
+__all__ = ["CASE", "CASES", "EFFECTS", "ORDER", "Reader", "VisualCase", "drawing", "json", "load"]

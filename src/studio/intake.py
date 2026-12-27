@@ -29,14 +29,16 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         fixed=commission.fixed,
         open=commission.open,
         required=commission.required,
-        mode="PREPLAN",
+        mode=commission.mode,
         opportunities=opportunities,
         max_outputs=default(commission.max_outputs, opportunities),
         max_candidates=default(commission.max_candidates, MAX_CANDIDATES),
-        # 架构默认留 1 次开放发现。该能力在 I3 接入，此前默认按 0。
+        # 没有写明就不预留，全部机会用于定向任务。
         discovery=default(commission.discovery, 0),
         seed=commission.seed,
         images=commission.images,
+        wanted=commission.wanted,
+        wait_s=commission.wait_s,
     )
 
 

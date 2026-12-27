@@ -9,17 +9,21 @@ from __future__ import annotations
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
 from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
-from contracts.search import Effect, Matrix, Question, SearchSpec
+from contracts.search import OPEN, Effect, Matrix, Question, SearchSpec
 from harness import Harness, Refused
 from studio.express import given, scheme, segments
 
 NONE = "无"
+# 开放发现另问四项，与契约 Discovery 的字段一一对应。
+NEW = {
+    "relation": "靠已列关系之外的什么新关系成立，只是换了名字的不算", "subject": "新关系作用于什么",
+    "effect": "相对已列的关系新在哪里", "where": "在图里哪个位置看到"}
 
 
 class ModelJudge:
     """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。"""
 
-    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, candidates, pictures):
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures):
         self.harness, self.run_id, self.spec = harness, run_id, spec
         self.candidates = {item.id: item for item in candidates}
         self.relations = {item.id: item for item in matrix.relations if item.effects}
@@ -28,6 +32,8 @@ class ModelJudge:
         self.pictures = {
             name: [item for view in self.views for item in pictures if (item.candidate, item.view) == (name, view)]
             for name in self.candidates}
+        free = {task.id for task in tasks if task.direction == OPEN}
+        self.open = {name for name, item in self.candidates.items() if item.task_id in free}
         self.features, self.verdicts = {}, {}
 
     def __call__(self, question: Question):
@@ -38,7 +44,7 @@ class ModelJudge:
         limits = self.harness.executor.capabilities.images
         if images and (not limits or len(images) > limits.inputs):
             return None
-        if shown or not pictures:
+        if question.kind != "viewing":
             parts = {**given(self.spec), **parts}
         if shown:
             parts["pictures"] = [
@@ -102,6 +108,8 @@ class ModelJudge:
                 "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
         fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图的问题，没有就写{NONE}" for item in pictures}
         fields["basis"] = "依据，写明在图里哪个位置看到"
+        new = NEW if question.subject in self.open else {}
+        fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
 
         def read(answer, q):
             effects, temporary = {}, []
@@ -114,9 +122,12 @@ class ModelJudge:
                     raise ContractError(f"没有声明的作用 {name}")
                 effects[key] = name
             flaws = [Flaw(item.view, answer[f"flaw_{item.view}"]) for item in pictures if answer[f"flaw_{item.view}"] != NONE]
+            found = {name: answer[f"new_{name}"] for name in new}
+            if NONE in found.values() and set(found.values()) != {NONE}:
+                raise ContractError("新关系的四项须一起写明")
             return parse(Observation, {
                 "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
-                "basis": answer["basis"], **self._signed(q)})
+                "basis": answer["basis"], "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
         return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
 
     def _appraisal(self, question: Question):
@@ -169,6 +180,8 @@ class ModelJudge:
         feature, verdict = self.features[name], self.verdicts.get(name)
         lines = [f"已认出·对任务的响应：{feature.response}"]
         lines += [f"已认出·{key}：{trait.text or trait.effect}" for key, trait in feature.traits.items()]
+        if feature.discovery:
+            lines.append(f"已认出·已列关系之外：{feature.discovery.relation}，{feature.discovery.effect}")
         lines += [f"已认出·依据：{feature.basis}"] + ([f"合格依据：{verdict.basis}"] if verdict else [])
         return {f"found:{name}": lines}
 

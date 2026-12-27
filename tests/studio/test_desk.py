@@ -7,6 +7,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from reassign import LENGTH, RHYTHM as CUFF, ROLES, FeedbackCase
 from visual import ORDER, VisualCase
 
 from harness import Refused
@@ -15,7 +16,7 @@ from studio.desk import Desk, open_server
 INVERT, RHYTHM, FOLD = ORDER
 
 
-class DeskCase(VisualCase):
+class Browser:
     def open(self, run_id="r1", **options):
         """像用户一样重新打开网页：新的会话，没有任何可以提问的一方。"""
         server, self.url = open_server(Desk(self.studio(ask=None), run_id, **{"stand_in": True, **options}))
@@ -43,6 +44,45 @@ class DeskCase(VisualCase):
         studio = self.studio()
         self.start(studio)
         return studio, studio.deliver("r1")
+
+
+class DeskCase(Browser, VisualCase):
+    pass
+
+
+class FeedbackPageTest(Browser, FeedbackCase):
+    def test_user_sees_the_pictures_and_decides_about_the_change(self):
+        """并排看两案的图，同意或跳过。页面只记下决定，不派发。"""
+        self.begin()
+        self.open()
+        found = self.state()
+        offer, = found["feedback"]["offers"]
+        self.assertEqual((set(offer["members"]), offer["view"]), ({self.id_of(ROLES), self.id_of(LENGTH)}, "full"))
+        self.assertEqual((found["feedback"]["name"], found["status"], len(found["listed"]), found["offers"]), ("机会 3", "OK", 2, []))
+        for name in offer["members"]:
+            self.assertEqual(self.get(f"image/{found['cards'][name]['images']['full']}")[0], 200)
+        sent = len(self.texts())
+        self.assertEqual(self.get("confirm", {"question": offer["question_id"], "answer": "confirmed"})[0], 200)
+        after = self.state()["feedback"]
+        self.assertEqual((after["offers"], after["waiting"], after["sent"], len(self.texts())), ([], [], False, sent))
+        self.now = self.studio()
+        self.now.resume("r1", stand_in=True)
+        self.now.deliver("r1", stand_in=True)
+        self.open()
+        done = self.state()
+        self.assertEqual((done["feedback"]["sent"], len(done["listed"])), (True, 3))
+        self.assertTrue(any("机会 o3 按反馈换过任务" in line for line in done["notices"]))
+        self.assertNotIn(CUFF, json.dumps(done, ensure_ascii=False))
+
+    def test_waiting_is_explained_and_other_modes_show_nothing(self):
+        self.now = self.studio(ask=None)
+        self.start(self.now)
+        self.open()
+        self.assertIn("等补图或等判断", self.state()["feedback"]["waiting"][0])
+        self.commission["mode"] = "PREPLAN"
+        self.start(self.now, "r2")
+        self.open("r2")
+        self.assertIsNone(self.state()["feedback"])
 
 
 class PageTest(DeskCase):

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
-from contracts.search import DeliveryDirection, Direction, Matrix, Relation, SharedDefault, TaskSpec, View
+from contracts.search import OPEN, DeliveryDirection, Direction, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
 OPERATORS = ("Vary", "Invert", "Relax", "Reframe", "Transfer", "Recombine")
@@ -28,6 +28,8 @@ class CanonicalMatrix:
     defaults: dict[str, SharedDefault]
     delivery: dict[str, DeliveryDirection]
     views: dict[str, View]
+    discovery: tuple[OperatorUse, ...]
+    names: dict[str, str]
 
     @property
     def key_relations(self) -> dict[str, Relation]:
@@ -35,8 +37,8 @@ class CanonicalMatrix:
         return {key: item for key, item in self.relations.items() if item.effects}
 
     def needed(self, task: TaskSpec) -> tuple[str, ...]:
-        """看清这项任务的结果所必需的视图。"""
-        return self.views_of((task.relation, *task.links))
+        """看清这项任务的结果所必需的视图。开放发现事先不知道该看哪里，要看全。"""
+        return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links))
 
     def views_of(self, relations) -> tuple[str, ...]:
         """看清这些关键关系要用的视图，按矩阵声明的次序。"""
@@ -118,8 +120,23 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
         for use in direction.operators:
             _check_operator(direction, use, relations, defaults)
 
+    names = {key: item.same_as or key for key, item in relations.items()}
+    if matrix.discovery and OPEN in {*directions, *relations, *(item.id for item in matrix.delivery_directions)}:
+        raise ContractError(f"{OPEN} 留给开放发现，方向和关系不能用这个名字")
+    for use in matrix.discovery:
+        _check_discovery(use, relations)
+
     def name(relation: str) -> str:
-        return relations[relation].same_as or relation
+        return names[relation]
+
+    def tidy(use: OperatorUse, where: str) -> OperatorUse:
+        """联动和适用的作用都换成规范关系。"""
+        for aim in use.fills:
+            _known([aim.relation], relations, where)
+        fills = tuple(replace(aim, relation=name(aim.relation)) for aim in use.fills)
+        for aim in fills:
+            check_effect(canonical, aim, where)
+        return replace(use, links=tuple(sorted({name(link) for link in use.links})), fills=fills)
 
     return CanonicalMatrix(
         relations={key: value for key, value in canonical.items() if not value.same_as},
@@ -127,16 +144,22 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
             replace(
                 direction,
                 relation=name(direction.relation),
-                operators=tuple(
-                    replace(use, links=tuple(sorted({name(link) for link in use.links}))) for use in direction.operators
-                ),
+                operators=tuple(tidy(use, f"搜索方向 {direction.id} 的 {use.op}") for use in direction.operators),
             )
             for _, direction in sorted(directions.items())
         ),
         defaults=defaults,
         delivery=_delivery(matrix, relations, canonical, name),
         views=views,
+        discovery=tuple(tidy(use, f"开放发现的 {use.op}") for use in matrix.discovery),
+        names=names,
     )
+
+
+def check_effect(relations: dict[str, Relation], aim, where: str) -> None:
+    """aim 的关系须已换成规范名。"""
+    if aim.effect not in {effect.id for effect in relations[aim.relation].effects}:
+        raise ContractError(f"{where} 写了 {aim.relation} 没有声明的作用 {aim.effect}")
 
 
 def _delivery(matrix, relations, canonical, name) -> dict[str, DeliveryDirection]:
@@ -161,18 +184,35 @@ def _delivery(matrix, relations, canonical, name) -> dict[str, DeliveryDirection
 
 def _check_operator(direction, use, relations, defaults) -> None:
     where = f"搜索方向 {direction.id} 的 {use.op}"
-    if use.op not in OPERATORS:
-        raise Unsupported(f"{where} 不是本版支持的操作")
-    if set(use.parameters) - PARAMETERS:
-        raise Unsupported(f"{where} 含本版不支持的参数：{'、'.join(sorted(set(use.parameters) - PARAMETERS))}")
-    if not all(use.parameters.values()):
-        raise ContractError(f"{where} 有参数没有取值")
+    _check_use(use, relations, where)
+    if use.observe:
+        raise ContractError(f"{where}：在哪里观察由所属关系写明，observe 只用于开放发现")
     if (use.op == "Relax") != bool(use.opens):
         raise ContractError(f"{where}：Relax 必须写明 opens，其他操作不得写")
     if use.opens:
         _known([use.opens], defaults, where)
         if direction.id not in defaults[use.opens].directions:
             raise ContractError(f"{where} 要打开的 {use.opens} 并不作用于该方向")
+
+
+def _check_discovery(use, relations) -> None:
+    where = f"开放发现的 {use.op}"
+    _check_use(use, relations, where)
+    if use.op == "Relax" or use.opens or use.fills:
+        raise ContractError(f"{where} 不针对已列的前提或作用，不能用 Relax，也不写 opens 和 fills")
+    if any(len(set(values)) > 1 for values in use.parameters.values()):
+        raise ContractError(f"{where} 每个参数只写一个取值，多种做法请分开声明")
+    if not use.observe:
+        raise ContractError(f"{where} 须在 observe 写明到哪里观察差别")
+
+
+def _check_use(use, relations, where: str) -> None:
+    if use.op not in OPERATORS:
+        raise Unsupported(f"{where} 不是本版支持的操作")
+    if set(use.parameters) - PARAMETERS:
+        raise Unsupported(f"{where} 含本版不支持的参数：{'、'.join(sorted(set(use.parameters) - PARAMETERS))}")
+    if not all(use.parameters.values()):
+        raise ContractError(f"{where} 有参数没有取值")
     _known(use.links, relations, where)
     if not use.outputs:
         raise ContractError(f"{where} 的 outputs 至少为 1")

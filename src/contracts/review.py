@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import Verbatim, added
-from contracts.search import Effect, Matrix, Question, TaskPlan, TaskSpec
+from contracts.search import Effect, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
@@ -102,8 +102,21 @@ class Flaw:
 
 
 @dataclass(frozen=True)
+class Discovery:
+    """已列关系之外的一项新关系：靠什么成立、作用于什么、相对已有方向新在哪里、在哪里看到。只在本次使用，不写回矩阵。"""
+
+    relation: str
+    subject: str
+    effect: str
+    where: str
+
+
+@dataclass(frozen=True)
 class Observation:
-    """effects 写明每项关键关系上的作用类。矩阵没有的作用先在 temporary 里立临时类再引用。"""
+    """effects 写明每项关键关系上的作用类。矩阵没有的作用先在 temporary 里立临时类再引用。
+
+    discovery 由主责核过才写：确是新关系，不只是换了名字。
+    """
 
     question_id: str
     response: Literal["full", "partial", "none", "unknown"]
@@ -114,6 +127,7 @@ class Observation:
     temporary: tuple[Effect, ...] = ()
     flaws: tuple[Flaw, ...] = added(())
     model: str | None = added(None)
+    discovery: Discovery | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -177,6 +191,28 @@ class Ranking:
 
 
 @dataclass(frozen=True)
+class Probe:
+    """现有证据分不开两种解释时，主责提出的最小改动：在哪一版的哪个视图上只改哪一处，tells 写明改后怎样各说明什么。"""
+
+    candidate: str
+    view: str
+    change: str
+    tells: str
+
+
+@dataclass(frozen=True)
+class Finding:
+    """主责对改派依据的核对。没有 model 字段，因为这一问不交给模型。"""
+
+    question_id: str
+    answer: Literal["confirmed", "rejected", "unknown"]
+    by: str
+    stand_in: bool
+    basis: str
+    probe: Probe | None = None
+
+
+@dataclass(frozen=True)
 class Reviews:
     schema: Literal["reviews/1"]
     observations: tuple[Observation, ...] = ()
@@ -184,6 +220,7 @@ class Reviews:
     interchanges: tuple[Interchange, ...] = ()
     rankings: tuple[Ranking, ...] = ()
     viewings: tuple[Viewing, ...] = added(())
+    findings: tuple[Finding, ...] = added(())
 
 
 # ---- C05、C06：特征与比较 ----
@@ -223,6 +260,19 @@ class Gap:
 
 
 @dataclass(frozen=True)
+class Found:
+    """一项新关系和它的来源：reserved 按专业方声明的操作主动寻找，free 出自不指定做法的机会，natural 是别的任务自然带出的。"""
+
+    id: str
+    relation: str
+    subject: str
+    effect: str
+    where: str
+    source: Literal["reserved", "free", "natural"]
+    level: Level
+
+
+@dataclass(frozen=True)
 class Feature:
     """从原件认出的实际特征，与计划意图分开。traits 覆盖全部关键关系。
 
@@ -239,6 +289,7 @@ class Feature:
     evidence: tuple[Evidence, ...] = added(())
     viewing: str | None = added(None)
     model: str | None = added(None)
+    discovery: Found | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -292,6 +343,7 @@ class Progress:
     """一个输出位置的进展。unclear 为结果不明，stopped 为撤权或授权到期，misdelivered 为收到的与实发不符。
 
     visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
+    revised 是 candidates 里由主责改出来的几版，它们不是任务的原返，不能说明任务做出了什么。
     """
 
     position: str
@@ -303,6 +355,7 @@ class Progress:
     request_id: str | None = None
     note: Verbatim | None = None
     barred: Verbatim | None = None
+    revised: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -330,6 +383,9 @@ class SearchState:
     features: dict[str, Feature] = field(default_factory=dict)
     verdicts: dict[str, Verdict] = field(default_factory=dict)
     gaps: dict[str, Gap] = field(default_factory=dict)
+    mode: Mode = "PREPLAN"
+    held: tuple[str, ...] = ()
+    wanted: tuple[Want, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -390,6 +446,71 @@ class AdvanceResult:
     cells: tuple[Cell, ...] = ()
     convergence: tuple[Convergence, ...] = ()
     actions: tuple[Action, ...] = ()
+    reasons: tuple[str, ...] = ()
+
+
+# ---- C08：反馈改派 ----
+
+
+@dataclass(frozen=True)
+class Change:
+    """把一个还没有派发的机会换成另一项任务，连同全部依据。
+
+    converged 是几项任务在 relation 上确证同为 effect，limit 是它们共同沿用的 limit 挡住了 want。
+    finding 和 confirmation 是主责和用户各自回答的问题，stand_in 表示其中有替代数据。
+    """
+
+    opportunity: str
+    planned: str
+    task: TaskSpec
+    ground: Literal["converged", "limit"]
+    want: Want
+    tasks: tuple[str, ...]
+    candidates: tuple[str, ...]
+    effect: str | None
+    limit: str | None
+    finding: str
+    confirmation: str
+    stand_in: bool
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    """对照图目前的结果。probe 是实际照着做的改动，state 为 none 表示没有取得可用的图，note 写明原因。"""
+
+    question_id: str
+    probe: Probe
+    state: Literal["pending", "done", "none"]
+    ref: str | None = None
+    note: Verbatim | None = None
+
+
+@dataclass(frozen=True)
+class Ablation:
+    """一次对照的处置。run 待执行，waiting 等结果或等主责看，told 可区分，unknown 仍未知，needless 无需执行。"""
+
+    question_id: str
+    probe: Probe
+    outcome: Literal["run", "waiting", "told", "unknown", "needless"]
+    reason: Verbatim
+
+
+@dataclass(frozen=True)
+class ReassignResult:
+    """change 为空时，waiting 列出还在等什么。两者都空即已有结论：沿用原计划，原因见 reasons。
+
+    needs 问主责，offers 请用户看图确认，members 是要看的几版方案，relation 是要比的那项关系。
+    """
+
+    status: Status
+    change: Change | None = None
+    waiting: tuple[str, ...] = ()
+    needs: tuple[Question, ...] = ()
+    offers: tuple[Question, ...] = ()
+    members: tuple[str, ...] = ()
+    relation: str | None = None
+    ablations: tuple[Ablation, ...] = ()
+    used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
 
 

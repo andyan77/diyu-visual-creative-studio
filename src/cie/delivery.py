@@ -16,7 +16,7 @@ from contracts.review import (
     ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held,
     Interchange, Placement, Ranking, Verdict,
 )
-from contracts.search import DeliveryDirection, SearchSpec
+from contracts.search import OPEN, DeliveryDirection, SearchSpec
 
 
 @answered(DeliverResult)
@@ -44,7 +44,7 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     merges = Answers(None, parse(tuple[Confirmation, ...], confirmations, "用户确认"))
 
     tops, held, covered = {}, {}, set()
-    directions = _directions(rules, policy)
+    directions = _directions(rules, policy, OPEN not in rules.delivery and any(item.discovery for item in features.values()))
     for direction in directions:
         members, held[direction.id] = _members(rules, direction, features, verdicts)
         covered |= {*members, *held[direction.id]}
@@ -74,8 +74,12 @@ def _order(policy: DeliveryPolicy, names) -> list[str]:
     return sorted(names, key=lambda name: text_digest(f"delivery:{policy.seed}:{name}"))
 
 
-def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[DeliveryDirection]:
-    """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。"""
+def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool) -> list[DeliveryDirection]:
+    """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。
+
+    有方案提出了矩阵外的新关系时，另列一个只在本次使用的方向，让它按同样的规则择优，不因目录里没有就落选。
+    """
+    new = DeliveryDirection(OPEN, policy.level, (), label="已列关系之外的新发现")
     known = rules.delivery
     if not known:
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
@@ -91,20 +95,28 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy) -> list[Delivery
     split = {name for item in known.values() if item.level <= policy.level for name in path(item)[1:]}
     found = {key: path(item) for key, item in known.items() if item.level <= policy.level and key not in split}
     if not policy.directions:
-        return [known[key] for key in _order(policy, found)]
+        return [*(known[key] for key in _order(policy, found)), *([new] if discovered else [])]
     chosen = []
     for wanted in policy.directions:
+        if wanted == OPEN and discovered:
+            continue
         inside = [key for key in _order(policy, found) if wanted in found[key]]
         if not inside:
             raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
         chosen += [key for key in inside if key not in chosen]
-    return [known[key] for key in chosen]
+    return [*(known[key] for key in chosen), *([new] if discovered and OPEN in policy.directions else [])]
 
 
 def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
     """按实际作用归属，与来自哪项任务无关。返回归入的候选，和不参加排序的候选及原因。"""
     members, held = [], {}
     for name, item in sorted(features.items()):
+        if direction.id == OPEN and not direction.relations:
+            if item.discovery:
+                members.append(name)
+                if verdicts[name].verdict != "qualified":
+                    held[name] = _unfit(verdicts[name])
+            continue
         effects = {key: item.traits[key].effect for key in direction.relations}
         sound = {found.view for found in item.evidence if not found.flaw}
         blind = [key for key, effect in effects.items() if effect != ABSENT and not set(rules.relations[key].views) <= sound]
@@ -113,12 +125,15 @@ def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str,
             held[name] = f"归属待核：{'、'.join(blind)} 还缺合格的图（{'、'.join(views)}）"
         elif any(effect not in (UNKNOWN, ABSENT) for effect in effects.values()):
             members.append(name)
-            verdict = verdicts[name]
-            if verdict.verdict != "qualified":
-                held[name] = f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
+            if verdicts[name].verdict != "qualified":
+                held[name] = _unfit(verdicts[name])
         elif UNKNOWN in effects.values():
             held[name] = f"归属待核：{'、'.join(k for k, effect in effects.items() if effect == UNKNOWN)} 看不清"
     return members, held
+
+
+def _unfit(verdict: Verdict) -> str:
+    return f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
 
 
 def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers) -> dict[str, tuple[str, ...]]:

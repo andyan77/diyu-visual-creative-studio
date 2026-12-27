@@ -1,0 +1,20 @@
+{
+  "schema": "commission/1",
+  "id": "converge",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "用同一件长衬衫和同一件短毛衣，给出几种穿法。至少要有一种把整身的分界落到衬衫下摆。",
+  "facts": [
+    {"id": "shirt", "text": "衬衫为蓝色长款，门襟有六粒深色扣子"},
+    {"id": "sweater", "text": "毛衣为灰色短款"}
+  ],
+  "fixed": [{"id": "goods", "text": "两件商品的款式、颜色和扣子数量不变"}],
+  "open": ["穿着层次", "露出位置"],
+  "opportunities": 3,
+  "mode": "FEEDBACK_REASSIGN",
+  "wanted": [{"relation": "layer_boundary", "effect": "hem_line"}],
+  "wait_s": 3600,
+  "images": [{"source": "商品:衬衫与毛衣", "version": "1", "role": "product", "path": "product.png"}],
+  "shown": ["商品:衬衫与毛衣"]
+}
