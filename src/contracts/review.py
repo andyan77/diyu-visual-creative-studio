@@ -113,7 +113,7 @@ class Discovery:
 
 @dataclass(frozen=True)
 class Observation:
-    """effects 写明每项关键关系上的作用类。矩阵没有的作用先在 temporary 里立临时类再引用。
+    """effects 写明每项关键关系上的作用类。矩阵没有的作用先在 temporary 里立临时类再引用。只重核响应时 effects 留空。
 
     discovery 由主责核过才写：确是新关系，不只是换了名字。
     """

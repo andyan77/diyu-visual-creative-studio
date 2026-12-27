@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
@@ -15,7 +16,7 @@ from contracts.review import (
     ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
-from contracts.search import OPEN, UNSPECIFIED, SearchSpec, TaskSpec
+from contracts.search import OPEN, UNSPECIFIED, Question, SearchSpec, TaskSpec
 
 
 @answered(ObserveResult)
@@ -23,6 +24,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     """返回每个候选的实际特征和合格判断。还缺的判断列在 needs，还缺的图列在 gaps，已有的照常返回。
 
     先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用、证据级别和所依据的图为前提，有更正就重新问。
+    响应对照这一版方案实际派发的任务要求判断。以前没有给出要求时作的观察，只重核响应，重核之前不问是否合格。
     还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
     """
     spec = parse(SearchSpec, spec)
@@ -41,18 +43,20 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         needed, mine = rules.needed(task), {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
         pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
-        feature = viewing = None
+        feature = viewing = answer = None
+        settled = True
         ready = all(view in mine and not mine[view].lost for view in needed)
         if ready:
             viewing = looked.get(_viewing(spec, rules, pictures)) if pictures else None
-            answer = (viewing or not pictures) and seen.get(_observation(spec, rules, task, item, pictures, viewing))
+            if viewing or not pictures:
+                answer, settled = _observed(seen, item, *_observation(spec, rules, task, item, pictures, viewing))
             feature = _feature(rules, item, task, answer, temporary, pictures, viewing) if answer else None
         waiting = _waiting(item, needed, mine, feature, ready)
         gaps += waiting
         if not feature:
             continue
         features.append(feature)
-        if waiting:
+        if waiting or not settled:
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
@@ -111,29 +115,61 @@ def _viewing(spec, rules: CanonicalMatrix, pictures: tuple[Preview, ...]):
         *(item.ref for item in pictures), spots, by=OBSERVER)
 
 
-def _observation(spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVersion, pictures, viewing: Viewing | None):
+def _observed(seen: Answers, item: CandidateVersion, asked: Question, before: Question, again: Question) -> tuple[Observation | None, bool]:
+    """返回对候选的观察，和其中的响应有没有依据。
+
+    只有以前没给任务要求时的回答（before）的，作用、图的问题和新关系照用，它们不靠任务要求认出。
+    响应只认重核（again）的，没有重核就是未知。
+    """
+    old = None if asked.id in seen.known else seen.get(before) if before.id in seen.known else None
+    if not old:
+        return seen.get(asked), True
+    new = seen.get(again)
+    if not new:
+        return replace(old, response=UNKNOWN), False
+    if new.effects or new.temporary or new.flaws or new.discovery:
+        raise ContractError(f"对候选 {item.id} 这次只重核响应，作用、图的问题和新关系请在原来的观察 {before.id} 里更正")
+    return replace(
+        old, response=new.response, basis=f"{old.basis.rstrip('。')}。重核响应：{new.basis}",
+        stand_in=old.stand_in or new.stand_in, model=old.model or new.model), True
+
+
+def _observation(
+    spec, rules: CanonicalMatrix, task: TaskSpec, item: CandidateVersion, pictures, viewing: Viewing | None
+) -> tuple[Question, Question, Question]:
+    """依次是现在要问的观察，以前没有给出任务要求时的同一个问题，和只重核响应的问题。
+
+    任务要求既写进正文，也算进材料，所以没有给出要求的旧回答不会被当成现在的。
+    """
+    demand = (*rules.brief(task), *(f"必须保持：{fixed.text}" for fixed in spec.fixed if fixed.id in task.constraints))
+    response = (
+        "交给创作方的任务要求原样如下，没有写出的操作和参数就是没有指定，不要自行补上：\n" + "\n".join(demand)
+        + "\n对照这些要求，它的响应是 full、partial、none 还是 unknown？依据不足、判断不了就写 unknown。")
     relations = rules.key_relations
     choices = "；".join(
         f"{key}（{relation.observe}）：" + "、".join(f"{effect.id}={effect.text}" for effect in relation.effects)
         for key, relation in relations.items()
     )
     text = (
-        f"看候选 {item.id} 的原文。它对任务“{task.text}”的响应是 full、partial、none 还是 unknown？"
-        f"在每项关系上起到哪一类作用？{choices}。看不清写 {UNKNOWN}，不涉及写 {ABSENT}，"
+        f"看候选 {item.id} 的原文。{response}"
+        f"在每项关系上起到哪一类作用？只按原件认，不按任务要求推断。{choices}。看不清写 {UNKNOWN}，不涉及写 {ABSENT}，"
         "都不符合的在 temporary 立临时类"
     )
     if task.direction == OPEN:
         text += "。这是开放发现：若它靠已列关系之外的新关系成立，在 discovery 写明，只是换了名字的不算。没有新关系就不写"
-    basis = [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]
-    if not pictures:
-        return question("observation", item.id, text, spec, item.id, basis)
-    names = "、".join(f"{picture.view}={rules.views[picture.view].label or picture.view}" for picture in pictures)
-    known = ((picture.view, picture.flaw or picture.issue) for picture in pictures)
-    again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in known if issue)
-    return question("observation", item.id, (
-        f"{text}。以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
-        f"{FLAWS}{again}"),
-        spec, item.id, basis, [[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS)
+    only = f"只重核候选 {item.id} 的响应，已认出的作用照旧，不用再答。{response}"
+    known = [item.id, [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]]
+    if pictures:
+        names = "、".join(f"{picture.view}={rules.views[picture.view].label or picture.view}" for picture in pictures)
+        look = f"以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
+        issues = ((picture.view, picture.flaw or picture.issue) for picture in pictures)
+        again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in issues if issue)
+        text, only = f"{text}。{look}{FLAWS}{again}", only + look
+        known += [[[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS]
+    before = question("observation", item.id, text, spec, *known)
+    return (
+        question("observation", item.id, text, spec, *known, demand), before,
+        question("response", item.id, only, spec, before.id, demand))
 
 
 def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, answer: Observation, temporary: dict, pictures, viewing) -> Feature:

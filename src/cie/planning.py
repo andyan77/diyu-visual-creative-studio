@@ -149,6 +149,11 @@ def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
     return normalize(parse(Matrix, matrix)).needed(task)
 
 
+def brief(matrix, task: TaskSpec) -> tuple[str, ...]:
+    """这项任务要求做什么，逐句列出。交给创作方的和请主责判断响应的都从这里取。"""
+    return normalize(parse(Matrix, matrix)).brief(task)
+
+
 def whole(rules, task: TaskSpec) -> dict[str, int]:
     """一行从构思做到全部必要视图都有图，一共要多少。每张图一次执行。"""
     pictures = len(rules.needed(task)) * task.outputs

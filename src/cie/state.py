@@ -94,11 +94,10 @@ def _update(state: SearchState, event: Event) -> SearchState:
 
 
 def respond(state: SearchState) -> dict[str, str]:
-    """候选 → 对任务的响应。没有核实送达时，没响应不能归因于创作，记为未知。"""
+    """候选 → 对任务的响应。没有核实送达的，不论主责怎样判都记为未知。"""
     visible = {name for place in state.progress.values() if place.visible for name in place.candidates}
     return {
-        key: item.response if item.response == "full" or key in visible else "unknown"
-        for key, item in state.features.items()
+        key: item.response if key in visible else "unknown" for key, item in state.features.items()
     }
 
 
@@ -216,7 +215,7 @@ def _actions(state: SearchState, responses, cells, aligned):
             unclear = sorted(key for key, trait in item.traits.items() if trait.effect == UNKNOWN)
             if unclear or responses[name] == "unknown":
                 what = "、".join(unclear) or "对任务的响应"
-                yield Action("keep", name, f"{what}看不清或没有核实送达，先查原件。核清之前不作依赖它的合并或改派", "evidence", (name,))
+                yield Action("keep", name, f"{what}看不清、缺判断依据或没有核实送达，先查原件和待答的问题。核清之前不作依赖它的合并或改派", "evidence", (name,))
         if verdict and verdict.verdict == "pending":
             yield Action("keep", name, f"关键依据不足，暂列待核：{_clause(verdict.basis)}", "evidence", (name,))
         if verdict and verdict.develop:
