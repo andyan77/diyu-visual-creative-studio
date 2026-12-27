@@ -11,5 +11,6 @@
   ],
   "fixed": [{"id": "goods", "text": "商品本身与标识不变"}],
   "open": ["上下分界", "袖部体积", "下摆露出"],
-  "opportunities": 3
+  "opportunities": 3,
+  "discovery": 0
 }

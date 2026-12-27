@@ -4,7 +4,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-ab112c7aed92c926",
+      "question_id": "Q-c8f5f1018253bd1e",
       "stand_in": true,
       "verdict": "qualified"
     },
@@ -12,7 +12,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-b3024b83495e1fc3",
+      "question_id": "Q-229e97f71ea07867",
       "stand_in": true,
       "verdict": "qualified"
     },
@@ -20,7 +20,7 @@
       "basis": "关系成立，商品无误",
       "by": "搭配主责",
       "develop": null,
-      "question_id": "Q-e0a4d13ee9fe9dc0",
+      "question_id": "Q-ee25a1377ae54ac6",
       "stand_in": true,
       "verdict": "qualified"
     }
@@ -31,7 +31,7 @@
       "basis": "看过两张原图",
       "by": "搭配主责",
       "probe": null,
-      "question_id": "Q-83de18299ac29f6f",
+      "question_id": "Q-d630e08fb10118e7",
       "stand_in": true
     }
   ],
@@ -44,7 +44,7 @@
         "cuff_exposure": "unknown",
         "layer_boundary": "waist_line"
       },
-      "question_id": "Q-1620896b93198d7e",
+      "question_id": "Q-0479916ac77b99d8",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -56,7 +56,7 @@
         "cuff_exposure": "unknown",
         "layer_boundary": "hem_line"
       },
-      "question_id": "Q-3a93e04310b19188",
+      "question_id": "Q-bac01dcb40cc0922",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -68,7 +68,7 @@
         "cuff_exposure": "unknown",
         "layer_boundary": "waist_line"
       },
-      "question_id": "Q-9b18d7b16ca8a889",
+      "question_id": "Q-b5e2a5d3de44c1c7",
       "response": "full",
       "stand_in": true,
       "temporary": []
@@ -85,7 +85,7 @@
           "C-03a19bd463a0eaf8"
         ]
       ],
-      "question_id": "Q-6792cd75cfef410d",
+      "question_id": "Q-6a39b227b778a64a",
       "reasons": {
         "C-03a19bd463a0eaf8": "向上收短一截更清楚",
         "C-16525bda263512a3": "罩在毛衣外面更清楚"
@@ -105,7 +105,7 @@
           "C-03a19bd463a0eaf8"
         ]
       ],
-      "question_id": "Q-73eb2f4454c0165a",
+      "question_id": "Q-1737a890d0d291fa",
       "reasons": {
         "C-03a19bd463a0eaf8": "向上收短一截更清楚",
         "C-16525bda263512a3": "罩在毛衣外面更清楚",
@@ -119,7 +119,7 @@
     {
       "by": "独立观察者",
       "goods": "蓝衬衫罩在灰毛衣外",
-      "question_id": "Q-8041432c66e89a02",
+      "question_id": "Q-c191f1b15171f926",
       "seen": {
         "layer_boundary": "分界在裤腰"
       },
@@ -128,7 +128,7 @@
     {
       "by": "独立观察者",
       "goods": "蓝衬衫，六粒深色扣",
-      "question_id": "Q-9f0e5ba63c5b0901",
+      "question_id": "Q-ab8581d6e3b2dff8",
       "seen": {
         "layer_boundary": "分界在衬衫下摆"
       },
@@ -137,7 +137,7 @@
     {
       "by": "独立观察者",
       "goods": "灰毛衣很短，衬衫塞进裤腰",
-      "question_id": "Q-c295e254fd699c91",
+      "question_id": "Q-f0b8424eba0aa82e",
       "seen": {
         "layer_boundary": "分界在裤腰"
       },

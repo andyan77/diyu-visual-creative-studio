@@ -18,6 +18,7 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         return fallback if value is None else value
 
     opportunities = default(commission.opportunities, OPPORTUNITIES)
+    max_outputs = default(commission.max_outputs, opportunities)
     return SearchSpec(
         schema="search-spec/1",
         commission_ref=digest(commission),
@@ -31,10 +32,10 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         required=commission.required,
         mode=commission.mode,
         opportunities=opportunities,
-        max_outputs=default(commission.max_outputs, opportunities),
+        max_outputs=max_outputs,
         max_candidates=default(commission.max_candidates, MAX_CANDIDATES),
-        # 没有写明就不预留，全部机会用于定向任务。
-        discovery=default(commission.discovery, 0),
+        # 必保任务之外还有余量就预留 1 次。总共只有一次机会时留给定向任务，否则这次委托要的方向一个也不做。
+        discovery=default(commission.discovery, int(min(opportunities, max_outputs) > max(len(commission.required), 1))),
         seed=commission.seed,
         images=commission.images,
         wanted=commission.wanted,

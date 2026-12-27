@@ -99,7 +99,7 @@ class Studio:
             asked, rules = parse(Commission, commission), parse(Matrix, matrix)
             if asked.project != self.harness.project:
                 raise Refused("DENIED", "委托不属于当前项目")
-            inputs = {"commission": asked, "matrix": rules, "spec": freeze(asked, rules), "grant": parse(Grant, grant)}
+            inputs = {"commission": asked, "matrix": rules, "spec": self._frozen(run_id) or freeze(asked, rules), "grant": parse(Grant, grant)}
             if asked.mode != "PREPLAN":
                 if not rules.views:
                     raise Refused("UNSUPPORTED", "反馈改派要用户看图确认，这份矩阵没有声明视图，没有图可看")
@@ -232,6 +232,13 @@ class Studio:
         return {**found, **self.harness.recorded(run_id, mode("delivery", True))} if stand_in else found
 
     # ---- 循环内部 ----
+
+    def _frozen(self, run_id: str) -> SearchSpec | None:
+        """已登记的运行沿用当时冻结的规范，以后改了缺省值也能用原来的输入续跑。输入是否相同由 open_run 核对。"""
+        try:
+            return parse(SearchSpec, self.harness.recorded(run_id, "input")["spec"])
+        except Refused:
+            return None
 
     @staticmethod
     def _guard(run_id: str, work) -> dict:

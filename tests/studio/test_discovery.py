@@ -2,12 +2,16 @@
 
 import json
 import unittest
+from dataclasses import replace
+from unittest import mock
 
 from reassign import BACK, DRAPE, LENGTH, ROLES, FeedbackCase
+from support import StudioCase
 from visual import Reader
 
-from contracts.codec import digest
-from contracts.search import OPEN
+from contracts.codec import digest, parse
+from contracts.search import OPEN, Commission, Matrix
+from studio import app, intake
 
 ASK = "从委托里还没有被已列关系解释的"
 NEW = {"relation": "转身才看到扣子", "subject": "从背后看的人", "effect": "正面与背面有先后", "where": "后背扣子"}
@@ -78,6 +82,42 @@ class DiscoveryTest(FeedbackCase):
         self.now.resume("r1", stand_in=True)
         rows = self.now.query("r1")["plan"]["rows"]
         self.assertEqual((len(rows), sum(row["direction"] == OPEN for row in rows), self.received("借用幕布垂落的机制")), (4, 1, 1))
+
+
+class DefaultTest(StudioCase):
+    case = "four-pick-three"
+
+    def reserved(self, **changes):
+        """不写 discovery 时预留几次。"""
+        given = {**{key: value for key, value in self.commission.items() if key != "discovery"}, **changes}
+        return intake.freeze(parse(Commission, given), parse(Matrix, self.matrix)).discovery
+
+    def test_one_chance_is_reserved_when_there_is_room(self):
+        must = [{"direction": item["id"]} for item in self.matrix["search_directions"]]
+        for expected, changes in (
+            (1, {}), (1, {"opportunities": None}), (1, {"required": must[:2]}), (0, {"required": must[:2], "opportunities": 2}),
+            (0, {"opportunities": 1}), (0, {"max_outputs": 1}), (0, {"discovery": 0}), (2, {"discovery": 2})):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.reserved(**changes), expected)
+
+    def test_the_reserved_chance_comes_out_of_the_same_total(self):
+        del self.commission["discovery"]
+        rows = self.start(self.studio(ask=self.lead))["plan"]["rows"]
+        self.assertEqual((len(rows), [row["direction"] == OPEN for row in rows].count(True)), (3, 1))
+
+    def lead(self, question):
+        return {"question_id": question.id, "by": question.answer_by, "answer": "rejected", "basis": "不是限制"}
+
+    def test_a_run_frozen_under_older_defaults_goes_on_with_the_same_input(self):
+        """缺省值改变之前登记、派发前就中断的运行：用原来的输入重新执行 run，照当时冻结的规范续跑。换了输入照旧拒绝。"""
+        del self.commission["discovery"]
+        with mock.patch.object(app, "freeze", lambda *given: replace(intake.freeze(*given), discovery=0)):
+            planned = self.start(self.studio(ask=self.lead), dispatch=False)
+        done = self.start(self.studio())
+        self.assertEqual((done["status"], done["complete"], done["plan"]), ("OK", True, planned["plan"]))
+        self.assertNotIn(OPEN, [row["direction"] for row in done["plan"]["rows"]])
+        self.commission["text"] += "另外要快。"
+        self.assertEqual(self.start(self.studio())["status"], "CONFLICT")
 
 
 if __name__ == "__main__":

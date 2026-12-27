@@ -11,5 +11,6 @@
   ],
   "fixed": [{"id": "claims", "text": "只写已核实的性能，不改写检测结论"}],
   "open": ["信息先后", "证据位置"],
-  "opportunities": 4
+  "opportunities": 4,
+  "discovery": 0
 }

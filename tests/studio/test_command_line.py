@@ -59,7 +59,7 @@ class CommandLineTest(unittest.TestCase):
         code, first = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"])
         self.assertEqual((code, first["status"], len(first["list"]), len(first["not_listed"])), (0, "OK", 3, 1))
         self.assertIn("方案由本地模拟执行端返回，不是模型或专家的创作", first["notices"])
-        self.assertEqual(first["delivery"], "D-87adbcd34e54af92", "编号由 I2 合入版算出。改了提示或字段，旧清单就会换编号")
+        self.assertEqual(first["delivery"], "D-4abc4f3ddeb34e0e", "编号由 I2 合入版的代码在同一份输入上算出。改了提示或字段，旧清单就会换编号")
         code, deep = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"], "--level", "L3", "--direction", "reading", "--top", "1")
         self.assertEqual((code, [d["direction"] for d in deep["directions"]], len(deep["list"])), (0, ["opening"], 1))
         code, limited = self.studio("deliver", "--run", "c1", "--total", "2", "--seed", "3")
