@@ -251,5 +251,5 @@ def _to_user(rules: CanonicalMatrix, state: SearchState, plan: TaskPlan, place: 
     else:
         fact = f"{names} 是否确实都受“{rules.defaults[ground.limit].text}”限制"
     return (
-        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2]} 改为尝试“{ground.task.text}”，"
+        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2].lstrip('o')} 改为尝试“{ground.task.text}”，"
         f"不再执行原来的“{_planned(plan, place).text}”。不回答就按原计划执行。这不表示它们可以互相替代")

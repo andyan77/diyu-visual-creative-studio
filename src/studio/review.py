@@ -193,7 +193,7 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
 
 def reassigned(item: dict) -> str:
     """换过任务的机会，写进清单的说明。"""
-    line = f"机会 {item['opportunity'].rpartition('/')[2]} 按反馈换过任务，改为“{item['text']}”"
+    line = f"机会 {item['opportunity'].rpartition('/')[2].lstrip('o')} 按反馈换过任务，改为“{item['text']}”"
     if item["stand_in"]:
         line += "。换的依据里有替代数据，不是用户的决定"
     if item["stale"]:

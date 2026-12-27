@@ -13,12 +13,13 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from support import HarnessCase, grant, task, until
 
 from contracts.execution import Outbound, ReturnContract
-from harness import Harness
+from harness import Harness, codex
 from harness.codex import CodexExecutor
 from harness.controlled import draw
 
@@ -122,6 +123,11 @@ class DeliverTest(CodexCase):
         self.assertEqual((done["position"]["complete"], done["request"]["visibility"], done["balance"]), (True, "confirmed", {"calls": 8, "images": 9}))
         for flag in ("--disable=image_generation", "--disable=memories", "--disable=shell_tool", "-cagents.enabled=false", '-cweb_search="disabled"'):
             self.assertIn(flag, self.turns()[0]["argv"])
+
+    def test_one_item_holds_one_piece_of_work(self):
+        """委托写“几个方案”时，专家曾把三份写进一项。出图任务的说明与真实实测时逐字相同，不加这一句。"""
+        said = [codex.instructions(SimpleNamespace(returns=ReturnContract(1, ("title",), images))) for images in (0, 1)]
+        self.assertEqual([("每项只写一份" in text, "这次只交 1 份" in text) for text in said], [(True, True), (False, False)])
 
     def test_ownership_is_never_guessed(self):
         """只有一项时没写归属的图属于它。多项都没写就算不完整，图照样留着。"""

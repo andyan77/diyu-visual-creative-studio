@@ -71,7 +71,7 @@ class FeedbackPageTest(Browser, FeedbackCase):
         self.open()
         done = self.state()
         self.assertEqual((done["feedback"]["sent"], len(done["listed"])), (True, 3))
-        self.assertTrue(any("机会 o3 按反馈换过任务" in line for line in done["notices"]))
+        self.assertTrue(any("机会 3 按反馈换过任务" in line for line in done["notices"]))
         self.assertNotIn(CUFF, json.dumps(done, ensure_ascii=False))
 
     def test_waiting_is_explained_and_other_modes_show_nothing(self):
