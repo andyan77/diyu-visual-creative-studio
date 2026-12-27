@@ -152,8 +152,8 @@ class SharedPictureTest(SharedCase):
                 self.executor._save(old, {**entry, "hidden": False, "dead": True})
                 blocked = two.submit(self.shot("s3"))
                 self.assertEqual((blocked["status"], self.sent()), ("CONFLICT", 1), "没有写明前序，不当成首发")
-                self.assertEqual(self.seen(two, "s3")["follow"], {"predecessor": old, "reason": "user_request"})
-                done = two.submit(self.shot("s3"), self.again(old))
+                self.assertEqual(self.seen(two, "s3")["follow"], {"predecessor": old, "reason": "fill_gap"})
+                done = two.submit(self.shot("s3"), self.seen(two, "s3")["follow"])
                 self.assertEqual((done["status"], done["request"]["run_id"], done["request"]["predecessor"], self.sent()), ("OK", "s3", old, 2), done)
                 self.assertEqual((one.balance("s2")["calls"], two.balance("s3")["calls"]), (19, 19))
                 # 停下的那张费用查不清，仍按预留上界占着项目张数。
@@ -217,6 +217,22 @@ class SharedPictureTest(SharedCase):
                         self.attach().resume(name)
                     self.assertEqual(self.sent(), 1)
                     self.assertEqual([len(self.attach().previews(name)["previews"]) for name in order], [1, 1])
+
+    def test_filling_in_on_stale_news_takes_the_picture_that_came_meanwhile(self):
+        """看到没有图、正要接着补的时候，原运行恢复并出完了图：取回那张，不再补。用户明确要求重出的不受影响。"""
+        one = self.follow("s2")
+        one._dispatch = lambda *given: (_ for _ in ()).throw(KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            one.submit(self.shot("s2"))
+        two, three = self.follow("s3"), self.follow("s4")
+        two.resume("s3")
+        follow = self.seen(two, "s3")["follow"]
+        self.attach().resume("s2")
+        done = two.submit(self.shot("s3"), follow)
+        self.assertEqual((done["status"], done["request"]["run_id"], self.sent(), two.balance("s3")["calls"]), ("OK", "s2", 1, 20))
+        # 中间又被别人重出过的，也取有图的那张。
+        redone = three.submit(self.shot("s4"), self.again(follow["predecessor"]))["request"]["request_id"]
+        self.assertEqual((two.submit(self.shot("s3"), follow)["request"]["request_id"], self.sent()), (redone, 2))
 
     def test_the_first_one_wakes_up_while_the_other_follows(self):
         """原运行恢复重发，和另一运行接着它补，同时发生：只收一笔。"""

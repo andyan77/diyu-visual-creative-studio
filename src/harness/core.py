@@ -794,6 +794,7 @@ class Harness:
         """能不能为这张预览图另发一笔，只在登记的写事务里由这里决定。返回应直接取回的已有请求，为空才登记新的。
 
         自己接着自己的上一笔重出，仍按同一运行内的规则核（_may_follow）。接着别的运行的，须整条都核实停止，因此不会有两笔同时在出。
+        原因是补缺的（fill_gap），登记时已经有图就取回，不另发。用户明确要求重出的才会在有图之后再出。
         """
         line = self._line([*self._own(db, run["run_id"], position), *self._shared(db, run, position)], run["run_id"])
         if not line:
@@ -806,6 +807,10 @@ class Harness:
         last = next((row for row in line if row["request_id"] == again.predecessor), None)
         if not last:
             return None
+        if last["run_id"] != run["run_id"] and again.reason == "fill_gap":
+            # 补缺只为得到图。决定要补之后、登记之前，那边恢复或别的运行已经出了图的，取回那张。
+            if got := next((row for row in reversed(line[line.index(last):]) if self._pictured(row)), None):
+                return got
         if last is not tip:
             # 已经被接续过。要求相同又还没有结果或已得到图的，取回那一笔。
             taken = line[line.index(last) + 1]
@@ -1529,7 +1534,7 @@ class Harness:
         """采用哪些完整项：从最新一笔往前取。补缺放回前序所缺的位置，重出未得结果时仍用前序，
         送达不符或已按组包错误作废的原返不采用。
         下一步需要派发而现在不能派发时，barred 写明原因，next 不再建议执行。
-        同一张图由别的运行出过的，follow 写明可以接着哪一笔补一次，为空就是现在不能补或不用补。"""
+        同一张图由别的运行出过的，follow 写明可以接着哪一笔补缺，为空就是现在不能补或不用补。"""
         chain = self._used(line, position, run_id, adopted) if any(row["run_id"] != run_id for row in line) else line
         items, state = {}, chain[-1]["state"]
         for row in reversed(chain):
@@ -1560,7 +1565,8 @@ class Harness:
         follow = None
         if (tip := line[-1])["run_id"] != run_id and not items:
             busy = next((row for row in line if row["running"] or row["state"] in IN_FLIGHT), None)
-            follow = None if busy else {"predecessor": tip["request_id"], "reason": self._next_reason(tip)}
+            reason = "packaging_error" if tip["visibility"] == "mismatch" else "fill_gap"
+            follow = None if busy else {"predecessor": tip["request_id"], "reason": reason}
             hint = self._stuck(busy) if busy else f"运行 {tip['run_id']} 的 {tip['request_id']} 已停止，没有得到图，可以它为前序补一次"
             barred = None if busy else barred
         elif tip is not chain[-1]:
