@@ -78,6 +78,14 @@ class AssignTest(SearchCase):
         self.assertEqual(self.now(again)[1], ("o2", "T-2", None))
         self.assertEqual((again.submit(self.job(self.other))["status"], again.submit(self.job(self.kept))["status"]), ("INVALID_INPUT", "OK"))
 
+    def test_a_different_replacement_needs_a_withdrawal_first(self):
+        harness = self.begin()
+        for given, answer in (
+            ((self.other, {"why": "x"}), "OK"), ((self.other, {"why": "x"}), "OK"), ((self.other, {"why": "y"}), "CONFLICT"),
+            ((row("T-4", "标题四"), {"why": "x"}), "CONFLICT"), ((None,), "OK"), ((self.other, {"why": "y"}), "OK")):
+            self.assertEqual(harness.assign("s1", PLACE, *given)["status"], answer)
+        self.assertEqual((self.now(harness)[1], harness.recorded("s1", "assignment")[PLACE]["basis"]), (("o2", "T-3", "T-2"), {"why": "y"}))
+
     def test_only_what_the_plan_allows(self):
         harness = self.begin()
         for place in ("b1/o1", "b1/o9", "b1"):
@@ -102,16 +110,26 @@ class AssignTest(SearchCase):
 
     def test_racing_a_dispatch_sends_exactly_one(self):
         """同时登记替换和派发：无论谁先，都只发一次，发出的就是现行任务。"""
+        self.race(withdraw=False)
+
+    def test_racing_a_withdrawal_sends_exactly_one(self):
+        """同时撤回替换和派发，结果相同。"""
+        self.race(withdraw=True)
+
+    def race(self, withdraw):
         won = set()
         for number in range(24):
             run_id = f"r{number}"
             harness = self.begin(run_id, limits={"calls": 99})
+            if withdraw:
+                harness.assign(run_id, PLACE, self.other, {})
+            wanted = None if withdraw else self.other
             start, answers = threading.Barrier(3), {}
 
             def act(name, work):
                 start.wait()
                 answers[name] = work()["status"]
-            works = {"换": lambda: harness.assign(run_id, PLACE, self.other, {}), "原": lambda: harness.submit(self.job(self.kept, run_id=run_id)),
+            works = {"换": lambda: harness.assign(run_id, PLACE, wanted, {}), "原": lambda: harness.submit(self.job(self.kept, run_id=run_id)),
                      "替": lambda: harness.submit(self.job(self.other, run_id=run_id))}
             threads = [threading.Thread(target=act, args=item) for item in works.items()]
             for thread in threads:

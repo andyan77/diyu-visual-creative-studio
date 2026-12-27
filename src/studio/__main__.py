@@ -45,6 +45,7 @@ def arguments() -> argparse.Namespace:
         for item in ("commission", "matrix", "grant"):
             command.add_argument(f"--{item}", type=Path, required=True)
         command.add_argument("--judgments", type=Path, help="主责已作出的判断")
+        command.add_argument("--rehearse", action="store_true", help="整次运行都是演练，之后的确认和选定都算替代数据。实际用量照常计入")
     command = commands.add_parser("deliver", help="把取回的方案组织成候选清单，缺主责判断时列出要问的问题。不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
@@ -68,7 +69,6 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--request")
     command.add_argument("--decide", choices=("abandon", "reexecute"), help="放弃，或接受可能重复扣费后再执行一次。原执行未核实停止前仍占并发")
     command.add_argument("--basis", help="决定依据")
-    command.add_argument("--rehearse", action="store_true", help="反馈改派采用演练中的看图确认，换了任务会标明是替代数据")
     command = commands.add_parser("redo", help="以某请求为前序再执行")
     command.add_argument("--run", required=True)
     command.add_argument("--request", required=True)
@@ -119,7 +119,7 @@ def work(options: argparse.Namespace) -> dict:
         judgments = load(options.judgments) if options.judgments else []
         commission, paths = attach(load(options.commission), options.commission.resolve().parent)
         return studio.run(options.run, commission, load(options.matrix), load(options.grant),
-                          judgments, dispatch=options.command == "run", paths=paths)
+                          judgments, dispatch=options.command == "run", paths=paths, rehearse=options.rehearse)
     if options.command == "query":
         return studio.query(options.run, options.request, options.record)
     if options.command == "deliver":
@@ -141,7 +141,7 @@ def work(options: argparse.Namespace) -> dict:
     decision = None
     if options.decide:
         decision = {"choice": options.decide, "by": options.operator, "basis": options.basis}
-    return studio.resume(options.run, options.request, decision, options.rehearse)
+    return studio.resume(options.run, options.request, decision)
 
 
 def main() -> int:

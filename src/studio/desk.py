@@ -26,7 +26,9 @@ class Desk:
     """stand_in 为真时是演练，页面上的确认和选定都记为替代数据，与正式的分开存取。"""
 
     def __init__(self, studio: Studio, run_id: str, stand_in: bool = False):
-        self.studio, self.harness, self.run_id, self.stand_in = studio, studio.harness, run_id, stand_in
+        self.studio, self.harness, self.run_id = studio, studio.harness, run_id
+        self.rehearsal = studio.rehearsal(run_id)
+        self.stand_in = stand_in or self.rehearsal
         inputs = self.harness.recorded(run_id, "input")
         self.commission, self.matrix = parse(Commission, inputs["commission"]), parse(Matrix, inputs["matrix"])
         if not self.matrix.views:
@@ -89,13 +91,14 @@ class Desk:
 
     def _feedback(self, found: dict | None) -> dict | None:
         """留作反馈改派的机会：还在等什么，等用户看图确认的是哪几版、看哪个视图。"""
-        if not found or not found["opportunity"]:
+        if not found:
             return None
         views = {item.id: next(iter(item.views), None) for item in self.matrix.relations}
-        return {
-            "name": f"机会 {found['opportunity'].rpartition('/')[2].lstrip('o')}", "until": found["until"], "sent": found["sent"],
-            "waiting": found["waiting"], "reasons": found["reasons"],
-            "offers": [{**{name: item[name] for name in ("question_id", "text", "members")}, "view": views[item["relation"]]} for item in found["offers"]]}
+        offers = [
+            {**{name: item[name] for name in ("question_id", "text", "members")}, "view": views[item["relation"]]} for item in found["offers"]]
+        if offers and self.stand_in and not self.rehearsal:
+            return {"sent": False, "next": f"{found['next']}。这是正式运行，改派须在不带 --rehearse 的页面上确认", "offers": []}
+        return {"sent": found["sent"], "next": found["next"], "offers": offers}
 
     def _card(self, item: dict) -> dict:
         def signed(found, *names):

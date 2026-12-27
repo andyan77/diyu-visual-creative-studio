@@ -100,8 +100,11 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
     """返回已换成规范关系的 wanted。"""
     if state:
         raise Unsupported("按已有搜索状态规划随接续在 I3 接入，本版只接受空状态")
-    if spec.mode == "FEEDBACK_REASSIGN" and not (spec.wanted and spec.wait_s):
-        raise ContractError("反馈改派须在 wanted 写明需要哪些作用，并在 wait_s 写明最多等多少秒")
+    if spec.mode == "FEEDBACK_REASSIGN" and not spec.wanted:
+        known = "、".join(rules.key_relations) or "矩阵还没有声明作用类"
+        raise ContractError(f"反馈改派缺 wanted：请写明需要哪类作用，每条写 relation 和 effect。可用的关系：{known}")
+    if spec.mode == "FEEDBACK_REASSIGN" and not spec.wait_s:
+        raise ContractError("反馈改派缺 wait_s：请写明留下的机会最多等多少秒，至少为 1")
     if not spec.opportunities or not spec.max_outputs:
         raise ContractError("机会数和最多方案份数至少为 1")
     if not 1 <= spec.max_candidates <= MOST_CANDIDATES:

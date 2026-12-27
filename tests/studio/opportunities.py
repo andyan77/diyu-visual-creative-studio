@@ -42,10 +42,10 @@ class Combination(FeedbackCase):
                 # 登记替换之后、派发之前中断。
                 self.now._dispatch = lambda *given: (_ for _ in ()).throw(KeyboardInterrupt)
                 with self.assertRaises(KeyboardInterrupt):
-                    self.now.resume("r1", stand_in=True)
+                    self.now.resume("r1")
             elif state != "未发":
                 self.shift = 0 if changed else 3601
-                self.now.resume("r1", stand_in=True)
+                self.now.resume("r1")
             self.settle()
             shutil.copytree(self.home, saved, ignore=shutil.ignore_patterns("drawn"))
         else:
@@ -82,8 +82,7 @@ class Combination(FeedbackCase):
                 after["余额"] = {**before["余额"], "calls": before["余额"]["calls"] - 2, "images": before["余额"]["images"] - 1}
         if state == "换后送出中" and action == "到时":
             after["进展"] = "unresolved"
-        # 从正式的一侧看：还没派发的替换只有演练的确认，不算数；已经派发的按当初采用的确认看。
-        after["依据失效"] = (after["进展"] is None or ground != "齐全") if after["换过"] else None
+        after["依据失效"] = ground != "齐全" if after["换过"] else None
         return after
 
     def walk(self):
@@ -103,7 +102,7 @@ class Combination(FeedbackCase):
                             self.shift = 3601
                         want = self.expected(state, ground, action, before)
                         for turn in ("第一次", "再来一次"):
-                            self.now.resume("r1", stand_in=True)
+                            self.now.resume("r1")
                             self.assertEqual(self.snapshot(), want, turn)
                         self.now = self.studio()
                         self.assertEqual(self.snapshot(), want, "重启后")

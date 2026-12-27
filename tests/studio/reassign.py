@@ -9,7 +9,7 @@ PLACE = "b1/o3"
 
 
 class FeedbackCase(VisualCase):
-    case, drawing = "converge", painter("converge")
+    case, drawing, rehearse = "converge", painter("converge"), True
     order = (DRAPE, ROLES, LENGTH, RHYTHM, BACK)
     facts = {
         "roles-full": {"goods": "蓝衬衫罩在灰毛衣外", "layer_boundary": "分界在裤腰"},
@@ -25,6 +25,10 @@ class FeedbackCase(VisualCase):
     def setUp(self):
         super().setUp()
         self.finding, self.shift = "confirmed", 0
+
+    def start(self, studio, run_id="r1", **options):
+        """测试里的确认都是替代数据，所以整次运行都是演练。rehearse 设为假时按正式运行。"""
+        return super().start(studio, run_id, **{"rehearse": self.rehearse, **options})
 
     def studio(self, *given, **options):
         """时钟可以往后拨，用来演练等到时限。"""

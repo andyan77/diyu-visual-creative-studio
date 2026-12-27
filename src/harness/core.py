@@ -227,9 +227,10 @@ class Harness:
 
     @entry
     def assign(self, run_id: str, place: str, task, basis: dict | None = None) -> dict:
-        """把计划准许调整、还没有任何请求的一个机会换成另一项任务，basis 写明依据。task 为空时换回原来的任务。
+        """把计划准许调整、还没有任何请求的一个机会换成另一项任务，basis 写明依据。task 为空时撤回，换回原来的任务。
 
         只登记，不派发，也不占额度。机会数不变，额度在登记请求时照常核对和预留。
+        同一份替换重复登记只算一次。要换成别的，或依据变了，须先撤回。各次登记和撤回都留在事件里。
         """
         run, task = self._run(run_id), None if task is None else parse(TaskSpec, task)
         ref = self.store.keep(canonical({"task": task, "basis": basis}))
@@ -245,6 +246,8 @@ class Harness:
             if db.execute("SELECT 1 FROM requests WHERE run_id = ? AND substr(position, 1, ?) = ?", (
                     run_id, len(place) + 1, f"{place}/")).fetchone():
                 raise Refused("CONFLICT", f"机会 {place} 已经派发，不能再换任务")
+            if old and task:
+                raise Refused("CONFLICT", f"机会 {place} 已登记过另一份替换，须先撤回")
             self._authorize(db, run, place)
             self._note(db, run_id, "assignment", place, ref, revise=True)
         return {"changed": True}
@@ -647,11 +650,15 @@ class Harness:
             raise Refused("DENIED", "授权已到期")
 
     def _remaining(self, db, run) -> float:
-        """授权剩余秒数，从该授权首次登记起算。"""
+        return self._expires(db, run) - self.clock()
+
+    @staticmethod
+    def _expires(db, run) -> float:
+        """授权到期的时刻，从该授权首次登记起算。"""
         since = db.execute(
             "SELECT MIN(opened_at) FROM runs WHERE project = ? AND grant_id = ?", (run["project"], run["grant_id"])
         ).fetchone()[0]
-        return since + loads(run["grant_body"])["valid_s"] - self.clock()
+        return since + loads(run["grant_body"])["valid_s"]
 
     @staticmethod
     def _increases(db, run) -> list:
@@ -1059,6 +1066,7 @@ class Harness:
             revoked = db.execute(
                 "SELECT position, decided_by, basis FROM revocations WHERE run_id = ?", (run["run_id"],)
             ).fetchall()
+            expires = self._expires(db, run)
             started = db.execute("SELECT MIN(at) FROM events WHERE run_id = ? AND kind = 'reserved'", (run["run_id"],)).fetchone()[0]
             events = db.execute(
                 "SELECT kind, body, at FROM events WHERE run_id = ? AND request_id = ? ORDER BY seq",
@@ -1076,7 +1084,7 @@ class Harness:
         if request_id and not chosen:
             raise Refused("NOT_FOUND", f"运行 {run['run_id']} 下没有请求 {request_id}")
         view = {
-            "run_id": run["run_id"], "project": run["project"], "kind": run["kind"], "balance": balance, "started_at": started,
+            "run_id": run["run_id"], "project": run["project"], "kind": run["kind"], "balance": balance, "started_at": started, "expires_at": expires,
             "revoked": [{"position": r["position"] or "整个运行", "by": r["decided_by"], "basis": r["basis"]} for r in revoked],
         }
         if request_id is None:

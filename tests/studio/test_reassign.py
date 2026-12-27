@@ -25,7 +25,7 @@ class ReassignTest(FeedbackCase):
         before = self.now.query("r1")["balance"]
         self.agree()
         self.assertEqual(self.received(NEW), 0, "确认本身不派发")
-        done = self.now.resume("r1", stand_in=True)
+        done = self.now.resume("r1")
         self.assertEqual((done["complete"], self.received(OLD), self.received(NEW), len(done["plan"]["rows"])), (True, 0, 1, 3))
         self.assertEqual({key: before[key] - done["balance"][key] for key in before}, {"calls": 2, "images": 1})
 
@@ -49,7 +49,7 @@ class ReassignTest(FeedbackCase):
         """新任务的全文与从一开始就计划它时逐字相同，不含别的方案、评价或换题的原因。"""
         self.begin()
         self.agree()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         changed, = {text for _, text in self.texts() if f"本次任务：{NEW}" in text}
         for leak in (ROLES, LENGTH, "趋同", "同向", "改派", "分界停在腰部", self.id_of(ROLES), OLD):
             self.assertNotIn(leak, changed)
@@ -79,11 +79,35 @@ class ReassignTest(FeedbackCase):
         found = self.feedback()
         self.assertEqual((len(found["needs"]), found["offers"], found["waiting"]), (1, [], ["等主责核对改派依据"]))
         self.assertEqual(found["needs"][0]["answer_by"], "搭配主责")
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((self.received(OLD), self.received(NEW)), (0, 0))
         self.shift = 3601
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((self.received(OLD), self.received(NEW)), (1, 0))
+
+    def test_a_replacement_that_needs_more_pictures_is_not_offered(self):
+        """原任务只用出一张图。替代任务要看两个视图，会多占图片额度，不提。"""
+        for use in self.matrix["search_directions"][0]["operators"]:
+            use["links"] = ["cuff_exposure"]
+        self.pictures = {"罩在毛衣外面 & 视图：两侧袖口": [str(self.shelf / "rhythm-cuffs.png")], **self.pictures}
+        listed = self.begin()
+        self.assertEqual((listed["feedback"]["offers"], listed["feedback"]["waiting"]), ([], []))
+        self.assertIn("放得下的替代任务", listed["feedback"]["next"])
+
+    def test_model_judgments_leave_enough_for_the_spare_chance(self):
+        """两次构思、两张图之后只剩三次：一次能用来看图，另两次留给还没派发的机会。同一问题重来不受影响。"""
+        class Model(Reader):
+            names, seen, facts, works = self.names, [], self.facts, self.effects
+        self.grant["limits"]["calls"] = 7
+        self.now = self.studio(ask=None, executor=Model)
+        self.start(self.now)
+        for _ in range(2):
+            done = self.now.deliver("r1", judge=True)
+            self.assertEqual((done["status"], "留够次数" in done["reasons"][0], len(Model.seen)), ("LIMIT", True, 1))
+        self.shift = 3601
+        self.now.resume("r1")
+        view = self.now.query("r1")
+        self.assertEqual((self.received(OLD), self.drawn(), view["complete"], view["balance"]["calls"]), (1, 3, True, 0))
 
     def test_the_lead_answers_through_reviews(self):
         """不接主动询问，全部判断经 reviews 送达，与命令行相同。"""
@@ -104,30 +128,47 @@ class ReassignTest(FeedbackCase):
         wrong = self.now.deliver("r1", None, {"schema": "reviews/1", "findings": [{**answer, "by": "别人"}]}, stand_in=True)
         self.assertEqual(wrong["status"], "INVALID_INPUT")
 
-    def test_rehearsed_agreement_does_not_move_a_formal_run(self):
+    def test_a_rehearsal_changes_nothing_in_a_formal_run(self):
+        """正式运行不收演练的改派确认：计划、派发、额度和记录都不变，只有用户本人的确认算数。"""
+        self.rehearse = False
         self.begin()
-        self.agree()
+        offer, = self.feedback()["offers"]
+        before = self.now.query("r1")
+        refused = self.now.confirm("r1", offer["question_id"], "confirmed", stand_in=True)
+        self.assertEqual((refused["status"], "run 时加 --rehearse" in refused["reasons"][0]), ("DENIED", True))
         self.now.resume("r1")
-        self.assertEqual((self.received(OLD), self.received(NEW)), (0, 0))
-        self.assertEqual(len(self.feedback(stand_in=False)["offers"]), 1, "正式的一侧仍在等用户本人")
+        self.assertEqual(self.now.query("r1"), before)
+        self.assertEqual((self.now.harness.recorded("r1", "rehearsal-reassign"), self.now.harness.recorded("r1", "assignment")), ({}, {}))
         self.agree(stand_in=False)
         self.now.resume("r1")
-        self.assertEqual(self.received(NEW), 1)
-        basis = self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]
-        self.assertEqual((basis["rehearsed"], basis["stand_in"]), (False, True), "主责的核对仍是替代数据，照实标明")
+        self.assertEqual((self.received(OLD), self.received(NEW)), (0, 1))
+        self.assertTrue(self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["stand_in"], "主责的核对仍是替代数据，照实标明")
+
+    def test_everything_in_a_rehearsal_run_is_marked_as_stand_in(self):
+        """演练运行里不必逐条命令注明，也不会留下正式的确认、选定和清单。同一运行不能改换性质。"""
+        listed = self.begin()
+        self.agree(stand_in=False)
+        self.now.resume("r1")
+        final = self.now.deliver("r1")
+        self.assertTrue(self.now.choose("r1", final["delivery"], final["list"][0]["id"])["choices"][0]["stand_in"])
+        for kind in ("reassign", "choice", "delivery"):
+            self.assertEqual(self.now.harness.recorded("r1", kind), {})
+            self.assertTrue(self.now.harness.recorded("r1", f"rehearsal-{kind}"))
+        self.assertEqual((listed["complete"], self.now.query("r1")["rehearsal"]), (False, True))
+        self.assertEqual(self.start(self.now, rehearse=False)["status"], "CONFLICT")
 
     def test_other_work_goes_on_while_waiting(self):
         """等确认时其他任务都已派发、出图、进清单。清单不会因为没有确认而缺失。"""
         listed = self.begin()
         self.assertEqual((listed["status"], len(listed["list"]), self.drawn()), ("OK", 2, 2))
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((self.received(OLD), self.received(NEW), self.drawn()), (0, 0, 2))
 
     def test_stale_grounds_are_marked_after_dispatch(self):
         """派发之后，图重出过：结果保留并照常参评，清单写明依据变了。"""
         self.begin()
         self.agree()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertFalse(self.now.deliver("r1", stand_in=True)["reassigned"][0]["stale"])
         self.pictures = {"罩在毛衣外面 & 上一张图有问题": [str(self.shelf / "roles-contrast.png")], **self.pictures}
         self.facts = {**self.facts, "roles-contrast": self.facts["roles-full"]}
@@ -142,13 +183,32 @@ class ReassignTest(FeedbackCase):
         self.begin()
         self.agree()
         submit, self.now.harness.submit = self.now.harness.submit, lambda *given: {"status": "LIMIT", "reason": "占满"}
-        self.assertEqual(self.now.resume("r1", stand_in=True)["refused"][0]["reason"], "占满")
+        self.assertEqual(self.now.resume("r1")["refused"][0]["reason"], "占满")
         self.now.harness.submit = submit
         self.assertTrue(self.tasks()["o3"].startswith(NEW))
         question = self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["confirmation"]
-        self.now.confirm("r1", question, "skipped", stand_in=True)
-        self.now.resume("r1", stand_in=True)
+        self.now.confirm("r1", question, "skipped")
+        self.now.resume("r1")
         self.assertEqual((self.received(OLD), self.received(NEW), self.tasks()["o3"].startswith(OLD)), (1, 0, True))
+
+    def test_a_withdrawn_replacement_can_come_back(self):
+        """登记后用户改口又改回来：撤回一次，再登记一次，最后只派发替代任务。每次都查得到。"""
+        self.begin()
+        self.agree()
+        submit, self.now.harness.submit = self.now.harness.submit, lambda *given: {"status": "LIMIT", "reason": "占满"}
+        self.now.resume("r1")
+        question = self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["confirmation"]
+        self.now.resume("r1")
+        for answer, name in (("rejected", OLD), ("confirmed", NEW)):
+            self.now.confirm("r1", question, answer)
+            self.now.resume("r1")
+            self.assertTrue(self.tasks()["o3"].startswith(name))
+        self.now.harness.submit = submit
+        self.now.resume("r1")
+        self.assertEqual((self.received(OLD), self.received(NEW), self.now.query("r1")["complete"]), (0, 1, True))
+        with self.now.harness.store.read() as db:
+            seen = [row["kind"] for row in db.execute("SELECT kind FROM events WHERE body LIKE '%\"assignment\"%' ORDER BY seq")]
+        self.assertEqual(seen, ["recorded", "revised", "revised"], "重复执行不多记")
 
     def test_a_default_that_blocks_the_need_is_opened_for_the_spare_chance(self):
         """两项结果不同，但都沿用同一个默认前提。主责看过原件认定它挡住了缺口，用户确认后换成放开它的任务。"""
@@ -170,34 +230,21 @@ class ReassignTest(FeedbackCase):
         self.lead = lead
         self.begin(ask=lead)
         self.agree()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         basis = self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]
         self.assertEqual((basis["ground"], basis["limit"], basis["effect"]), ("limit", "waist", None))
         text = next(text for _, text in self.texts() if "本次任务：放开腰线" in text)
         self.assertIn("本任务开放：不再要求“默认突出腰线”", text)
         self.assertNotIn("沿用默认前提", text)
 
-    def test_formal_agreement_replaces_a_rehearsed_one(self):
-        """演练登记的替换还没派发，用户本人又正式同意：登记改为正式的依据。"""
-        self.begin()
-        self.agree()
-        submit, self.now.harness.submit = self.now.harness.submit, lambda *given: {"status": "LIMIT", "reason": "占满"}
-        self.now.resume("r1", stand_in=True)
-        self.now.confirm("r1", self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["confirmation"], "confirmed")
-        self.now.harness.submit = submit
-        self.now.resume("r1")
-        self.assertFalse(self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["rehearsed"])
-        self.assertEqual((self.received(NEW), self.now.query("r1")["feedback"]["assigned"]["stale"]), (1, False))
-
     def test_what_feedback_cannot_work_with_is_refused_first(self):
         studio = self.studio()
         plain = {key: value for key, value in self.matrix.items() if key != "views"}
         plain["relations"] = [{key: value for key, value in item.items() if key != "views"} for item in self.matrix["relations"]]
         self.assertEqual(studio.run("a", self.commission, plain, self.grant, paths=self.paths)["status"], "UNSUPPORTED")
-        for name, value, words in (("wait_s", 86400, "短于授权"), ("wait_s", None, "wait_s"), ("wanted", [], "wanted")):
-            given = {**self.commission, name: value}
-            found = studio.run(f"b{name}{value}", given, self.matrix, self.grant, paths=self.paths)
-            self.assertEqual((found["status"], words in found["reasons"][0]), ("INVALID_INPUT", True), found)
+        found = studio.run("b", {**self.commission, "wanted": []}, self.matrix, self.grant, paths=self.paths)
+        self.assertEqual(found["status"], "INVALID_INPUT")
+        self.assertIn("缺 wanted：请写明需要哪类作用，每条写 relation 和 effect。可用的关系：layer_boundary、cuff_exposure", found["reasons"][0])
         self.assertEqual(self.texts(), [])
 
 

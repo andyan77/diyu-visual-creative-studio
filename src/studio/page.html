@@ -220,10 +220,8 @@ function choice(item, labels) {
 function reassign() {
   const found = data.feedback;
   if (!found || found.sent) return null;
-  const until = found.until && new Date(found.until * 1000).toLocaleString("zh-CN", {dateStyle: "short", timeStyle: "short"});
   if (found.offers.length) return found.offers.map(item => choice(item, ["确实如此，同意改派", "不是，按原计划", "跳过，按原计划"]));
-  const why = found.waiting.length ? `还在等：${found.waiting.join("；")}` : found.reasons.length ? `结论：${found.reasons.join("；")}` : "已同意改派，继续运行后派发";
-  return h("p", {class: "soft"}, `${found.name} 留作反馈改派。${why}。${until && found.waiting.length ? `最晚等到 ${until}，之后按原计划执行。` : ""}`);
+  return h("p", {class: "soft"}, found.next);
 }
 function group(item) {
   const cards = item.shown.map(id => [id, data.cards[id].placements.find(place => place.direction === item.direction)]);

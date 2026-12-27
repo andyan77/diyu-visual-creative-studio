@@ -11,6 +11,8 @@ from harness.images import inspect
 
 OPPORTUNITIES = 4
 MAX_CANDIDATES = 12
+# 反馈改派最多等多久。够一个人看完图再决定，又不至于忘了确认就拖过一天。
+WAIT_S = 4 * 3600
 
 
 def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
@@ -39,7 +41,7 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         seed=commission.seed,
         images=commission.images,
         wanted=commission.wanted,
-        wait_s=commission.wait_s,
+        wait_s=commission.wait_s if commission.mode == "PREPLAN" else default(commission.wait_s, WAIT_S),
     )
 
 

@@ -79,7 +79,7 @@ class DiscoveryTest(FeedbackCase):
         self.begin()
         self.assertEqual(self.received(ASK), 1)
         self.agree()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         rows = self.now.query("r1")["plan"]["rows"]
         self.assertEqual((len(rows), sum(row["direction"] == OPEN for row in rows), self.received("借用幕布垂落的机制")), (4, 1, 1))
 

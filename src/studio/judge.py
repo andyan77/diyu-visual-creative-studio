@@ -21,10 +21,10 @@ NEW = {
 
 
 class ModelJudge:
-    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。"""
+    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。reserved 是要留给还没派发的机会的调用次数。"""
 
-    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures):
-        self.harness, self.run_id, self.spec = harness, run_id, spec
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, reserved: int = 0):
+        self.harness, self.run_id, self.spec, self.reserved = harness, run_id, spec, reserved
         self.candidates = {item.id: item for item in candidates}
         self.relations = {item.id: item for item in matrix.relations if item.effects}
         used = {view for item in self.relations.values() for view in item.views}
@@ -72,6 +72,8 @@ class ModelJudge:
 
     def _send(self, question: Question, parts: dict, images: list, fields: tuple[str, ...], again) -> tuple[dict, dict | None]:
         grant = parse(Grant, self.harness.recorded(self.run_id, "input")["grant"])
+        if self.reserved and (short := self.harness.barred(self.run_id, {"calls": 1 + self.reserved})):
+            raise Refused("LIMIT", f"看图判断没有发出，要先给还没派发的机会留够次数：{short}")
         done = self.harness.submit(ExecutionTask(
             schema="execution-task/1", run_id=self.run_id, project=self.spec.project, operator=self.harness.operator,
             grant_id=grant.id, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),

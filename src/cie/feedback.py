@@ -170,7 +170,7 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
         if not same:
             reasons.append(f"还缺 {where}，但没有两项不同任务在 {want.relation} 上确证同向")
         for item in same:
-            if task := _pick(spec, plan, spare, resources, plan.tasks, want):
+            if task := _pick(rules, plan, spare, resources, plan.tasks, want):
                 yield Ground("converged", want, item.tasks, item.candidates, item.effect, None, task)
             else:
                 reasons.append(f"没有预先提供、能补 {where} 又放得下的替代任务")
@@ -183,7 +183,7 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
             if len(tasks) < 2 or firm(spec, default):
                 continue
             opened = propose(spec, rules, Answers(None, ()), plan.direction_order, opened=key).tasks
-            if task := _pick(spec, plan, spare, resources, [task for task in opened if task.opens == key], want):
+            if task := _pick(rules, plan, spare, resources, [task for task in opened if task.opens == key], want):
                 yield Ground("limit", want, tasks, tuple(kept), None, key, task)
 
 
@@ -191,14 +191,15 @@ def _seen(item: Feature, relation: str) -> bool:
     return item.traits[relation].level == "confirmed" and item.traits[relation].effect not in (UNKNOWN, ABSENT)
 
 
-def _pick(spec, plan: TaskPlan, spare: TaskSpec, resources, pool, want: Want) -> TaskSpec | None:
-    """从没有用过、适合补缺口、又放得下的任务里，按整批比较选一项。其余行不动。"""
+def _pick(rules: CanonicalMatrix, plan: TaskPlan, spare: TaskSpec, resources, pool, want: Want) -> TaskSpec | None:
+    """从没有用过、适合补缺口、又放得下的任务里，按整批比较选一项。其余行不动，份数、资源和要出的图都不超过原任务。"""
     known, used = {task.id: task for task in plan.tasks}, {row.task_id for row in plan.rows}
     others = tuple(known[row.task_id] for row in plan.rows if row.task_id != spare.id)
-    room = spec.max_outputs - sum(task.outputs for task in others)
+    pictures = len(rules.needed(spare)) * spare.outputs
+    room = {name: min(amount, resources.get(name, 0)) for name, amount in need(spare).items()}
     fit = sorted((
-        task for task in pool if task.id not in used and task.direction != OPEN and aims(task, want) and task.outputs <= room
-        and all(amount <= resources.get(name, 0) for name, amount in need(task).items())
+        task for task in pool if task.id not in used and task.direction != OPEN and aims(task, want)
+        and len(rules.needed(task)) * task.outputs <= pictures and all(amount <= room.get(name, 0) for name, amount in need(task).items())
     ), key=by_row)
     rows = tuple(task for task in others if task.direction != OPEN)
     left = [(*rows, task) for task in fit]

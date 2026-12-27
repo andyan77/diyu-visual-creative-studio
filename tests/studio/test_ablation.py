@@ -33,7 +33,7 @@ class AblationTest(FeedbackCase):
         self.propose("confirmed")
         self.assertEqual((self.outcome(), self.drawn()), ((["run"], 0), 2), "组织清单不触发出图")
         before = self.now.query("r1")["balance"]
-        done = self.now.resume("r1", stand_in=True)
+        done = self.now.resume("r1")
         self.assertEqual({key: before[key] - done["balance"][key] for key in before}, {"calls": 1, "images": 1})
         text = next(text for _, text in self.texts() if PROBE["change"] in text)
         self.assertNotIn(LENGTH, text)
@@ -44,26 +44,29 @@ class AblationTest(FeedbackCase):
         self.assertEqual(self.outcome(), (["told"], 1))
         self.assertEqual(len(self.now.deliver("r1", stand_in=True)["list"]), 2, "对照图不是新方案")
         self.agree()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((self.received(NEW), self.drawn()), (1, 4))
 
     def test_still_unknown_follows_the_plan(self):
         self.propose("unknown")
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual(self.outcome(), (["unknown"], 0))
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((self.received(OLD), self.received(NEW)), (1, 0))
         self.assertEqual(sum(PROBE["change"] in text for _, text in self.texts()), 1, "同一次对照只做一次")
 
     def test_no_room_or_permission_means_unknown_without_spending(self):
-        for name, change in (("没有额度", {"limits": {"calls": 40, "images": 2}}), ("没有许可", {"uses": ["ideation", "preview", "review"]})):
+        for name, change in (
+            ("没有额度", {"limits": {"calls": 40, "images": 2}}), ("只剩留给那个机会的图", {"limits": {"calls": 40, "images": 3}}),
+            ("只剩留给那个机会的次数", {"limits": {"calls": 6, "images": 8}}), ("没有许可", {"uses": ["ideation", "preview", "review"]})):
             with self.subTest(name):
                 self.setUp()
                 self.grant.update(change)
                 self.propose()
                 self.assertEqual(self.outcome(), (["unknown"], 0))
-                self.now.resume("r1", stand_in=True)
+                self.now.resume("r1")
                 self.assertEqual((sum(PROBE["change"] in text for _, text in self.texts()), self.received(OLD)), (0, 1))
+                self.assertEqual(self.now.query("r1")["complete"], name != "没有额度", "留下的机会照样有图")
 
     def test_needless_once_the_answer_no_longer_matters(self):
         """提出对照之后，缺口已由更正后的判断补上：不出图，按原计划继续。"""
@@ -71,7 +74,7 @@ class AblationTest(FeedbackCase):
         self.assertEqual(self.outcome()[0], ["run"])
         self.correct(LENGTH, effects={"layer_boundary": "hem_line", "cuff_exposure": "even"})
         self.assertEqual(self.outcome(), (["needless"], 0))
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.assertEqual((sum(PROBE["change"] in text for _, text in self.texts()), self.received(OLD)), (0, 1))
 
     def test_a_contrast_with_no_picture_or_no_answer(self):
@@ -81,9 +84,9 @@ class AblationTest(FeedbackCase):
                 self.setUp()
                 self.propose()
                 self.now = self.studio({PROBE["change"]: fault})
-                self.now.resume("r1", stand_in=True)
+                self.now.resume("r1")
                 self.assertEqual(self.outcome(), ([outcome], 0))
-                self.now.resume("r1", stand_in=True)
+                self.now.resume("r1")
                 self.assertEqual((sum(PROBE["change"] in text for _, text in self.texts()), self.received(NEW)), (1, 0))
 
 

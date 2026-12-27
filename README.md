@@ -164,39 +164,39 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **开放发现**　必保任务之外还有余量时，默认从原有机会里留一次，请专家到矩阵已列的关系之外找新切入点。总次数不变，所以定向任务会少一项。不想要就在委托里写 `discovery: 0`，想多留就写次数。专业方可以在矩阵的 `discovery` 里声明具体做法，没有声明就不指定做法。主责核过确是新关系的，清单里单列一个“已列关系之外的新发现”方向，按同样的规则择优。没有新发现也正常。矩阵不会因此改动。
 
-**反馈改派**　委托写 `mode: FEEDBACK_REASSIGN`，再写明 `wanted`（需要哪些作用、各要几个合格的）和 `wait_s`（最多等多少秒）。先派发其余任务，留下最多一项。只有下面几条同时成立才换：
+**反馈改派**　委托写 `mode: FEEDBACK_REASSIGN`，再写明 `wanted`（需要哪些作用、各要几个合格的）。`wait_s` 是最多等多少秒，不写按 4 小时，授权先到期的会提前截止。先派发其余任务，留下最多一项。只有下面几条同时成立才换：
 
 1. 两项不同任务看图确证是同一类作用，或它们共同沿用的非必要前提挡住了缺口。
 2. `wanted` 里还有缺，矩阵也预先提供了适合补它的操作（在操作的 `fills` 写明），余量够用。
 3. 主责核对过，你在选稿网页上看图确认过。模型不能代替这两步。
 
-确定有一条不成立，就按原计划派发。还在等判断或等你确认时先留着，等到 `wait_s` 仍没有结果，也按原计划派发。其他任务和清单不受影响。换过的机会在 `plan.rows` 里用 `replaces` 写明原来的任务，依据用 `query --record assignment/b1/o3` 查看。派发之后依据变了，结果照常保留，清单会写明。
+确定有一条不成立，就按原计划派发。还在等判断或等你确认时先留着，到截止仍没有结果，也按原计划派发。`feedback.next` 写明在等什么、最晚到什么时候。其他任务和清单不受影响。换过的机会在 `plan.rows` 里用 `replaces` 写明原来的任务，依据用 `query --record assignment/b1/o3` 查看。派发之后依据变了，结果照常保留，清单会写明。
 
-用示意图走一遍，`DRAWN` 换成仓库外的任一目录。两案的分界都停在腰部，确认后留下的一项换成把分界落到下摆的做法：
+用示意图走一遍，`DRAWN` 换成仓库外的任一目录。两案的分界都停在腰部，确认后留下的一项换成把分界落到下摆的做法。`run --rehearse` 把整次运行定为演练，之后的命令不用再写：
 
 ```bash
 python3 tests/cases/converge/draw.py DRAWN
 ```
 
 ```bash
-PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json run --run demo-6 --commission DRAWN/commission.json --matrix tests/cases/converge/matrix.json --grant tests/cases/converge/grant.json
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json run --run demo-6 --commission DRAWN/commission.json --matrix tests/cases/converge/matrix.json --grant tests/cases/converge/grant.json --rehearse
 ```
 
 ```bash
-PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-6 --reviews tests/cases/converge/reviews.json --rehearse
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio deliver --run demo-6 --reviews tests/cases/converge/reviews.json
 ```
 
 ```bash
-PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio desk --run demo-6 --rehearse
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio desk --run demo-6
 ```
 
 在页面上点“确实如此，同意改派”，关掉网页，再执行：
 
 ```bash
-PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json resume --run demo-6 --rehearse
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/converge/replies.json --pictures DRAWN/pictures.json resume --run demo-6
 ```
 
-再执行一次上面的 `deliver`，得到三案的清单。`run` 在留着一项时返回非零，`complete` 是 `false`，这是正常的。没有后台程序，等到时限后要由你再执行一次 `resume` 才会派发。自己用时去掉各处的 `--rehearse`。
+再执行一次上面的 `deliver`，得到三案的清单。`run` 在留着一项时返回非零，`complete` 是 `false`，这是正常的。没有后台程序，等到时限后要由你再执行一次 `resume` 才会派发。自己用时去掉 `--rehearse`，正式运行只认你本人在网页上的确认，不收演练的。演练运行的实际用量照常计入授权和项目的图片累计。
 
 **按需消融**　主责核对时如果现有的图分不清，可以答 `unknown`，并在 `probe` 写明在哪一版、哪个视图上只改哪一处。下一次 `resume` 照现在的图改画一张对照图，主责看过再答。每条依据只做一次，占原来的图片额度，授权的用途须含 `probe`。没有许可、额度不够或没有得到图，都按“仍未知”处理，不改派。
 

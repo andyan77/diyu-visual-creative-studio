@@ -37,13 +37,16 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
     }
 
 
+def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
+    """这项任务的一份方案要出哪几个视图的选稿图。"""
+    needed = {view for item in matrix.relations if task.direction == OPEN or item.id in (task.relation, *task.links) for view in item.views}
+    return [view for view in matrix.views if view.id in needed]
+
+
 def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, list[str]]:
     """来源 → 必须原样送达的句子。"""
     defaults = {item.id: item.text for item in matrix.shared_defaults}
-    observe, needed = {item.id: item.observe for item in matrix.relations}, set()
-    for item in matrix.relations:
-        if task.direction == OPEN or item.id in (task.relation, *task.links):
-            needed |= set(item.views)
+    observe = {item.id: item.observe for item in matrix.relations}
     lines = [f"本次任务：{task.text}", f"操作：{OPERATORS[task.operator]}", f"作用范围：{task.scope}"]
     lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
     lines += [f"沿用默认前提：{defaults[name]}" for name in task.keeps]
@@ -55,7 +58,7 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
         lines.append("没有找到新关系也可以，照常交一份完整方案，在 key_relations 写明它靠的是哪项已列关系")
     lines.append(f"差别在这里观察：{task.observe}")
     # 不先说明，方案里写的取景会与选稿图对不上。
-    lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in matrix.views if view.id in needed]
+    lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
     return {
         **given(spec), f"task:{task.id}": lines,
         "returns": ["返回一个 JSON 列表，每项写明 proposal（怎么做）、key_relations（靠什么关系成立）、"

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import functools
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
@@ -20,7 +21,7 @@ from contracts.review import (
 from contracts.search import Commission, Judgment, Matrix, PlanResult, SearchSpec, TaskPlan
 from harness import Harness, Refused
 from studio import review
-from studio.express import FIELDS, ISSUE, contrast, express, picture, segments, statements
+from studio.express import FIELDS, ISSUE, contrast, express, picture, segments, statements, views_of
 from studio.intake import freeze
 from studio.judge import ModelJudge
 from studio.receive import Receiver, cea_id, dossier
@@ -70,7 +71,7 @@ class Weighing:
     kinds: dict
     sent: bool
     assigned: dict | None
-    until: float | None
+    until: float
 
     def stale(self, change) -> bool:
         """登记过的替换，按现在的依据已经不成立。"""
@@ -90,21 +91,21 @@ class Studio:
     def __init__(self, harness: Harness, ask=None, express=express, notices=()):
         self.harness, self.ask, self.express, self.notices = harness, ask, express, notices
 
-    def run(self, run_id: str, commission, matrix, grant, judgments=(), dispatch: bool = True, paths=None) -> dict:
+    def run(self, run_id: str, commission, matrix, grant, judgments=(), dispatch: bool = True, paths=None, rehearse: bool = False) -> dict:
         """从委托和矩阵走到取回结果，矩阵声明了视图的连同必要预览图。相同输入重复执行只会续上，不会重发。
 
         paths 是委托中各图片来源在本机的路径，首次运行时须给出。
+        rehearse 把整次运行定为演练：之后的确认和选定都是替代数据，也只有这样的运行才能用替代的确认改派。它照常计入授权和项目的用量。
         """
         def work():
             asked, rules = parse(Commission, commission), parse(Matrix, matrix)
             if asked.project != self.harness.project:
                 raise Refused("DENIED", "委托不属于当前项目")
             inputs = {"commission": asked, "matrix": rules, "spec": self._frozen(run_id) or freeze(asked, rules), "grant": parse(Grant, grant)}
-            if asked.mode != "PREPLAN":
-                if not rules.views:
-                    raise Refused("UNSUPPORTED", "反馈改派要用户看图确认，这份矩阵没有声明视图，没有图可看")
-                if (asked.wait_s or 0) >= inputs["grant"].valid_s:
-                    raise ContractError("wait_s 须短于授权的有效期，否则等到时已不能派发")
+            if rehearse:
+                inputs["rehearsal"] = True
+            if asked.mode != "PREPLAN" and not rules.views:
+                raise Refused("UNSUPPORTED", "反馈改派要用户看图确认，这份矩阵没有声明视图，没有图可看")
             answers = parse(tuple[Judgment, ...], judgments, "判断")
             with self.harness.lead(run_id, inputs["grant"].request_timeout_s):
                 self.harness.open_run(run_id, "search", grant, inputs)
@@ -116,7 +117,7 @@ class Studio:
         """从已取回的方案走到候选清单，不触发任何生成。缺主责判断时返回要问的问题。
 
         判断可以更正，更正后重新组织，旧判断和旧清单都保留。judge 为真时，缺的判断交给执行端的模型作，会消耗授权里的调用次数。
-        stand_in 为真时按演练中的确认和选定组织，不读也不改用户的正式决定。
+        stand_in 为真时按演练中的确认和选定组织，不读也不改用户的正式决定。演练运行总是如此。
         """
         def work():
             wanted = parse(DeliveryPolicy, {} if policy is None else policy)
@@ -124,7 +125,7 @@ class Studio:
             supplied = [
                 *given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings, *given.findings]
             with self.harness.lead(run_id):
-                return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in)
+                return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in or self.rehearsal(run_id))
         return self._guard(run_id, work)
 
     def query(self, run_id: str, request_id: str | None = None, record: str | None = None) -> dict:
@@ -134,16 +135,15 @@ class Studio:
             return self._guard(run_id, lambda: accepted(self.harness.query(run_id, request_id)))
         return self._guard(run_id, lambda: self._report(run_id, []))
 
-    def resume(self, run_id: str, request_id: str | None = None, decision=None, stand_in: bool = False) -> dict:
+    def resume(self, run_id: str, request_id: str | None = None, decision=None) -> dict:
         """只凭运行 ID 恢复：先对账和安全重试，再提交计划中尚未提交的行。
 
         反馈模式下，留下的机会也由它处理：依据齐全就换任务再派发，已有结论或等到时限就按原计划派发。
-        stand_in 为真时采用演练中的看图确认，换了任务会标明依据是替代数据。
         """
         def work():
             with self.harness.lead(run_id):
                 refused = accepted(self.harness.resume(run_id, request_id, decision)).get("refused", [])
-                return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused, stand_in)
+                return self._report(run_id, refused) if request_id else self._advance(run_id, (), True, refused)
         return self._guard(run_id, work)
 
     def redo(self, run_id: str, request_id: str, reason: str, issue: str | None = None, candidate: str | None = None) -> dict:
@@ -187,13 +187,17 @@ class Studio:
         """收下用户对一组合并或一次改派的看图决定。只应由用户本人的操作触发，演练时须写明 stand_in。
 
         同意改派之后，由 resume 换任务并派发。派发之前改口的，照改口后的执行。
+        改派会花掉真实的机会，所以正式运行不收演练的改派确认。
         """
         def work():
+            rehearsal = self.rehearsal(run_id)
             asked = self.harness.recorded(run_id, "question").get(question_id)
             if not asked or asked["kind"] not in ("merge", "reassign"):
                 raise Refused("NOT_FOUND", f"没有等用户确认的问题 {question_id}")
-            given = parse(Confirmation, {"question_id": question_id, "answer": answer, "by": self.harness.operator, "stand_in": stand_in})
-            self.harness.record(run_id, mode(asked["kind"], stand_in), question_id, given, revise=True)
+            given = parse(Confirmation, {"question_id": question_id, "answer": answer, "by": self.harness.operator, "stand_in": stand_in or rehearsal})
+            if asked["kind"] == "reassign" and given.stand_in and not rehearsal:
+                raise Refused("DENIED", "这是正式运行，不能用演练的确认改派。要演练请另开一次运行，执行 run 时加 --rehearse")
+            self.harness.record(run_id, mode(asked["kind"], given.stand_in), question_id, given, revise=True)
             return {"status": "OK", "run_id": run_id, "confirmation": dump(given)}
         return self._guard(run_id, work)
 
@@ -203,7 +207,8 @@ class Studio:
         选定不等于批准制作。
         """
         def work():
-            content = self.deliveries(run_id, stand_in).get(delivery)
+            rehearsed = stand_in or self.rehearsal(run_id)
+            content = self.deliveries(run_id, rehearsed).get(delivery)
             item = content and next((i for i in (*content["list"], *content["not_listed"]) if i["id"] == candidate), None)
             if not item or "cea" not in item:
                 raise Refused("NOT_FOUND", f"清单 {delivery} 里没有可选的 {candidate}")
@@ -214,9 +219,9 @@ class Studio:
                 problems.append("没有合格判断")
             if chosen and problems:
                 raise Refused("CONFLICT", f"{candidate} 现在不能选定：{'；'.join(problems)}")
-            found = Choice(candidate, delivery, item["cea"], item["images"], chosen, self.harness.operator, stand_in)
-            self.harness.record(run_id, mode("choice", stand_in), candidate, found, revise=True)
-            return {"status": "OK", "run_id": run_id, "choices": self.choices(run_id, stand_in)}
+            found = Choice(candidate, delivery, item["cea"], item["images"], chosen, self.harness.operator, rehearsed)
+            self.harness.record(run_id, mode("choice", rehearsed), candidate, found, revise=True)
+            return {"status": "OK", "run_id": run_id, "choices": self.choices(run_id, rehearsed)}
         return self._guard(run_id, work)
 
     def choices(self, run_id: str, stand_in: bool = False, current: dict | None = None) -> list[dict]:
@@ -230,6 +235,10 @@ class Studio:
         """看过的清单。演练时也能打开正式的，正式的只有正式的。"""
         found = self.harness.recorded(run_id, "delivery")
         return {**found, **self.harness.recorded(run_id, mode("delivery", True))} if stand_in else found
+
+    def rehearsal(self, run_id: str) -> bool:
+        """这次运行开始时就定为演练。"""
+        return "rehearsal" in self.harness.recorded(run_id, "input")
 
     # ---- 循环内部 ----
 
@@ -249,7 +258,7 @@ class Studio:
         except ContractError as error:
             return {"status": "INVALID_INPUT", "run_id": run_id, "reasons": [str(error)]}
 
-    def _advance(self, run_id: str, judgments, dispatch: bool, refused=(), stand_in: bool = False) -> dict:
+    def _advance(self, run_id: str, judgments, dispatch: bool, refused=()) -> dict:
         if not self.harness.recorded(run_id, "plan"):
             result = self._plan(run_id, by_question(judgments))
             if result.status != "OK":
@@ -261,8 +270,8 @@ class Studio:
                 raise Refused("CONFLICT", "计划已封存，不同的判断须另开运行")
         if not dispatch:
             return self._report(run_id, refused)
-        kept, trouble = self._settle(run_id, stand_in)
-        return self._report(run_id, [*refused, *trouble, *self._dispatch(run_id, kept), *self._draw(run_id)], stand_in)
+        kept, trouble = self._settle(run_id)
+        return self._report(run_id, [*refused, *trouble, *self._dispatch(run_id, kept), *self._draw(run_id)])
 
     def _plan(self, run_id: str, supplied: dict[str, Judgment]) -> PlanResult:
         inputs = self.harness.recorded(run_id, "input")
@@ -331,7 +340,7 @@ class Studio:
         pool = accepted(self.harness.candidates(run_id))
         candidates = parse(tuple[CandidateVersion, ...], pool["candidates"], "候选")
         places = self._places(run_id, matrix, candidates)
-        model = ModelJudge(self.harness, run_id, spec, matrix, plan.tasks, candidates, places.usable()) if judge else None
+        model = ModelJudge(self.harness, run_id, spec, matrix, plan.tasks, candidates, places.usable(), self._reserved(run_id).get("calls", 0)) if judge else None
 
         def observe(answers):
             return self._observe(spec, matrix, plan, candidates, places, answers)
@@ -376,7 +385,7 @@ class Studio:
             if cea := ceas.get(item.id):
                 self.harness.record(run_id, "cea", cea_id(cea), cea)
                 view |= {"images": {found["view"]: found["ref"] for found in cea["images"]}, "cea": cea_id(cea)}
-        feedback, checked, changed = self._feedback(run_id, stand_in, supplied)
+        feedback, checked, changed = self._feedback(run_id, supplied)
         common = {
             "coverage": dump(found.coverage), "cells": dump(found.cells), "convergence": dump(found.convergence),
             "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"],
@@ -415,7 +424,7 @@ class Studio:
 
     # ---- 反馈改派 ----
 
-    def _weigh(self, run_id: str, stand_in: bool) -> Weighing | None:
+    def _weigh(self, run_id: str) -> Weighing | None:
         """预先规划模式返回 None。"""
         spec, matrix, plan, _ = self._saved(run_id)
         if plan.mode == "PREPLAN":
@@ -426,8 +435,8 @@ class Studio:
         assigned = self.harness.recorded(run_id, "assignment").get(place)
         left = {name: max(amount, 0) for name, amount in view["balance"].items()}
         if sent and assigned and assigned["task"]:
-            # 已经派发的，按当初的余量和当初采用的确认重算，看依据还在不在。
-            left, stand_in = assigned["basis"]["resources"], assigned["basis"]["rehearsed"]
+            # 已经派发的，按当初的余量重算，看依据还在不在。
+            left = assigned["basis"]["resources"]
         seen, _, _ = self._look(run_id)
         progress = review.progress(plan, accepted(self.harness.candidates(run_id)), lambda task, slot: None)
         followed = review.follow(plan, matrix, progress, seen.features, seen.verdicts, seen.gaps)
@@ -438,31 +447,35 @@ class Studio:
         def compute(answers) -> ReassignResult:
             return cie.reassign(
                 spec, matrix, sealed, followed.state, left, pick(answers, Finding), pick(answers, Confirmation), probes)
-        started = view["started_at"]
+        begun = self.harness.clock() if view["started_at"] is None else view["started_at"]
+        # 留下的任务还要构思和出图两步，授权到期前得给它们留出时间，否则等到最后反而派发不了。
+        last = view["expires_at"] - 2 * self.harness.recorded(run_id, "input")["grant"]["request_timeout_s"]
         return Weighing(
-            place, compute, {"finding": Finding, mode("reassign", stand_in): Confirmation}, sent, assigned,
-            None if started is None else started + spec.wait_s)
+            place, compute, {"finding": Finding, mode("reassign", self.rehearsal(run_id)): Confirmation}, sent, assigned,
+            min(begun + spec.wait_s, last))
 
-    def _settle(self, run_id: str, stand_in: bool) -> tuple[set[str], list[dict]]:
+    def _settle(self, run_id: str) -> tuple[set[str], list[dict]]:
         """处理留下的机会：依据齐全就登记替换，依据没了就换回原来的任务，还在等就先留着。
 
         返回这次仍要留着的机会，和没有被受理的项。登记替换和登记请求由 Harness 在事务里排定，这里不必另防并发。
         """
-        found = self._weigh(run_id, stand_in)
+        found = self._weigh(run_id)
         if not found or not found.place or found.sent:
             return set(), []
         result = self._ask(run_id, found, {})
-        late, refused = found.until is not None and self.harness.clock() >= found.until, []
+        late, refused = self.harness.clock() >= found.until, []
         for step in result.ablations:
             if step.outcome == "run" and not late:
                 refused += self._contrast(run_id, step)
         change = result.change
         basis = change and {
             **{name: value for name, value in dump(change).items() if name != "task"},
-            "rehearsed": stand_in, "resources": {name: max(amount, 0) for name, amount in self.harness.balance(run_id).items()}}
+            "resources": {name: max(amount, 0) for name, amount in self.harness.balance(run_id).items()}}
         old = found.assigned["basis"] if found.assigned and found.assigned["task"] else None
-        if not (old and basis and {**old, "resources": None} == {**basis, "resources": None}):
-            done = self.harness.assign(run_id, found.place, change and change.task, basis)
+        same = old and basis and {**old, "resources": None} == {**basis, "resources": None}
+        # 依据变了先撤回旧的，再登记新的。在两步之间中断，就是原来的任务，下次照样重算。
+        for task, why in () if same else (*([(None, None)] if old else []), *([(change.task, basis)] if change else [])):
+            done = self.harness.assign(run_id, found.place, task, why)
             if done["status"] != "OK":
                 return {found.place}, [*refused, {"position": found.place, "status": done["status"], "reason": done["reason"]}]
         return ({found.place} if result.waiting and not change and not late else set()), refused
@@ -476,12 +489,12 @@ class Studio:
             self.harness.record(run_id, "question", offer.id, offer)
         return result
 
-    def _feedback(self, run_id: str, stand_in: bool, supplied: dict | None) -> tuple[dict | None, tuple, list[dict]]:
+    def _feedback(self, run_id: str, supplied: dict | None) -> tuple[dict | None, tuple, list[dict]]:
         """留下的机会现在是什么情况，用到了哪些回答，以及换过的任务。
 
         supplied 为 None 时只查看，不登记问题。已经派发的也不再提问，只看当初的依据还在不在。
         """
-        found = self._weigh(run_id, stand_in)
+        found = self._weigh(run_id)
         if not found:
             return None, (), []
         if supplied is None or found.sent:
@@ -497,12 +510,39 @@ class Studio:
                 "task_id": task["id"], "text": task["text"], "sent": found.sent, "stale": stale})
         open_ = not found.sent
         return {
-            "opportunity": found.place, "sent": found.sent, "until": found.until, "assigned": changed[0] if changed else None,
+            "opportunity": found.place, "sent": found.sent, "until": found.until if open_ else None, "next": self._next(found, result),
+            "assigned": changed[0] if changed else None,
             "waiting": list(result.waiting) if open_ else [], "reasons": list(result.reasons) if open_ else [],
             "needs": self._needs(result) if open_ else [],
             "offers": [{"question_id": q.id, "text": q.text, "members": list(result.members), "relation": result.relation} for q in result.offers] if open_ else [],
             "ablations": dump(result.ablations),
         }, result.used, changed
+
+    def _reserved(self, run_id: str) -> dict[str, int]:
+        """留下的机会还没派发时，它构思和出图还要用多少。对照图和模型判断要先给它留够。替代任务不会比原任务多。"""
+        _, matrix, plan, _ = self._saved(run_id)
+        place = next(iter(plan.held), None)
+        if not place or any(item["position"].startswith(f"{place}/") for item in self.harness.query(run_id)["positions"]):
+            return {}
+        row = next(item for item in plan.rows if f"{item.batch}/{item.opportunity}" == place)
+        task = next(item for item in plan.tasks if item.id == (row.replaces or row.task_id))
+        pictures = task.outputs * len(views_of(matrix, task))
+        return {**task.cost, "calls": task.outputs + pictures, "images": task.cost.get("images", 0) + pictures}
+
+    @staticmethod
+    def _next(found: Weighing, result: ReassignResult) -> str:
+        """用一句话说明留下的机会接下来怎样。没有后台进程，不执行 resume 就不会派发。"""
+        if not found.place:
+            return f"这次运行不会改派，全部任务照常派发：{'；'.join(result.reasons)}"
+        name = f"机会 {found.place.rpartition('/')[2].lstrip('o')}"
+        if found.sent:
+            return f"{name} 已经派发，" + ("执行的是改派后的任务" if found.assigned and found.assigned["task"] else "执行的是原计划的任务")
+        if result.change:
+            return f"{name} 的改派依据已经齐全，执行 resume 就会换任务并派发"
+        if not result.waiting:
+            return f"{name} 不改派：{'；'.join(result.reasons)}。执行 resume 就会按原计划派发"
+        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(found.until))
+        return f"{name} 留着没有派发：{'；'.join(result.waiting)}。最晚等到 {until}，到时须执行 resume 才会按原计划派发，不会自动执行"
 
     def _contrasts(self, run_id: str, positions) -> tuple[ProbeResult, ...]:
         """各次对照目前的结果。现在出不了图的，记为没有得到，不一直等。"""
@@ -519,7 +559,9 @@ class Studio:
             else:
                 state = {"state": "none", "note": last["note"] or f"对照图的结果是 {last['state']}"}
             found.append(parse(ProbeResult, {"question_id": record["question_id"], "probe": record["probe"], **state}))
-        done, barred = {item.question_id for item in found}, self.harness.barred(run_id, {"images": 1}, "probe")
+        kept = self._reserved(run_id)
+        done, barred = {item.question_id for item in found}, self.harness.barred(run_id, {**kept, **{
+            name: 1 + kept.get(name, 0) for name in ("calls", "images")}}, "probe")
         if barred:
             found += [
                 parse(ProbeResult, {"question_id": key, "probe": item["probe"], "state": "none", "note": barred})
@@ -704,9 +746,9 @@ class Studio:
             for task, answer in zip(tasks, answers) if answer["status"] != "OK"
         ]
 
-    def _report(self, run_id: str, refused: list[dict], stand_in: bool = False) -> dict:
+    def _report(self, run_id: str, refused: list[dict]) -> dict:
         view = accepted(self.harness.query(run_id))
-        report = {"status": "OK", "run_id": run_id, "complete": False, "plan": None}
+        report = {"status": "OK", "run_id": run_id, **({"rehearsal": True} if self.rehearsal(run_id) else {}), "complete": False, "plan": None}
         if "plan/plan" in view["records"]:
             saved = dump(self.harness.current_plan(run_id)[0])
             tasks = {task["id"]: task for task in saved["tasks"]}
@@ -727,7 +769,7 @@ class Studio:
             if self._saved(run_id)[1].views:
                 report["gaps"] = dump(self._look(run_id)[0].gaps)
                 report["complete"] = report["complete"] and not report["gaps"]
-            if feedback := self._feedback(run_id, stand_in, None)[0]:
+            if feedback := self._feedback(run_id, None)[0]:
                 report["feedback"] = feedback
         report["positions"] = [
             {"position": p["position"], "use": p["use"], "state": p["state"], "request_id": p["requests"][-1]["request_id"],

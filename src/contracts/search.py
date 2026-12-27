@@ -57,7 +57,7 @@ class Want:
 class Commission:
     """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。
 
-    反馈改派须写明 wanted 和 wait_s。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
+    反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
     """
 
     schema: Literal["commission/1"]

@@ -58,15 +58,16 @@ class FeedbackPageTest(Browser, FeedbackCase):
         found = self.state()
         offer, = found["feedback"]["offers"]
         self.assertEqual((set(offer["members"]), offer["view"]), ({self.id_of(ROLES), self.id_of(LENGTH)}, "full"))
-        self.assertEqual((found["feedback"]["name"], found["status"], len(found["listed"]), found["offers"]), ("机会 3", "OK", 2, []))
+        self.assertEqual(("机会 3 " in found["feedback"]["next"], found["status"], len(found["listed"]), found["offers"]), (True, "OK", 2, []))
         for name in offer["members"]:
             self.assertEqual(self.get(f"image/{found['cards'][name]['images']['full']}")[0], 200)
         sent = len(self.texts())
         self.assertEqual(self.get("confirm", {"question": offer["question_id"], "answer": "confirmed"})[0], 200)
         after = self.state()["feedback"]
-        self.assertEqual((after["offers"], after["waiting"], after["sent"], len(self.texts())), ([], [], False, sent))
+        self.assertEqual((after["offers"], after["sent"], len(self.texts())), ([], False, sent))
+        self.assertIn("执行 resume 就会换任务并派发", after["next"])
         self.now = self.studio()
-        self.now.resume("r1", stand_in=True)
+        self.now.resume("r1")
         self.now.deliver("r1", stand_in=True)
         self.open()
         done = self.state()
@@ -74,11 +75,23 @@ class FeedbackPageTest(Browser, FeedbackCase):
         self.assertTrue(any("机会 3 按反馈换过任务" in line for line in done["notices"]))
         self.assertNotIn(CUFF, json.dumps(done, ensure_ascii=False))
 
+    def test_a_rehearsal_page_on_a_formal_run_cannot_change_its_task(self):
+        """页面不给改派按钮并说明去哪里确认。绕过页面直接提交也会被拒绝。"""
+        self.rehearse = False
+        self.begin()
+        offer, = self.now.query("r1")["feedback"]["offers"]
+        self.open()
+        shown = self.state()["feedback"]
+        self.assertEqual((shown["offers"], "这是正式运行，改派须在不带 --rehearse 的页面上确认" in shown["next"]), ([], True))
+        code, _, body = self.get("confirm", {"question": offer["question_id"], "answer": "confirmed"})
+        self.assertNotEqual(code, 200, body)
+        self.assertEqual(self.now.query("r1")["feedback"]["offers"], [offer])
+
     def test_waiting_is_explained_and_other_modes_show_nothing(self):
         self.now = self.studio(ask=None)
         self.start(self.now)
         self.open()
-        self.assertIn("等补图或等判断", self.state()["feedback"]["waiting"][0])
+        self.assertRegex(self.state()["feedback"]["next"], "等补图或等判断.*最晚等到 .*不会自动执行")
         self.commission["mode"] = "PREPLAN"
         self.start(self.now, "r2")
         self.open("r2")

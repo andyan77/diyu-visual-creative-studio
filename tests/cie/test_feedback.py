@@ -149,6 +149,17 @@ class ConditionTest(unittest.TestCase):
         found, asked = Board(works).weigh({"乙": {"revised": ("乙改",)}})
         self.assertEqual((found.change, asked), (None, []))
 
+    def test_a_replacement_takes_no_more_than_the_chance_it_replaces(self):
+        """余额再多，替代任务要的份数和资源也不能超过原任务。余额已经不够时也不换。"""
+        board = Board()
+        board.left = {"calls": 0}
+        self.assertIsNone(board.weigh()[0].change)
+        for extra, fits in (({}, True), ({"cost": {"fee": 1}}, False), ({"outputs": 2}, False)):
+            with self.subTest(extra):
+                board = Board(given=rules(fill={**FILL, **extra}), max_outputs=9)
+                board.left = {"calls": 99, "fee": 99}
+                self.assertEqual(board.weigh()[0].change is not None, fits)
+
     def test_the_best_replacement_does_not_depend_on_input_order(self):
         """几项替代都合适时，先选能多覆盖一个方向的，与声明次序无关。"""
         other = {**FILL, "text": "换个对象垂落", "scope": "下装"}

@@ -106,13 +106,13 @@ class CommandLineTest(unittest.TestCase):
         fakes = ["--replies", str(case / "replies.json"), "--pictures", str(shelf / "pictures.json")]
         code, first = self.studio(
             *fakes, "run", "--run", "w1", "--commission", str(shelf / "commission.json"), "--matrix", str(case / "matrix.json"),
-            "--grant", str(case / "grant.json"))
+            "--grant", str(case / "grant.json"), "--rehearse")
         self.assertEqual((code, first["status"], first["complete"], first["balance"]), (1, "OK", False, {"calls": 36, "images": 6}))
-        code, listed = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"), "--rehearse")
+        code, listed = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"))
         self.assertEqual((listed["status"], len(listed["list"]), listed["feedback"]["waiting"]), ("OK", 2, ["等用户看图确认"]))
         offer, = listed["feedback"]["offers"]
         page = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(self.home), "desk", "--run", "w1", "--rehearse"],
+            [sys.executable, "-I", "-B", "-c", START, json.dumps(sys.path), "--home", str(self.home), "desk", "--run", "w1"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             url = page.stderr.readline().rsplit("：", 1)[1].strip()
@@ -121,11 +121,9 @@ class CommandLineTest(unittest.TestCase):
         finally:
             page.send_signal(signal.SIGINT)
             page.communicate(timeout=20)
-        code, held = self.studio(*fakes, "resume", "--run", "w1")
-        self.assertEqual((code, held["balance"]), (1, {"calls": 36, "images": 6}), "正式的一侧还没有人确认")
-        code, done = self.studio(*fakes, "resume", "--run", "w1", "--rehearse")
+        code, done = self.studio(*fakes, "resume", "--run", "w1")
         self.assertEqual((code, done["complete"], done["balance"], "replaces" in done["plan"]["rows"][2]), (0, True, {"calls": 34, "images": 5}, True))
-        code, final = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"), "--rehearse")
+        code, final = self.studio("deliver", "--run", "w1", "--reviews", str(case / "reviews.json"))
         self.assertEqual((code, len(final["list"]), final["reassigned"][0]["stale"]), (0, 3, False))
         self.assertEqual(len(final["unused_answers"]), 1, "只有两案时的那次排序，加进第三案后不再适用")
 
