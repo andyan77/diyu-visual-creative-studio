@@ -26,6 +26,7 @@ FAULTS = {
     "truncate": "执行端只收到前半段全文",
     "lost": "已完成但回执丢失，可按请求号查到",
     "blind": "已受理但回执丢失，查询也没有结果",
+    "dead": "受理后执行中断，没有结果，可按请求号核实已停止",
     "slow": "超过单次时长仍未完成，到时被停止",
     "crash": "受理并完成后进程中断",
 }
@@ -73,8 +74,8 @@ class ControlledExecutor:
     def _load(self, request_id: str) -> dict:
         path = self.folder / f"{request_id}.json"
         if not path.exists():
-            return {"received": [], "receipt": None, "hidden": False, "cancelled": False}
-        return json.loads(path.read_text(encoding="utf-8"))
+            return {"received": [], "receipt": None, "hidden": False, "cancelled": False, "dead": False}
+        return {"dead": False, **json.loads(path.read_text(encoding="utf-8"))}
 
     def _save(self, request_id: str, entry: dict) -> None:
         draft = self.folder / f".{uuid.uuid4().hex}"
@@ -97,9 +98,11 @@ class ControlledExecutor:
                 return Receipt("not_accepted", reason="模拟：执行端未受理")
             text = request.text[: len(request.text) // 2] if fault == "truncate" else request.text
             entry["received"].append(text)
-            entry["hidden"] = fault == "blind"
+            entry["hidden"], entry["dead"] = fault == "blind", fault == "dead"
             with accepting():
                 self._save(request.request_id, entry)
+        if fault == "dead":
+            raise ConnectionError("模拟：执行中断，没有回执")
         if fault == "slow":
             time.sleep(timeout_s + 0.3)
         with self._locked(sending=True):
@@ -137,16 +140,20 @@ class ControlledExecutor:
             return None
         if entry["cancelled"]:
             return Receipt("cancelled", reason="模拟：已取消")
+        if entry["dead"]:
+            return Receipt("stopped", reason="模拟：已核实执行停止")
         if entry["hidden"] or not entry["receipt"]:
             return None
         return parse(Receipt, entry["receipt"])
 
-    def cancel(self, request_id: str) -> bool:
+    def cancel(self, request_id: str) -> Receipt | None:
         with self._locked():
             entry = self._load(request_id)
+            if entry["dead"]:
+                return Receipt("stopped", reason="模拟：已核实执行停止")
             if entry["receipt"] or entry["hidden"]:
-                return False
+                return None
             # 没有收到过的也先记下取消，之后才到达就不收，由发送的一方带回结论。此刻不能说已停止。
             entry["cancelled"] = True
             self._save(request_id, entry)
-            return bool(entry["received"])
+            return Receipt("cancelled", reason="模拟：已取消") if entry["received"] else None

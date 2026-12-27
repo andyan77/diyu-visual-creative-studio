@@ -56,7 +56,7 @@ class Gate:
         return None if self.sent else Receipt("not_accepted")
 
     def cancel(self, request_id):
-        return True
+        return Receipt("cancelled")
 
 
 # 在独立进程中执行到指定时刻后立即退出：before 登记后未发，between 已登记发出但未到达，after 已受理完成。

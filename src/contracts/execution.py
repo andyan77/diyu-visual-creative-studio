@@ -104,9 +104,10 @@ class Receipt:
     """执行端回执。usage 是实际消耗，缺失时按预留上界结算。metered 只计量。
 
     not_accepted 表示确认没有受理，可沿用原身份重试。cancelled 表示已被取消、不计费，该请求号不会再被受理。
+    stopped 表示核实执行已经停止、不会再有新动作，但没有结果，是否计费也不清楚：让出并发，费用按预留上界计。
     """
 
-    outcome: Literal["completed", "failed", "not_accepted", "cancelled"]
+    outcome: Literal["completed", "failed", "not_accepted", "cancelled", "stopped"]
     raw: Verbatim | None = None
     usage: dict[str, int] | None = None
     metered: dict[str, int] | None = None
@@ -136,7 +137,13 @@ class Executor(Protocol):
         """
 
     def lookup(self, request_id: str) -> Receipt | None:
-        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted。查无记录不等于未受理，返回 None。"""
+        """按请求号查结果，不久等。只有能确认未受理才返回 not_accepted，能证明执行已经停止才返回 stopped。
 
-    def cancel(self, request_id: str) -> bool:
-        """立即返回。True 表示确认已停止、不计费，且该请求即使随后才到达也不会被受理。没有该请求的记录时不能返回 True。"""
+        查无记录既不等于未受理，也不等于已停止，返回 None。
+        """
+
+    def cancel(self, request_id: str) -> Receipt | None:
+        """请求停止，不久等。确认已停止、且该请求即使随后才到达也不会被受理时返回回执：不计费的为 cancelled，
+
+        费用不清楚的为 stopped。不能确认、或没有该请求的记录时返回 None。
+        """

@@ -113,9 +113,9 @@ class RecoveryTest(HarnessCase):
         """换了执行端来恢复：不向它查询、取消或发送，原请求保持原状，接回原执行端后照常恢复。"""
         for fault, state in (("blind", "unresolved"), ("lost", "unknown"), ("reject", "not_accepted")):
             with self.subTest(fault):
-                mine = {"run_id": fault, "grant_id": fault}
-                harness = self.attach(faults={"标题": fault})
-                harness.open_run(fault, "standalone", grant(id=fault, reconcile_s=0 if fault == "blind" else 60))
+                mine = {"run_id": fault, "grant_id": fault, "project": fault}
+                harness = self.attach(faults={"标题": fault}, project=fault)
+                harness.open_run(fault, "standalone", grant(id=fault, project=fault, reconcile_s=0 if fault == "blind" else 60))
                 first = harness.submit(task(**mine))["request"]["request_id"]
                 if fault == "blind":
                     harness.resume(fault)
@@ -124,7 +124,7 @@ class RecoveryTest(HarnessCase):
 
                 other = mock.Mock(capabilities=Capabilities(True, True, True))
                 other.name = "another"
-                stranger = self.attach(executor=other)
+                stranger = self.attach(executor=other, project=fault)
                 refused = stranger.resume(fault)["refused"]
                 self.assertEqual([(r["request_id"], r["status"]) for r in refused], [(first, "UNSUPPORTED")])
                 decision = {"choice": "reexecute", "by": "me", "basis": "再来"}
@@ -253,12 +253,12 @@ class RecoveryTest(HarnessCase):
     def test_what_blocks_the_next_step_is_what_dispatch_would_refuse(self):
         """查询给出的不放行原因，与真去执行时的拒绝逐字相同；放行时照提示去做就能完成。"""
         def spend(harness, run_id):
-            while harness.submit(task(f"别的{len(harness.query(run_id)['positions'])}", "别的", run_id=run_id, grant_id=run_id))["status"] == "OK":
+            while harness.submit(task(f"别的{len(harness.query(run_id)['positions'])}", "别的", run_id=run_id, grant_id=run_id, project=run_id))["status"] == "OK":
                 pass
 
         def occupy(harness, run_id):
             self.executor.faults["别的"] = "blind"
-            harness.submit(task("别的", "别的", run_id=run_id, grant_id=run_id))
+            harness.submit(task("别的", "别的", run_id=run_id, grant_id=run_id, project=run_id))
 
         blocks = {
             "放行": lambda harness, run_id: None, "余量": spend, "并发": occupy,
@@ -270,8 +270,9 @@ class RecoveryTest(HarnessCase):
             for name, block in blocks.items():
                 with self.subTest(fault=fault, block=name):
                     run_id = f"{fault}-{name}"
-                    harness = self.open(run_id, {"标题": fault}, id=run_id, limits={"calls": 3}, concurrency=1)
-                    mine = task(run_id=run_id, grant_id=run_id)
+                    # 各用独立项目：查不清的执行在同项目内换授权也照样占并发。
+                    harness = self.open(run_id, {"标题": fault}, project=run_id, id=run_id, limits={"calls": 3}, concurrency=1)
+                    mine = task(run_id=run_id, grant_id=run_id, project=run_id)
                     first = harness.submit(mine)["request"]["request_id"]
                     block(harness, run_id)
                     self.executor.faults.pop("标题", None)
@@ -341,7 +342,7 @@ class RecoveryTest(HarnessCase):
         self.assertEqual((done["positions"][0]["state"], done["positions"][0]["items"]), ("unresolved", []))
         self.assertEqual(done["balance"], {"calls": 4, "fee": 8})
         events = [e["kind"] for e in harness.query("r1", first)["request"]["events"]]
-        self.assertEqual(events, ["reserved", "sent", "unknown", "unresolved", "unresolved"])
+        self.assertEqual(events, ["reserved", "sent", "accepted", "unknown", "unresolved", "unresolved"])
 
     def test_result_arriving_at_the_deadline_is_not_overwritten(self):
         """对账没有查到、尚未登记停位的间隙里结果到了，不能再被停位覆盖。"""

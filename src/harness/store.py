@@ -41,6 +41,10 @@ CREATE TABLE events (
 """
 
 
+class Busy(Exception):
+    """等不到数据库的写入权，什么都没有写。"""
+
+
 class Lease:
     """一个运行的推进权。会话之间互斥，会话内可重入，进程退出即由系统释放。"""
 
@@ -93,24 +97,16 @@ class Store:
     def lease(self, run_id: str) -> Lease:
         return self._leases.setdefault(run_id, Lease(self.locks / f"{text_digest(run_id)}.lead"))
 
-    def gate(self, run_id: str, exclusive: bool):
-        """受理闸门，关闭返回的文件即放行。
-
-        发送方从核权到执行端收下请求期间共用，登记撤权时独占，所以撤权登记之后不再有新的受理。
-        执行端迟迟不收时最多等一个单次时长，放行之后也不再准许它收下。
-        已进入受理、但这一步自身跨过时长的，撤权可在它写完前登记，受理时刻仍早于撤权。
-        """
-        file = open(self.locks / f"{text_digest(run_id)}.gate", "w")
-        fcntl.flock(file, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
-        return file
-
     @contextmanager
     def _connect(self, begin: str):
         db = sqlite3.connect(self.home / "harness.sqlite3", timeout=30, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
-            db.execute(begin)
+            try:
+                db.execute(begin)
+            except sqlite3.OperationalError as error:
+                raise Busy(f"数据库一直被占用，这一步没有登记，请重试：{error}") from error
             try:
                 yield db
             except BaseException:
