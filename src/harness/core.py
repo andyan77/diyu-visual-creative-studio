@@ -158,9 +158,11 @@ class Harness:
             raise Refused("INVALID_INPUT", "授权没有写明执行次数上限 calls")
         if not (grant.concurrency and grant.request_timeout_s and grant.valid_s):
             raise Refused("INVALID_INPUT", "授权的并发、单次时长和有效期都至少为 1")
-        body = canonical(grant)
-        refs, stamp = {key: self.store.keep(canonical(content)) for key, content in (inputs or {}).items()}, self._stamp()
-        carry = parse(Continuation, inputs["continuation"]) if "continuation" in refs else None
+        body, inputs = canonical(grant), dict(inputs or {})
+        carry = parse(Continuation, inputs["continuation"], "接续范围") if "continuation" in inputs else None
+        if carry:
+            inputs["continuation"] = carry
+        refs, stamp = {key: self.store.keep(canonical(content)) for key, content in inputs.items()}, self._stamp()
         with self.store.write() as db:
             old = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if old:

@@ -26,7 +26,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     先问看到了什么，再问是否合格。合格判断以看到的响应、全部作用、证据级别和所依据的图为前提，有更正就重新问。
     响应对照这一版方案实际派发的任务要求判断。以前没有给出要求时作的观察，只重核响应，重核之前不问是否合格。
     还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
-    locks 是用户锁定的局部决定。从锁定的那一版改出或接续出的新版，图里看不见锁定的作用或作用变了，就算这张图有问题。
+    locks 是用户锁定的局部决定。从锁定的那一版改出或接续出的新版，看清它的视图也成为必要视图，图里看不见锁定的作用或作用变了，就算这张图有问题。
     """
     spec = parse(SearchSpec, spec)
     rules = frozen(matrix, spec.matrix_ref)
@@ -42,7 +42,9 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         task = tasks.get(item.task_id)
         if not task or digest(task) != item.task_ref:
             raise ContractError(f"候选 {item.id} 引用的任务或版本不在本次计划中")
-        needed, mine = rules.needed(task), {view: picture for (name, view), picture in given.items() if name == item.id}
+        kept = [lock for lock in locks if under(lock, item, task, pool)]
+        needed = tuple(view for view in rules.views if view in {*rules.needed(task), *rules.views_of([lock.relation for lock in kept])})
+        mine = {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
         pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
         feature = viewing = answer = None
@@ -53,9 +55,8 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
             if viewing or not pictures:
                 answer, settled = _observed(seen, item, *_observation(spec, rules, task, item, pictures, viewing))
             feature = _feature(rules, item, task, answer, temporary, pictures, viewing) if answer else None
-            for lock in locks if feature else ():
-                if under(lock, item, task, pool):
-                    feature = _kept(rules, feature, lock)
+            for lock in kept if feature else ():
+                feature = _kept(rules, feature, lock)
         waiting = _waiting(item, needed, mine, feature, ready)
         gaps += waiting
         if not feature:

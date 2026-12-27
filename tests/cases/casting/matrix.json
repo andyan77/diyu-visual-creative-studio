@@ -1,0 +1,197 @@
+{
+  "schema": "matrix/2",
+  "matrix": "casting-demo",
+  "revision": "1",
+  "dimensions": [
+    {
+      "id": "person",
+      "type": "open",
+      "label": "人物状态"
+    },
+    {
+      "id": "place",
+      "type": "open",
+      "label": "所在环境"
+    }
+  ],
+  "views": [
+    {
+      "id": "full",
+      "label": "全景",
+      "text": "全景，环境与人物完整入画"
+    },
+    {
+      "id": "face",
+      "label": "近景",
+      "text": "人物近景，看得清神态和手"
+    }
+  ],
+  "relations": [
+    {
+      "id": "cast",
+      "label": "人物",
+      "dimensions": [
+        "person"
+      ],
+      "observe": "近景里人物在做什么",
+      "views": [
+        "face"
+      ],
+      "effects": [
+        {
+          "id": "calm",
+          "text": "人物安静看着商品"
+        },
+        {
+          "id": "active",
+          "text": "人物正在使用商品"
+        }
+      ]
+    },
+    {
+      "id": "scene",
+      "label": "场景",
+      "dimensions": [
+        "place"
+      ],
+      "observe": "全景里人物身处的环境",
+      "views": [
+        "full"
+      ],
+      "effects": [
+        {
+          "id": "home",
+          "text": "场景在家里的窗边"
+        },
+        {
+          "id": "street",
+          "text": "场景在街头"
+        },
+        {
+          "id": "studio",
+          "text": "场景在摄影棚的纯色背景"
+        },
+        {
+          "id": "stage",
+          "text": "场景在舞台"
+        },
+        {
+          "id": "field",
+          "text": "场景在田野"
+        }
+      ]
+    }
+  ],
+  "search_directions": [
+    {
+      "id": "scene_play",
+      "relation": "scene",
+      "operators": [
+        {
+          "op": "Vary",
+          "text": "把场景放在家里的窗边，并定下人物的样子",
+          "scope": "场景与人物",
+          "parameters": {
+            "radicality": [
+              "显著"
+            ]
+          },
+          "links": [
+            "cast"
+          ],
+          "fills": [
+            {
+              "relation": "scene",
+              "effect": "home"
+            }
+          ]
+        },
+        {
+          "op": "Invert",
+          "text": "把场景放到街头，并定下人物的样子",
+          "scope": "场景与人物",
+          "parameters": {
+            "abstraction": [
+              "关系"
+            ]
+          },
+          "links": [
+            "cast"
+          ],
+          "fills": [
+            {
+              "relation": "scene",
+              "effect": "street"
+            }
+          ]
+        },
+        {
+          "op": "Reframe",
+          "text": "把场景换成摄影棚的纯色背景",
+          "scope": "场景",
+          "parameters": {
+            "viewpoint": [
+              "旁观者"
+            ]
+          },
+          "fills": [
+            {
+              "relation": "scene",
+              "effect": "studio"
+            }
+          ]
+        },
+        {
+          "op": "Transfer",
+          "text": "借用舞台调度的机制，把场景换成舞台",
+          "scope": "场景",
+          "parameters": {
+            "mechanism": [
+              "先后出场"
+            ]
+          },
+          "fills": [
+            {
+              "relation": "scene",
+              "effect": "stage"
+            }
+          ]
+        },
+        {
+          "op": "Recombine",
+          "text": "把场景换成田野，重新组合人物与环境",
+          "scope": "场景",
+          "parameters": {
+            "abstraction": [
+              "关系"
+            ]
+          },
+          "fills": [
+            {
+              "relation": "scene",
+              "effect": "field"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "delivery_directions": [
+    {
+      "id": "places",
+      "level": "L2",
+      "relations": [
+        "scene"
+      ],
+      "label": "场景"
+    },
+    {
+      "id": "people",
+      "level": "L2",
+      "relations": [
+        "cast"
+      ],
+      "label": "人物"
+    }
+  ]
+}

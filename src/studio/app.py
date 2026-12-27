@@ -482,7 +482,8 @@ class Studio:
                     "status": result.status, "run_id": run_id, "reasons": list(result.reasons), "needs": self._needs(result),
                     **({"due": self._due(run_id), "balance": self.harness.balance(run_id)} if continued else {})}
             # 续做的机会随计划一起从父运行接过来，接不过来计划就不存。
-            self.harness.record(run_id, "plan", "plan", result.plan, still=lambda: self.harness.take_over(run_id) if result.plan.carried else None)
+            moved = any(row.origin for row in result.plan.rows)
+            self.harness.record(run_id, "plan", "plan", result.plan, still=(lambda: self.harness.take_over(run_id)) if moved else None)
         else:
             saved = self.harness.recorded(run_id, "judgment")
             if any(saved.get(item.question_id) != dump(item) for item in judgments):
@@ -1040,6 +1041,10 @@ class Studio:
         others = [
             {"position": key, "status": "CONFLICT", "reason": places[key]["next"]} for key in (f"{gap.candidate}/{gap.view}" for gap in gaps)
             if key in places and places[key]["requests"][-1]["run_id"] != run_id and not places[key]["items"] and not places[key]["follow"]]
+        permitted = self._permitted(run_id)
+        others += [
+            {"position": f"{gap.candidate}/{gap.view}", "status": "DENIED", "reason": "这次接续没有获准补这张图。要补请另开接续，用 --view 写明它"}
+            for gap in gaps if not gap.request_id and not permitted(gap)]
         return others + self._submit(
             run_id, [self._preview(run_id, spec, matrix, gap.candidate, gap.view) for gap, _ in wanted],
             {f"{gap.candidate}/{gap.view}": {"again": follow} for gap, follow in wanted if follow})
@@ -1049,16 +1054,17 @@ class Studio:
 
         自己出过又没有得到图的不自动再补，由用户决定。接续时，带来的方案只补获准的视图。
         """
-        carry = self.harness.recorded(run_id, "input").get("continuation")
-        brought = {item["candidate"] for item in carry["candidates"]} if carry else set()
-        allowed = carry and carry["views"]
-        places = {
+        permitted, places = self._permitted(run_id), {
             item["position"]: item["follow"] for item in self.harness.query(run_id)["positions"]
             if item["use"] == "preview" and all(row["run_id"] != run_id for row in item["requests"])}
-        found = [(gap, places.get(f"{gap.candidate}/{gap.view}")) for gap in gaps]
-        return [
-            (gap, follow) for gap, follow in found
-            if (not gap.request_id or follow) and (allowed is None or gap.candidate not in brought or f"{gap.candidate}/{gap.view}" in allowed)]
+        found = [(gap, places.get(f"{gap.candidate}/{gap.view}")) for gap in gaps if permitted(gap)]
+        return [(gap, follow) for gap, follow in found if not gap.request_id or follow]
+
+    def _permitted(self, run_id: str):
+        """这张图准不准由这次运行自动补。自己做出的方案都准，接续带来的只准写明的。"""
+        carry = self.harness.recorded(run_id, "input").get("continuation") or {"candidates": (), "views": None}
+        brought, allowed = {item["candidate"] for item in carry["candidates"]}, carry["views"]
+        return lambda gap: allowed is None or gap.candidate not in brought or f"{gap.candidate}/{gap.view}" in allowed
 
     def _bound(self, run_id: str, spec, item: CandidateVersion):
         """只带这一版所属任务当时的固定项。后来才锁定的不写给无关的方案。"""

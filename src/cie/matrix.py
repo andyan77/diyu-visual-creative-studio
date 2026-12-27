@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
-from contracts.search import OPEN, DeliveryDirection, Direction, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
+from contracts.search import LOCK, OPEN, DeliveryDirection, Direction, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
 # 本版支持的操作和参数，以及写进任务要求时的说法。
@@ -41,8 +41,9 @@ class CanonicalMatrix:
         return {key: item for key, item in self.relations.items() if item.effects}
 
     def needed(self, task: TaskSpec) -> tuple[str, ...]:
-        """看清这项任务的结果所必需的视图。开放发现事先不知道该看哪里，要看全。"""
-        return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links))
+        """看清这项任务的结果所必需的视图。开放发现事先不知道该看哪里，要看全。带着锁定派发的，锁定的关系也要看得见。"""
+        held = [key for key in self.key_relations if any(item.startswith(f"{LOCK}{key}:") for item in task.constraints)]
+        return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links, *held))
 
     def brief(self, task: TaskSpec) -> tuple[str, ...]:
         """这项任务要求做什么。创作方和判断响应的主责拿到的是同样几句，没有指定的参数不写。最后一句是在哪里观察。"""
