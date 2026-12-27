@@ -68,7 +68,11 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
 
     def test_interrupted_run_is_recovered_by_run_id(self):
-        code, _ = self.studio("--fault", "袖口=crash", "run", "--run", "t1", *self.inputs("two-chances"))
+        """一次只执行一笔，进程中断时另一笔不会正在途中。途中被中断的另有回归，恢复后如实记为失败。"""
+        case, grant = CASES / "two-chances", Path(self.home.parent) / "grant.json"
+        grant.write_text(json.dumps({**json.loads((case / "grant.json").read_text(encoding="utf-8")), "concurrency": 1}), encoding="utf-8")
+        given = ["--commission", str(case / "commission.json"), "--matrix", str(case / "matrix.json"), "--grant", str(grant)]
+        code, _ = self.studio("--fault", "袖口=crash", "run", "--run", "t1", *given)
         self.assertEqual(code, 9)
         code, done = self.studio("resume", "--run", "t1")
         self.assertEqual((code, done["complete"], done["balance"]), (0, True, {"calls": 2, "fee": 2}))
