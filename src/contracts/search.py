@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from contracts.codec import added
+from contracts.codec import added, digest
 from contracts.execution import ImageInput
 
 # 开放发现不属于任何已列的方向和关系。不指定做法的一次，操作记为 UNSPECIFIED。
@@ -99,8 +99,8 @@ class Lock:
 
     @property
     def id(self) -> str:
-        """交给新任务照做的那条固定项的编号。"""
-        return f"{LOCK}{self.relation}:{self.candidate}:{self.effect}"
+        """交给新任务照做的那条固定项的编号。作用编号相同、说法不同的是两项锁定。"""
+        return f"{LOCK}{self.relation}:{self.candidate}:{digest([self.effect, self.text])[:12]}"
 
 
 @dataclass(frozen=True)
@@ -129,10 +129,11 @@ class TaskSpec:
 
 @dataclass(frozen=True)
 class Resumed:
-    """接续时获准续做的一项：父运行计划里还没有派发的任务。origin 写明是哪次运行的哪个机会。"""
+    """接续时获准续做的一项：父运行计划里还没有派发的任务。origin 写明是哪次运行的哪个机会，fills 是那个机会答应补的缺项。"""
 
     origin: str
     task: TaskSpec
+    fills: Aim | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -318,7 +319,10 @@ class Judgment:
 
 @dataclass(frozen=True)
 class PlanRow:
-    """replaces 只出现在现行计划里，是这个机会在封存计划中原来的任务。origin 是接续时续做的那一项原来在哪里。"""
+    """replaces 只出现在现行计划里，是这个机会在封存计划中原来的任务。origin 是接续时续做的那一项原来在哪里。
+
+    fills 是这个机会答应补的缺项，再接续时跟着机会走。
+    """
 
     batch: str
     opportunity: str
@@ -326,6 +330,7 @@ class PlanRow:
     task_ref: str
     replaces: str | None = added(None)
     origin: str | None = added(None)
+    fills: Aim | None = added(None)
 
 
 @dataclass(frozen=True)

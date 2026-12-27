@@ -9,6 +9,7 @@ from support import spec
 import cie
 from contracts.codec import dump, parse
 from contracts.review import SearchState
+from contracts.search import Lock
 
 FOLDER = Path(__file__).resolve().parent.parent / "cases" / "casting"
 RULES, ASKED = (json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8")) for name in ("matrix", "commission"))
@@ -64,12 +65,13 @@ class ExtendingTest(unittest.TestCase):
         done = self.extend({"calls": 9, "images": 9}, fill=aim("studio"), locks=[held])
         bound = next(task for task in done.plan.tasks if task.id == done.plan.rows[0].task_id)
         self.assertEqual([dump(item) for item in done.plan.locks], [held])
-        self.assertIn("lock:cast:C-1:calm", bound.constraints)
+        named, moved = (Lock(**{**held, **change}).id for change in ({}, {"candidate": "C-2"}))
+        self.assertIn(named, bound.constraints)
         for locks, expected in (([], False), ([{**held, "candidate": "C-2"}], True)):
             again = self.extend({"calls": 9, "images": 9}, locks=locks, opportunities=1, resumed=[{"origin": "r2/b2/o1", "task": dump(bound)}])
             task = next(task for task in again.plan.tasks if task.id == again.plan.rows[0].task_id)
-            self.assertNotIn("lock:cast:C-1:calm", task.constraints)
-            self.assertEqual(("lock:cast:C-2:calm" in task.constraints, task.id != bound.id, task.text), (expected, True, bound.text))
+            self.assertNotIn(named, task.constraints)
+            self.assertEqual((moved in task.constraints, task.id != bound.id, task.text), (expected, True, bound.text))
         doubtful = self.extend({"calls": 9, "images": 9}, fill=aim("studio"), locks=[{**held, "recheck": "图打不开"}])
         self.assertEqual(doubtful.status, "INVALID_INPUT")
         self.assertIn("待复核", doubtful.reasons[0])

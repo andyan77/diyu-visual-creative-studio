@@ -50,8 +50,9 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         kept, doubtful = [lock for lock in bound if not lock.recheck], next((lock for lock in bound if lock.recheck), None)
         if doubtful:
             doubts.append(Doubt(item.id, f"要守住的锁定“{doubtful.text}”待复核：{doubtful.recheck}。请重新锁定或解除"))
-        # 锁定要看的视图只按现在有效的算，派发时带着、后来解除的不再要求。
-        needed = tuple(view for view in rules.views if view in {*rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in kept])})
+        # 锁定要看的视图按现在锁定着的算，待复核的也算在要花的里面。派发时带着、后来解除的不再要求。
+        needed = tuple(view for view in rules.views if view in {
+            *rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in bound if lock.relation in rules.names])})
         mine = {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
         pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
@@ -89,7 +90,7 @@ def _under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, C
 
     从同一版改出来的，那一版后来改锁成别的作用，也跟着守新的。
     """
-    source = lock.id.removesuffix(lock.effect)
+    source = lock.id.rpartition(":")[0] + ":"
     while item and item.id != lock.candidate:
         if lock.id in task.constraints or item.parent == lock.candidate or any(
                 key.startswith(source) for key in brought.get(item.id, ())):
@@ -102,7 +103,7 @@ def _kept(rules: CanonicalMatrix, feature: Feature, lock: Lock) -> Feature:
     """锁定的作用在图里还看得见就照旧，否则记在这项关系要用的图上。已经另有问题的图不重复记，等重出后一起复验。"""
     relation = rules.names.get(lock.relation, lock.relation)
     trait, views = feature.traits.get(relation), rules.views_of([relation])
-    if not trait or (trait.effect, trait.level) == (lock.effect, "confirmed") or any(
+    if not trait or (trait.effect, trait.text, trait.level) == (lock.effect, lock.text, "confirmed") or any(
             found.flaw for found in feature.evidence if found.view in views):
         return feature
     label = rules.relations[relation].label or rules.relations[relation].observe

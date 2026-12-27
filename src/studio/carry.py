@@ -7,7 +7,7 @@ from dataclasses import replace
 import cie
 from contracts.codec import digest, parse
 from contracts.review import Brought, Continuation
-from contracts.search import LOCK, Aim, Commission, Matrix, Resumed, SearchSpec
+from contracts.search import LOCK, Aim, Commission, Matrix, Resumed, SearchSpec, TaskPlan
 from harness import Refused
 from harness.core import DRAWN
 
@@ -37,7 +37,7 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
     allowed = {f"{name}/{view.id}" for name in names for view in rules.views}
     if views is not None and (wrong := sorted(set(views) - allowed)):
         raise Refused("INVALID_INPUT", f"获准补的图应写作“带来的方案/视图”：{'、'.join(wrong)}")
-    resumed = tuple(_unsent(studio, parent, plan, place) for place in asked["resumed"])
+    resumed = tuple(_unsent(studio, parent, place) for place in asked["resumed"])
     if not (asked["fill"] or resumed or brought):
         raise Refused("INVALID_INPUT", "没有写明带来哪些方案、补哪些缺项或续做哪些机会")
     same = {item.id: item.same_as for item in rules.relations if item.same_as}
@@ -49,7 +49,7 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
     content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), {
         lock.relation: lock.recheck for lock in seen.locks if lock.recheck and lock.candidate not in names})
     # 接不上的在登记之前就说明，不留下一个做不了的运行。
-    found = cie.inherit(spec, rules, before, [(item.position, item.task) for item in brought])
+    found = cie.inherit(spec, rules, before, [(item.position, item.task) for item in brought], {image.view for item in brought for image in item.previews})
     if found.status != "OK":
         raise Refused(found.status, found.reasons[0])
     given = {"commission": inputs["commission"], "matrix": rules, "spec": spec, "continuation": content, "asked": asked}
@@ -74,9 +74,10 @@ def uses(inputs: dict) -> set[str]:
     return {*(["ideation"] if tasks else []), *(["preview"] if seen and (tasks or carry.views != ()) else [])}
 
 
-def _unsent(studio, parent: str, plan, place: str) -> Resumed:
-    """父运行里还没有派发的一个机会，和现在该做的那项任务。真正接过来时还要在写事务里再核（Studio._seal）。"""
+def _unsent(studio, parent: str, place: str) -> Resumed:
+    """父运行里还没有派发的一个机会：原计划的任务，和它答应补的缺项。真正接过来时还要在保存计划的写事务里再核。"""
     harness = studio.harness
+    plan = parse(TaskPlan, harness.recorded(parent, "plan").get("plan") or studio._saved(parent)[2])
     row = next((row for row in plan.rows if f"{row.batch}/{row.opportunity}" == place), None)
     if not row:
         raise Refused("NOT_FOUND", f"运行 {parent} 的计划里没有机会 {place}")
@@ -87,7 +88,8 @@ def _unsent(studio, parent: str, plan, place: str) -> Resumed:
         raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已由用户单独撤权，不能原样续做")
     if sent(view["positions"], place):
         raise Refused("CONFLICT", f"运行 {parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做。先在那次运行里执行 resume")
-    return Resumed(f"{parent}/{place}", studio.facing(parent, place)[0])
+    studio.unagreed(parent, place)
+    return Resumed(f"{parent}/{place}", next(task for task in plan.tasks if task.id == row.task_id), row.fills)
 
 
 def sent(positions, place: str) -> bool:

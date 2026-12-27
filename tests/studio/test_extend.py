@@ -328,8 +328,9 @@ class LockTest(CastingCase):
         # 从改版接着做，锁定的那一版没有一起带来，照样守住。
         self.people["home-face"] = "calm"
         self.ok(self.extend(candidates=[made], views=None))
-        self.assertEqual(self.now._look("r2")[0].held, {made: (f"lock:cast:{home}:calm",)})
-        self.assertEqual(self.now.harness.recorded("r2", "input")["continuation"]["candidates"][0]["held"], ["lock:cast:" + home + ":calm"])
+        lock, = self.now._look("r2")[0].locks
+        self.assertEqual((lock.candidate, self.now._look("r2")[0].held), (home, {made: (lock.id,)}))
+        self.assertEqual(self.now.harness.recorded("r2", "input")["continuation"]["candidates"][0]["held"], [lock.id])
         self.people["home-face"] = "active"
         done = self.now.deliver("r2")
         self.assertTrue(any("已锁定的“人物”" in item["reason"] for item in done["actions"]), done["actions"])

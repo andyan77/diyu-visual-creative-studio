@@ -52,7 +52,8 @@ class Lease:
     def __init__(self, path: Path):
         self.path, self.file, self.holders, self.lock = path, None, 0, threading.Lock()
 
-    def acquire(self, wait_s: float) -> bool:
+    def acquire(self, wait_s: float, alone: bool = False) -> bool:
+        """alone 表示本会话别处正拿着也要等，不重入。"""
         end = time.monotonic() + wait_s
         while True:
             with self.lock:
@@ -63,7 +64,7 @@ class Lease:
                         self.file = file
                     except BlockingIOError:
                         file.close()
-                if self.file:
+                if self.file and not (alone and self.holders):
                     self.holders += 1
                     return True
             if time.monotonic() >= end:

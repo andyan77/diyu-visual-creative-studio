@@ -34,20 +34,20 @@
     {
       "by": "独立观察者",
       "goods": "棕色手提包，方扣可见",
-      "question_id": "Q-390656d915fa88c8",
+      "question_id": "Q-371e4bb016f6af3a",
       "seen": {
-        "cast": "画面是 studio-face",
-        "scene": "画面是 studio-full"
+        "cast": "画面是 stage-face",
+        "scene": "画面是 stage-full"
       },
       "stand_in": true
     },
     {
       "by": "独立观察者",
       "goods": "棕色手提包，方扣可见",
-      "question_id": "Q-371e4bb016f6af3a",
+      "question_id": "Q-390656d915fa88c8",
       "seen": {
-        "cast": "画面是 stage-face",
-        "scene": "画面是 stage-full"
+        "cast": "画面是 studio-face",
+        "scene": "画面是 studio-full"
       },
       "stand_in": true
     }
@@ -82,18 +82,7 @@
         "cast": "calm",
         "scene": "field"
       },
-      "question_id": "Q-c0cd0c2ab8da511b",
-      "response": "full",
-      "stand_in": true
-    },
-    {
-      "basis": "看图",
-      "by": "视觉主责",
-      "effects": {
-        "cast": "calm",
-        "scene": "studio"
-      },
-      "question_id": "Q-7817bc4ad326b48b",
+      "question_id": "Q-e7cc772e76fb8a2e",
       "response": "full",
       "stand_in": true
     },
@@ -104,7 +93,18 @@
         "cast": "calm",
         "scene": "stage"
       },
-      "question_id": "Q-4d476e184948f3f5",
+      "question_id": "Q-c04ac6a0efd85693",
+      "response": "full",
+      "stand_in": true
+    },
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "studio"
+      },
+      "question_id": "Q-085aae466e6a4d35",
       "response": "full",
       "stand_in": true
     }
@@ -127,21 +127,21 @@
     {
       "basis": "看图判断",
       "by": "视觉主责",
-      "question_id": "Q-b83fe7141b5e44d6",
+      "question_id": "Q-c855912aa2072163",
       "stand_in": true,
       "verdict": "rejected"
     },
     {
       "basis": "看图判断",
       "by": "视觉主责",
-      "question_id": "Q-5f8323ba924f6d9f",
+      "question_id": "Q-0a7aedfec816b2ae",
       "stand_in": true,
       "verdict": "qualified"
     },
     {
       "basis": "看图判断",
       "by": "视觉主责",
-      "question_id": "Q-d25d07457319ea5c",
+      "question_id": "Q-ef7cbef322fc0716",
       "stand_in": true,
       "verdict": "qualified"
     }
@@ -191,18 +191,18 @@
           "C-a0da9d0ac73d6aea"
         ],
         [
-          "C-261b7f90f0de9bfa"
+          "C-f29fb657ba0e4ad7"
         ],
         [
-          "C-28fd2a879b35185b"
+          "C-1243c7f3d99af152"
         ]
       ],
-      "question_id": "Q-053aa5639942586e",
+      "question_id": "Q-5201bc7ee1438558",
       "reasons": {
-        "C-261b7f90f0de9bfa": "看图比较",
-        "C-28fd2a879b35185b": "看图比较",
+        "C-1243c7f3d99af152": "看图比较",
         "C-a0da9d0ac73d6aea": "看图比较",
-        "C-e0b2b91db3c997f6": "看图比较"
+        "C-e0b2b91db3c997f6": "看图比较",
+        "C-f29fb657ba0e4ad7": "看图比较"
       },
       "stand_in": true
     },
@@ -216,18 +216,18 @@
           "C-a0da9d0ac73d6aea"
         ],
         [
-          "C-261b7f90f0de9bfa"
+          "C-f29fb657ba0e4ad7"
         ],
         [
-          "C-28fd2a879b35185b"
+          "C-1243c7f3d99af152"
         ]
       ],
-      "question_id": "Q-76efd08f8e571d8f",
+      "question_id": "Q-7268b59df960a079",
       "reasons": {
-        "C-261b7f90f0de9bfa": "看图比较",
-        "C-28fd2a879b35185b": "看图比较",
+        "C-1243c7f3d99af152": "看图比较",
         "C-a0da9d0ac73d6aea": "看图比较",
-        "C-e0b2b91db3c997f6": "看图比较"
+        "C-e0b2b91db3c997f6": "看图比较",
+        "C-f29fb657ba0e4ad7": "看图比较"
       },
       "stand_in": true
     }

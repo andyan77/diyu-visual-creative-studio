@@ -13,7 +13,7 @@ from cie.tasks import aims, discover, propose, rebound, satisfies
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
 from contracts.search import (
-    LOCK, Aim, Carried, FixedItem, Judgment, Lock, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
+    LOCK, Aim, Carried, FixedItem, Judgment, Lock, Matrix, OpenLimit, PlanResult, PlanRow, Resumed, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -93,24 +93,23 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
     ), used=answers.used)
 
 
-def inherit(spec, matrix, before, carried) -> PlanResult:
-    """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务）。
+def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
+    """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务），drawn 是带来的图用到的视图。
 
     旧任务在新矩阵里的要求必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
-    带来的图是照原来的视图要求出的，所以每项关系看哪些视图、各按什么要求看，也不能变。只改显示名称的不算。
+    带来的图是照原来的视图要求出的，所以带来的方案必须看的和已经有图的视图，要求也不能变。只改显示名称的和用不到的不算。
     """
     try:
         spec, before = parse(SearchSpec, spec), normalize(parse(Matrix, before))
         rules = frozen(matrix, spec.matrix_ref)
         carried = [(parse(str, position, "位置"), parse(TaskSpec, task)) for position, task in carried]
         wanted = _check(spec, rules, True)
-        old, new = before.sights(), rules.sights()
-        if changed := [key for key in old if carried and old[key] != new.get(key, old[key])]:
-            names = "、".join(rules.relations[key].label or key for key in changed)
-            raise ContractError(f"新矩阵改了“{names}”要看的视图或视图的要求，带来的图是照原来的要求出的，不能直接接续。请用原来的矩阵，或不带方案")
         for task in {task.id: task for task in (*(task for _, task in carried), *(item.task for item in spec.resumed))}.values():
             if _read(before, task) != _read(rules, task):
                 raise ContractError(f"新矩阵里，任务“{task.text}”的要求或要看的视图与当时派发的不同，不能直接接续。请用原来的矩阵，或不带这一项")
+        used = {*drawn, *(view for _, task in carried for view in before.needed(task))}
+        if changed := sorted(view for view in used if view not in rules.views or rules.views[view].text != before.views[view].text):
+            raise ContractError(f"新矩阵改了视图 {'、'.join(changed)} 的要求，带来的图是照原来的要求出的，不能直接接续。请用原来的矩阵，或不带用到它的方案")
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:
@@ -168,7 +167,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
             fresh = [task for task in fit if task.id not in spec.tried]
             enough = len(fresh) >= Counter(fill)[item]
             pool |= {task.id: task for task in (fresh if enough else fit)}
-    required = (*fill, *resumed)
+    required, kept = (*fill, *resumed), tuple(replace(item.fills, relation=rules.names[item.fills.relation]) for item in resumed if item.fills)
     if len(pool) > MOST_CANDIDATES:
         raise ContractError(f"一次最多接续 {MOST_CANDIDATES} 项，请分批")
     room = replace(spec, required=required)
@@ -181,12 +180,14 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
         first = [f"带来的方案获准补 {beside['images']} 张图，也从余量里出"] if beside.get("images") else []
         reasons = _explain_gap(list(pool.values()), room, left, spend) if required and not chosen else lacking(beside, resources)
         return PlanResult("GAP", used=answers.used, reasons=(*first, *reasons))
-    origins = {item.task.id: item.origin for item in resumed}
+    made = _matched(tuple(chosen), required)
     chosen.sort(key=lambda task: (task.priority, order.index(task.direction) if task.direction in order else len(order), task.id))
-    rows = tuple(PlanRow(f"b{spec.round}", f"o{i}", task.id, digest(task), origin=origins.get(task.id)) for i, task in enumerate(chosen, 1))
+    rows = tuple(PlanRow(
+        f"b{spec.round}", f"o{i}", task.id, digest(task), origin=getattr(made[task.id], "origin", None),
+        fills=made[task.id].fills if isinstance(made[task.id], Resumed) else made[task.id]) for i, task in enumerate(chosen, 1))
     carried = tuple(Carried(key, item.task_id, digest(state.tasks[item.task_id])) for key, item in state.progress.items())
     return PlanResult("OK", _continued(
-        spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order, locks=locks, promised=_targets(state, fill),
+        spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order, locks=locks, promised=_targets(state, (*fill, *kept)),
         unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()), **found), used=answers.used)
 
 
@@ -233,7 +234,7 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
         raise ContractError("fill 和 resumed 只用于接续")
     if any(item.id.startswith(LOCK) for item in spec.fixed):
         raise ContractError(f"固定项的编号不能以 {LOCK} 开头，这个前缀留给用户锁定的局部决定")
-    for item in spec.fill:
+    for item in (*spec.fill, *(item.fills for item in spec.resumed if item.fills)):
         if item.relation not in rules.names:
             raise ContractError(f"接续引用了不存在的关系 {item.relation}")
         check_effect(rules.relations, replace(item, relation=rules.names[item.relation]), "fill")
@@ -319,12 +320,17 @@ def _limits(tasks, spec, resources, spend) -> list[tuple[str, int, object]]:
 
 def _covers_required(combination, required) -> bool:
     """每项必保任务各占不同的一行。"""
+    return _matched(combination, required) is not None
+
+
+def _matched(combination, required) -> dict | None:
+    """哪一行（任务编号）顶哪一项必保的，各占不同的一行。凑不齐就为空。"""
     if not required:
-        return True
-    return any(
-        satisfies(task, required[0]) and _covers_required(combination[:i] + combination[i + 1:], required[1:])
-        for i, task in enumerate(combination)
-    )
+        return {}
+    for i, task in enumerate(combination):
+        if satisfies(task, required[0]) and (rest := _matched(combination[:i] + combination[i + 1:], required[1:])) is not None:
+            return {task.id: required[0], **rest}
+    return None
 
 
 def _combinations(tasks):

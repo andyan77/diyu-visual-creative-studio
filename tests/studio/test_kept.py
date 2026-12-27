@@ -219,7 +219,7 @@ class TraceTest(CastingCase):
         self.assertEqual(found, {"ref": content["judgments"][question], "runtime": None})
 
     def test_a_matrix_that_changes_how_pictures_are_taken_is_not_accepted(self):
-        """带来的图是照原来的视图要求出的：要求变了、关系要看的视图多了，登记之前就拒绝。只改显示名称的照常。"""
+        """带来的图是照原来的视图要求出的：用到的视图要求变了、任务要看的视图多了，登记之前就拒绝。只改显示名称和用不到的照常。"""
         self.begin()
 
         def text(matrix):
@@ -227,12 +227,21 @@ class TraceTest(CastingCase):
 
         def more(matrix):
             matrix["relations"][1]["views"] = ["full", "face"]
-        for change in (text, more):
+        def refused(change, told, run_id="r2", parent="r1", **given):
             matrix = self.upgraded()
             change(matrix)
-            done = self.extend(matrix=matrix)
-            self.assertEqual((done["status"], self.now.query("r2")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
-            self.assertIn("“场景”要看的视图或视图的要求", done["reasons"][0])
+            done = self.extend(run_id, parent, matrix=matrix, **given)
+            self.assertEqual((done["status"], self.now.query(run_id)["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+            self.assertIn(told, done["reasons"][0])
+        refused(text, "新矩阵改了视图 full 的要求")
+        self.ok(self.extend("r8", grant=self.another("g8", images=20), fill=aim("studio")))
+        self.now.deliver("r8")
+        # 摄影棚那一版只有全景：多要看近景的不能接，只改近景要求的不相干，照常接。
+        alone = {"grant": self.another("g9", images=20), "candidates": [self.of("studio", "r8")]}
+        refused(more, "要看的视图与当时派发的不同", "r9", "r8", **alone)
+        matrix = self.upgraded()
+        matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
+        self.ok(self.extend("r9", "r8", matrix=matrix, **alone))
         matrix, asked = self.upgraded(), len(self.asked)
         matrix["views"][0]["label"] = "远景"
         self.ok(self.extend(matrix=matrix))

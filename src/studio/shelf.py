@@ -6,12 +6,15 @@ from cie.delivery import OVER_TOP, OVER_TOTAL
 from contracts.codec import dump
 from studio.carry import sent
 
+# 接续的计划是按封存时的锁定做的，之后变了就不再照旧发出。
+SHIFTED = "计划是按封存时的锁定做的，锁定后来变了"
+
 # 清单里一版方案要一起留给人看的内容。
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
 
 
-def retained(spec, matrix, plan, sealed, pool: dict, view: dict, moved: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
-    """四类留存，加上说不清结果的和执行失败的位置。moved 是已由接续运行接过去的机会。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts) -> dict:
+    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward）。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
     delivered, unshown = {}, {}
     for key, content in deliveries.items():
         for item in content["list"]:
@@ -33,13 +36,13 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, moved: dict, de
             "conditions": [
                 *(fixed.text for fixed in spec.bound(item.constraints).fixed), *(f"沿用默认：{defaults[name]}" for name in item.keeps),
                 *([f"要先核实可以打开：{defaults[item.opens]}"] if item.opens else [])], **more}
-    revoked, unsent = {item["position"] for item in view["revoked"]}, []
+    unsent = []
     for row in plan.rows:
         place = f"{row.batch}/{row.opportunity}"
         if row.replaces:
             unsent.append(task(row.replaces, kind="replaced", opportunity=place, reason="这个机会按反馈换成了别的任务，原任务没有派发"))
-        if not sent(view["positions"], place):
-            unsent.append(task(row.task_id, kind="planned", opportunity=place, **_onward(place, revoked, moved.get(place))))
+        if place in waiting:
+            unsent.append(task(row.task_id, kind="planned", opportunity=place, **waiting[place]))
     unsent += [task(item.task_id, kind="unselected", reason=item.reason) for item in plan.unselected]
     return {
         "delivered_not_chosen": list(delivered.values()),
@@ -65,16 +68,33 @@ def _draft(item: dict, places: dict[str, dict]) -> dict:
     return {"kind": "incomplete", **item, "next": place["next"]}
 
 
-def _onward(place: str, revoked: set[str], moved: dict | None) -> dict:
-    """还没有派发的机会，为什么没有派发，怎样接着做。"""
-    if moved:
-        return {"reason": f"已由运行 {moved['run']} 接续，在那边是 {moved['as']}", "continued_by": moved, "next": (
-            f"到运行 {moved['run']} 查看。它在那边没有派发就被撤权的，从那次运行接续：--from {moved['run']} --resume {moved['as']}")}
-    if any(name.startswith(f"{place}/") for name in revoked):
-        return {"reason": "已由用户单独撤权，没有派发", "next": "不能原样续做。要做请在接续时用 --fill 写明要补的作用"}
-    if "整个运行" in revoked:
-        return {"reason": "已撤权，没有派发", "next": f"接续时用 --resume {place} 写明续做"}
-    return {"reason": "计划了还没有派发", "next": f"在原运行执行 resume，或接续时用 --resume {place} 写明续做"}
+def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool) -> dict[str, dict]:
+    """还没有派发的机会 → 为什么没有派发，怎样接着做。moved 是已由接续运行接过去的，shifted 表示锁定在封存之后变了。"""
+    revoked, found = {item["position"] for item in view["revoked"]}, {}
+    for place in (f"{row.batch}/{row.opportunity}" for row in plan.rows):
+        if sent(view["positions"], place):
+            continue
+        if place in moved:
+            run, name = moved[place]["run"], moved[place]["as"]
+            found[place] = {"reason": f"已由运行 {run} 接续，在那边是 {name}", "continued_by": moved[place], "next": (
+                f"到运行 {run} 查看。它在那边没有派发就被撤权的，从那次运行接续：--from {run} --resume {name}")}
+        elif any(name.startswith(f"{place}/") for name in revoked):
+            found[place] = {"reason": "已由用户单独撤权，没有派发", "next": "不能原样续做。要做请在接续时用 --fill 写明要补的作用"}
+        elif "整个运行" in revoked:
+            found[place] = {"reason": "已撤权，没有派发", "next": f"接续时用 --resume {place} 写明续做"}
+        else:
+            found[place] = {"reason": SHIFTED if shifted else "计划了还没有派发", "next": f"在原运行执行 resume，或接续时用 --resume {place} 写明续做"}
+    if held := [place for place, item in found.items() if item["reason"] == SHIFTED]:
+        told = (
+            f"{SHIFTED}，{'、'.join(held)} 不再照旧发出，已经发出的照旧。待复核的先重新锁定或解除。锁定回到封存时那样，执行 resume 就接着发，"
+            f"否则从这次运行再接续：extend --run 新的运行 --from {run_id} --grant 授权文件 {' '.join(f'--resume {place}' for place in held)}")
+        found |= {place: {"reason": SHIFTED, "next": told} for place in held}
+    return found
+
+
+def stuck(waiting: dict[str, dict]) -> str | None:
+    """锁定变了、不再照旧发出的那些机会怎样接着做，没有就为空。"""
+    return next((item["next"] for item in waiting.values() if item["reason"] == SHIFTED), None)
 
 
 def _pick(item: dict) -> dict:
