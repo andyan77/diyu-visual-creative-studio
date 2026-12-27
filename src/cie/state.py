@@ -13,7 +13,7 @@ from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Gap, Progress, SearchStart, SearchState,
+    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Due, Event, Gap, Progress, SearchStart, SearchState,
 )
 from contracts.search import OPEN, Want
 
@@ -43,13 +43,14 @@ def advance(state, event) -> AdvanceResult:
     return AdvanceResult(
         "OK", state, _coverage(state, responses, cells), cells, aligned["confirmed"],
         tuple(sorted(_actions(state, responses, cells, aligned), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
+        due=owing(state),
     )
 
 
 def _start(start: SearchStart) -> SearchState:
     known = {task.id: task for task in start.plan.tasks}
-    tasks = {row.task_id: known[row.task_id] for row in start.plan.rows}
-    progress = {}
+    tasks = {row.task_id: known[row.task_id] for row in (*start.plan.rows, *start.plan.carried)}
+    progress = {row.position: Progress(row.position, row.task_id, "unsent") for row in start.plan.carried}
     for row in start.plan.rows:
         for number in range(1, known[row.task_id].outputs + 1):
             position = f"{row.batch}/{row.opportunity}/s{number}"
@@ -148,6 +149,30 @@ def short(state: SearchState, want: Want) -> int:
     return max(want.count - met, 0)
 
 
+def owing(state: SearchState) -> tuple[Due, ...]:
+    """约定需要的各类作用现在交得出几个。一个方案只抵一项，按能抵上的最多项数分配，与次序无关。"""
+    def fits(name: str, want: Want) -> bool:
+        trait = state.features[name].traits[want.relation]
+        return (trait.effect, trait.level) == (want.effect, "confirmed")
+    names = [name for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"]
+    slots = [want for want in state.wanted for _ in range(want.count)]
+    given: dict[str, int] = {}
+
+    def place(slot: int, seen: set[str]) -> bool:
+        for name in names:
+            if name not in seen and fits(name, slots[slot]):
+                seen.add(name)
+                if name not in given or place(given[name], seen):
+                    given[name] = slot
+                    return True
+        return False
+    for slot in range(len(slots)):
+        place(slot, set())
+    return tuple(
+        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
+        for want in state.wanted)
+
+
 def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
     """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
 
@@ -240,7 +265,7 @@ def _actions(state: SearchState, responses, cells, aligned):
             rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
                 rest += "，其中有的只有文字主张，没有都确证"
-        if lacking := [f"{want.relation}={want.effect}" for want in state.wanted if short(state, want)]:
+        if lacking := [f"{item.relation}={item.effect}" for item in owing(state) if item.short]:
             promise = f"约定需要的作用还缺：{'、'.join(lacking)}"
         else:
             promise = "约定需要的作用都已有合格选择" if state.wanted else "没有预先约定所需作用，不据此报充分"

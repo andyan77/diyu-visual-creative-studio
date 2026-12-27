@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from contracts.codec import added
@@ -10,6 +10,7 @@ from contracts.execution import ImageInput
 
 # 开放发现不属于任何已列的方向和关系。不指定做法的一次，操作记为 UNSPECIFIED。
 OPEN, UNSPECIFIED = "open", "unspecified"
+LOCK = "lock:"
 Mode = Literal["PREPLAN", "FEEDBACK_REASSIGN"]
 
 
@@ -84,8 +85,55 @@ class Commission:
 
 
 @dataclass(frozen=True)
+class Lock:
+    """用户锁定的一项局部决定：某一版在某项关系上的作用。之后从它改出或接续出的新版，都要在图里看得见同样的作用。"""
+
+    relation: str
+    candidate: str
+    effect: str
+    text: str
+
+
+@dataclass(frozen=True)
+class TaskSpec:
+    """CIE 搜索行。五元组为 relation、operator、parameters、scope、constraints。"""
+
+    id: str
+    direction: str
+    relation: str
+    operator: str
+    parameters: dict[str, str]
+    scope: str
+    constraints: tuple[str, ...]
+    keeps: tuple[str, ...]
+    opens: str | None
+    opens_priority: int | None
+    links: tuple[str, ...]
+    text: str
+    observe: str
+    mechanism: str | None
+    outputs: int
+    cost: dict[str, int]
+    priority: int
+    fills: tuple[Aim, ...] = added(())
+
+
+@dataclass(frozen=True)
+class Resumed:
+    """接续时获准续做的一项：父运行计划里还没有派发的任务。origin 写明是哪次运行的哪个机会。"""
+
+    origin: str
+    task: TaskSpec
+
+
+@dataclass(frozen=True)
 class SearchSpec:
-    """本次搜索已冻结的唯一规范，所有默认值均已补齐。"""
+    """本次搜索已冻结的唯一规范，所有默认值均已补齐。
+
+    round 大于 1 是接续：只做 fill（获准补的缺项，一条占一次机会）和 resumed，不重新探索。
+    locks 是仍有效的局部决定，各自另有一条编号以 LOCK 开头的固定项，交给新任务照做。
+    tried 是前面各次运行派发过的任务。retired 是已经不再有效的锁定，只用来读懂当时带着它的旧任务。
+    """
 
     schema: Literal["search-spec/1"]
     commission_ref: str
@@ -108,6 +156,16 @@ class SearchSpec:
     wait_s: int | None = added(None)
     # 委托没有写明开放发现的次数，discovery 是缺省值：必保任务连同出图放得下之后才留。
     discovery_spare: bool = added(False)
+    round: int = added(1)
+    fill: tuple[Aim, ...] = added(())
+    resumed: tuple[Resumed, ...] = added(())
+    locks: tuple[Lock, ...] = added(())
+    tried: tuple[str, ...] = added(())
+    retired: tuple[FixedItem, ...] = added(())
+
+    def bound(self, constraints) -> SearchSpec:
+        """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
+        return replace(self, fixed=tuple(item for item in (*self.fixed, *self.retired) if item.id in constraints), retired=())
 
 
 @dataclass(frozen=True)
@@ -227,30 +285,6 @@ class Matrix:
 
 
 @dataclass(frozen=True)
-class TaskSpec:
-    """CIE 搜索行。五元组为 relation、operator、parameters、scope、constraints。"""
-
-    id: str
-    direction: str
-    relation: str
-    operator: str
-    parameters: dict[str, str]
-    scope: str
-    constraints: tuple[str, ...]
-    keeps: tuple[str, ...]
-    opens: str | None
-    opens_priority: int | None
-    links: tuple[str, ...]
-    text: str
-    observe: str
-    mechanism: str | None
-    outputs: int
-    cost: dict[str, int]
-    priority: int
-    fills: tuple[Aim, ...] = added(())
-
-
-@dataclass(frozen=True)
 class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。
 
@@ -275,13 +309,23 @@ class Judgment:
 
 @dataclass(frozen=True)
 class PlanRow:
-    """replaces 只出现在现行计划里，是这个机会在封存计划中原来的任务。"""
+    """replaces 只出现在现行计划里，是这个机会在封存计划中原来的任务。origin 是接续时续做的那一项原来在哪里。"""
 
     batch: str
     opportunity: str
     task_id: str
     task_ref: str
     replaces: str | None = added(None)
+    origin: str | None = added(None)
+
+
+@dataclass(frozen=True)
+class Carried:
+    """接续时从父运行带来的一个位置，已经有方案。只供查看和核对，不占机会，不再派发。"""
+
+    position: str
+    task_id: str
+    task_ref: str
 
 
 @dataclass(frozen=True)
@@ -309,7 +353,7 @@ class OpenLimit:
 
 @dataclass(frozen=True)
 class TaskPlan:
-    """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。"""
+    """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。"""
 
     schema: Literal["task-plan/1"]
     spec_ref: str
@@ -326,6 +370,7 @@ class TaskPlan:
     mode: Mode = added("PREPLAN")
     held: tuple[str, ...] = added(())
     wanted: tuple[Want, ...] = added(())
+    carried: tuple[Carried, ...] = added(())
 
 
 @dataclass(frozen=True)

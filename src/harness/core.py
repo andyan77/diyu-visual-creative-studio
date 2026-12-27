@@ -26,6 +26,12 @@ query 和 revoke 不受此限。会话指一个 Harness 对象。
 后一次才算数，前一次只为少白花一次发送。保存用户的同意时也这样核。这里只管在那一刻调用它，不过问为什么要做。
 leave 写明发出之后至少还要给别的任务留多少，在登记的事务里核。
 
+同一张预览图跨运行只出一次。图位由项目、操作者、委托、方案版本和视图认定，它的请求按前序连成一条，每笔仍归发出它的运行和授权。
+能不能另发一笔只由 _claim 在登记的写事务里决定：没有请求就首发，有图或还没核实停止就取回已有的，已停止又没有图的才可接着补一次。
+对账别的运行的请求只查询，不替它重发或取消（_settle_others）。
+
+每次登记、发送和存下来源记录，都在事件里留下当时的版本快照引用（runtime）。旧事件没有就是未知，不用现在的版本补。
+
 交给执行端之前先单独提交一条 delivering。发送方中断后没有这一条，就证明执行端从未有机会收下，不必问执行端。
 有这一条而执行端说不清的，一律按可能受理过处理。还没开始送达就已停止的，和执行端想收下时被授权或时限拦住的，当场留一条 untaken，也证明从未收下。
 """
@@ -43,8 +49,9 @@ from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import (
     Decision, ExecutionTask, Executor, Grant, Outbound, OutboundImage, Receipt, Reexecution, ReturnContract,
 )
-from contracts.review import Preview, Revision
+from contracts.review import Continuation, Preview, Revision
 from contracts.search import TaskPlan, TaskSpec
+from contracts.versions import loaded
 from harness.cea import content, form, revised
 from harness.images import inspect
 from harness.packing import assemble
@@ -95,9 +102,15 @@ def entry(method):
 class Harness:
     """绑定一个操作者和一个项目。其他项目或操作者的运行一律查不到。"""
 
-    def __init__(self, home, operator: str, project: str, executor: Executor, clock=time.time):
+    def __init__(self, home, operator: str, project: str, executor: Executor, clock=time.time, runtime: dict | None = None):
+        """runtime 是调用方自己的版本信息，与执行保障和执行端的一起存成版本快照。"""
         self.operator, self.project, self.executor, self.clock = operator, project, executor, clock
         self.store = Store(home)
+        self.runtime = {
+            **(runtime or {}), "schema": "runtime/1", "executor": {
+                "name": executor.name, "capabilities": dump(executor.capabilities), "settings": getattr(executor, "settings", {})},
+            "packages": {**{name: loaded(name) for name in ("contracts", "harness")}, **(runtime or {}).get("packages", {})}}
+        self._stamp = functools.cache(lambda: self.store.keep(canonical(self.runtime)))
         # 本会话内：同一请求的处理依次进行；执行端尚未返回的请求。
         self._turns: dict[str, threading.Lock] = {}
         self._sending: set[str] = set()
@@ -127,10 +140,12 @@ class Harness:
 
     # ---- 登记运行与来源 ----
 
-    def open_run(self, run_id: str, kind: str, grant, inputs: dict | None = None) -> None:
+    def open_run(self, run_id: str, kind: str, grant, inputs: dict | None = None, copies=()) -> None:
         """登记运行、授权和全部输入，要么都登记要么都不登记。
 
         限额按授权 ID 累计，换运行 ID 不会得到新的额度。图片张数按项目累计，换授权也不会。
+        inputs 里有 continuation 就是接续：copies 是从父运行原样带来的记录（种类，标识），只登记引用，父运行的记录不动。
+        续做的机会在同一个写事务里核它从未被收下，并停掉父运行的那个位置，所以两边最多做一次。
         """
         grant, run_id = parse(Grant, grant), parse(str, run_id, "运行 ID")
         if (grant.operator, grant.project) != (self.operator, self.project):
@@ -142,7 +157,8 @@ class Harness:
         if not (grant.concurrency and grant.request_timeout_s and grant.valid_s):
             raise Refused("INVALID_INPUT", "授权的并发、单次时长和有效期都至少为 1")
         body = canonical(grant)
-        refs = {key: self.store.keep(canonical(content)) for key, content in (inputs or {}).items()}
+        refs, stamp = {key: self.store.keep(canonical(content)) for key, content in (inputs or {}).items()}, self._stamp()
+        carry = parse(Continuation, inputs["continuation"]) if "continuation" in refs else None
         with self.store.write() as db:
             old = db.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
             if old:
@@ -163,7 +179,43 @@ class Harness:
                 (run_id, self.project, self.operator, kind, grant.id, body, now),
             )
             db.executemany("INSERT INTO records VALUES (?, 'input', ?, ?)", [(run_id, *item) for item in refs.items()])
-            event(db, run_id, None, "run_opened", {"kind": kind, "grant": grant.id, "inputs": refs}, now)
+            event(db, run_id, None, "run_opened", {"kind": kind, "grant": grant.id, "inputs": refs, "runtime": stamp}, now)
+            if carry:
+                self._carry(db, run_id, carry, copies)
+
+    def _carry(self, db, run_id: str, carry: Continuation, copies) -> None:
+        parent = self._run(carry.parent)
+        for kind, key in copies:
+            row = db.execute("SELECT ref FROM records WHERE run_id = ? AND kind = ? AND key = ?", (carry.parent, kind, key)).fetchone()
+            if not row:
+                raise Refused("NOT_FOUND", f"父运行 {carry.parent} 没有记录 {kind}/{key}")
+            db.execute("INSERT INTO records VALUES (?, ?, ?, ?)", (run_id, kind, key, row["ref"]))
+            event(db, run_id, None, "carried", {"kind": kind, "key": key, "ref": row["ref"], "run": carry.parent}, self.clock())
+        known = {row["key"] for row in db.execute("SELECT key FROM records WHERE run_id = ? AND kind = 'candidate'", (run_id,))}
+        if missing := {item.candidate for item in carry.candidates} - known:
+            raise Refused("INVALID_INPUT", f"接续的方案没有带来原件：{'、'.join(sorted(missing))}")
+        for place in carry.resumed:
+            if any(part is not False for part in self._parts(db, carry.parent, place)):
+                raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已经派发，或说不清执行端是否收下，不能另行续做")
+            plan = self._current(db, carry.parent)
+            row = plan and next((row for row in plan[0].rows if f"{row.batch}/{row.opportunity}" == place), None)
+            if not row:
+                raise Refused("INVALID_INPUT", f"运行 {carry.parent} 的计划里没有机会 {place}")
+            for number in range(1, next(task.outputs for task in plan[0].tasks if task.id == row.task_id) + 1):
+                if not self._withdraw(db, parent, f"{place}/s{number}", self.operator, f"已交给接续运行 {run_id} 续做"):
+                    raise Refused("CONFLICT", f"运行 {carry.parent} 的机会 {place} 已单独撤权，或已交给别的运行续做")
+
+    def _withdraw(self, db, run, position: str, by: str, basis: str, request_id: str | None = None) -> bool:
+        """在给定的写事务里登记撤权，停下还没有发出的。已经登记过的返回假。"""
+        run_id = run["run_id"]
+        fresh = db.execute("INSERT OR IGNORE INTO revocations VALUES (?, ?, ?, ?)", (run_id, position, by, basis)).rowcount
+        if fresh:
+            event(db, run_id, request_id, "revoked", {"by": by, "basis": basis, "position": position}, self.clock())
+        for row in db.execute("SELECT * FROM requests WHERE run_id = ? AND state = 'reserved'", (run_id,)).fetchall():
+            if position in ("", row["position"]):
+                self._end(db, row, "cancelled", "撤权时尚未发出")
+        db.execute("UPDATE requests SET stopping = 1 WHERE run_id = ? AND running AND ? IN ('', position)", (run_id, position))
+        return bool(fresh)
 
     def record(self, run_id: str, kind: str, key: str, content, revise: bool = False, still=None) -> bool:
         """保存一份来源记录（问题、判断、计划等）。同一键只写一次，revise 准许更正，旧内容留在原件和事件里。
@@ -189,10 +241,10 @@ class Harness:
             if not revise:
                 raise Refused("CONFLICT", f"运行 {run_id} 已登记过不同内容的 {kind}/{key}")
             db.execute("UPDATE records SET ref = ? WHERE run_id = ? AND kind = ? AND key = ?", (ref, run_id, kind, key))
-            event(db, run_id, None, "revised", {"kind": kind, "key": key, "ref": ref, "previous": old["ref"]}, now)
+            event(db, run_id, None, "revised", {"kind": kind, "key": key, "ref": ref, "previous": old["ref"], "runtime": self._stamp()}, now)
         if not old:
             db.execute("INSERT INTO records VALUES (?, ?, ?, ?)", (run_id, kind, key, ref))
-            event(db, run_id, None, "recorded", {"kind": kind, "key": key, "ref": ref}, now)
+            event(db, run_id, None, "recorded", {"kind": kind, "key": key, "ref": ref, "runtime": self._stamp()}, now)
 
     def recall(self, kind: str, key: str):
         """取回本项目其他运行已登记的同一条记录，没有则返回 None。"""
@@ -342,7 +394,7 @@ class Harness:
         """H10：把目前采用的完整项存成候选版本，连同各位置进展一次返回。不触发任何生成。
 
         草稿、越限项单列，送达不符的原返不采用。placed 是各位置上的候选，改出的新版排在它依据的那一版之后。
-        executors 是实际用到的执行端。
+        executors 是实际用到的执行端。carried 是接续时带来的位置，已经有方案，不再派发。
         """
         run = self._run(run_id)
         if run["kind"] != "search":
@@ -351,6 +403,17 @@ class Harness:
         revisions = self.recorded(run_id, "revision")
         placed, drafts, surplus = {}, [], []
         positions = [place for place in view["positions"] if place["use"] not in SUBJECTS]
+        with self.store.read() as db:
+            brought = self._brought(db, run_id)
+
+        def edited(names: list[str]) -> list[str]:
+            for name in names:
+                names += sorted(key for key, item in revisions.items() if item["parent"] == name and key not in names)
+            return names
+        for item in brought:
+            placed.setdefault(item["position"], []).append(item["candidate"])
+        for names in placed.values():
+            edited(names)
         for place in positions:
             rows = {row["request_id"]: row for row in place["requests"] if row["visibility"] != "mismatch"}
             placed[place["position"]] = mine = []
@@ -361,8 +424,7 @@ class Harness:
                     self.record(run_id, "candidate", found.id, found)
                     saved[found.id] = dump(found)
                 mine.append(found.id)
-            for name in mine:
-                mine += sorted(key for key, item in revisions.items() if item["parent"] == name and key not in mine)
+            edited(mine)
             for key, row in rows.items():
                 result = row["result"] or {"incomplete": [], "surplus": []}
                 drafts += [{"position": place["position"], "request_id": key, **item} for item in result["incomplete"]]
@@ -370,8 +432,14 @@ class Harness:
         current = sorted({name for names in placed.values() for name in names})
         return {
             "candidates": [saved[name] for name in current], "placed": placed, "drafts": drafts, "surplus": surplus,
-            "positions": positions, "executors": sorted({place["executor"] for place in view["positions"]}),
+            "positions": positions, "carried": {item["position"]: item for item in brought},
+            "executors": sorted({*(place["executor"] for place in view["positions"]), *(item["executor"] for item in brought)}),
         }
+
+    def _brought(self, db, run_id: str) -> list[dict]:
+        """接续时带来的各版方案，不是接续就为空。"""
+        found = db.execute("SELECT ref FROM records WHERE run_id = ? AND kind = 'input' AND key = 'continuation'", (run_id,)).fetchone()
+        return loads(self.store.fetch(found["ref"]))["candidates"] if found else []
 
     @entry
     def revise(self, run_id: str, revision) -> dict:
@@ -398,7 +466,7 @@ class Harness:
     def previews(self, run_id: str) -> dict:
         """各候选目前采用的预览图，并登记为本项目可引用的图片，供看图判断使用。不触发任何生成。
 
-        原件打不开的照列，写明 lost。改版沿用上一版的图，自己出过之后就不再沿用。
+        原件打不开的照列，写明 lost。改版沿用上一版的图，自己出过之后就不再沿用。接续带来的图也是这样。
         contrasts 是各次对照的图，能证明送达并且打得开的才列。
         """
         found, contrasts, known = [], {}, self.recorded(run_id, "image")
@@ -419,6 +487,12 @@ class Harness:
                 self.record(run_id, "image", canonical([picture["source"], picture["version"]]), picture)
             found.append(dump(Preview(
                 candidate=candidate, view=view, **picture, request_id=row["request_id"], visibility=row["visibility"])))
+        have = {(image["candidate"], image["view"]) for image in found}
+        with self.store.read() as db:
+            brought = self._brought(db, run_id)
+        found += [
+            {name: value for name, value in image.items() if name not in ("issue", "flaw", "lost")} | {"issue": None}
+            for item in brought for image in item["previews"] if (image["candidate"], image["view"]) not in have]
         for name, item in self.recorded(run_id, "revision").items():
             drawn = {image["view"] for image in found if image["candidate"] == name}
             found += [
@@ -458,6 +532,8 @@ class Harness:
         task = parse(ExecutionTask, task)
         again = None if again is None else parse(Reexecution, again)
         run = self._run(task.run_id)
+        if task.use == "preview":
+            self._settle_others(run, f"{task.task_id}/{task.slot}")
         with self._leading(task.run_id) as leading:
             return self._execute(run, task, again, None, leading, leave, still, resend)
 
@@ -478,8 +554,13 @@ class Harness:
         with self.lead(run_id):
             if decision is not None:
                 return self._decide(run, request_id, parse(Decision, decision), still)
+            if request_id is None:
+                self._settle_others(run)
             refused = []
             for row in self._rows(run, request_id):
+                if row["run_id"] != run_id:
+                    self._settle_others(run, row["position"])
+                    continue
                 try:
                     self._recover(run, row["request_id"])
                 except Refused as refusal:
@@ -500,15 +581,7 @@ class Harness:
         rows = self._rows(run, request_id)
         position = rows[0]["position"] if request_id else ""
         with self.store.write() as db:
-            fresh = db.execute(
-                "INSERT OR IGNORE INTO revocations VALUES (?, ?, ?, ?)", (run_id, position, by, basis)
-            ).rowcount
-            if fresh:
-                event(db, run_id, request_id, "revoked", {"by": by, "basis": basis, "position": position}, self.clock())
-            for row in db.execute("SELECT * FROM requests WHERE run_id = ? AND state = 'reserved'", (run_id,)).fetchall():
-                if position in ("", row["position"]):
-                    self._end(db, row, "cancelled", "撤权时尚未发出")
-            db.execute("UPDATE requests SET stopping = 1 WHERE run_id = ? AND running AND ? IN ('', position)", (run_id, position))
+            self._withdraw(db, run, position, by, basis, request_id)
         for row in self._rows(run, None):
             if row["running"] and position in ("", row["position"]) and not self._halt(row["request_id"], "执行端已确认停止"):
                 with self.store.write() as db:
@@ -536,18 +609,19 @@ class Harness:
         return {"balance": self.balance(run_id)}
 
     def follow_up(self, run_id: str, request_id: str, reason: str) -> ExecutionTask:
-        """取回原任务，供以它为前序再执行。"""
-        row = self._rows(self._run(run_id), request_id)[0]
+        """取回原任务，供以它为前序再执行。前序出自别的运行时，新的一笔归这次运行和它的授权。"""
+        run = self._run(run_id)
+        row = self._rows(run, request_id)[0]
         with self.store.read() as db:
             returns = self._returns(db, row, reason)
-        return replace(parse(ExecutionTask, loads(self.store.fetch(row["task_ref"]))), returns=returns)
+        task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
+        return replace(task, returns=returns, run_id=run_id, grant_id=run["grant_id"])
 
     def _returns(self, db, last, reason: str) -> ReturnContract:
         """再执行应有的返回约定：补缺只要所缺的项数，其他原因沿用该位置最初的约定。"""
-        first = db.execute(
-            "SELECT * FROM requests WHERE run_id = ? AND position = ? ORDER BY rowid LIMIT 1",
-            (last["run_id"], last["position"]),
-        ).fetchone()
+        first = last
+        while first["predecessor"]:
+            first = self._row(db, first["predecessor"])
         source = last if reason == "fill_gap" else first
         returns = parse(ExecutionTask, loads(self.store.fetch(source["task_ref"]))).returns
         if reason == "fill_gap" and last["state"] == "partial":
@@ -572,6 +646,8 @@ class Harness:
                 "SELECT * FROM requests WHERE run_id = ? AND ? IN ('', request_id) ORDER BY rowid",
                 (run["run_id"], request_id or ""),
             ).fetchall()
+            if request_id and not rows:
+                rows = [row for row in self._shared(db, run) if row["request_id"] == request_id]
         if request_id and not rows:
             raise Refused("NOT_FOUND", f"运行 {run['run_id']} 下没有请求 {request_id}")
         return rows
@@ -580,6 +656,97 @@ class Harness:
     def _row(db, request_id: str):
         """在事务内重读一笔请求。"""
         return db.execute("SELECT * FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+
+    # ---- 跨运行的同一张图 ----
+
+    def _shared(self, db, run, position: str | None = None) -> list:
+        """别的运行为同一张图发过的请求，按登记次序。同一项目和操作者、同一份委托、这次运行也有的方案版本，才算同一张图。
+
+        带来的图可能出自上一版方案的位置，也在其中，只供查看和接续。
+        """
+        if run["kind"] != "search" or position and not db.execute(
+                "SELECT 1 FROM records WHERE run_id = ? AND kind = 'candidate' AND key = ?", (run["run_id"], position.partition("/")[0])).fetchone():
+            return []
+        commission = "COALESCE((SELECT ref FROM records WHERE run_id = {} AND kind = 'input' AND key = 'commission'), '')"
+        kept = [image["request_id"] for item in self._brought(db, run["run_id"]) for image in item["previews"]]
+        return db.execute(
+            "SELECT q.* FROM requests q JOIN runs r USING (run_id) WHERE r.project = ? AND r.operator = ? AND r.kind = 'search'"
+            f" AND q.run_id != ? AND ? IN ('', q.position) AND {commission.format('q.run_id')} = {commission.format('?')}"
+            " AND (q.request_id IN (SELECT value FROM json_each(?)) OR substr(q.position, 1, instr(q.position, '/') - 1)"
+            " IN (SELECT key FROM records WHERE run_id = ? AND kind = 'candidate')) ORDER BY q.rowid",
+            (self.project, self.operator, run["run_id"], position or "", run["run_id"], canonical(kept), run["run_id"])).fetchall()
+
+    @staticmethod
+    def _pictured(row) -> bool:
+        return row["state"] in ("received", "partial") and row["visibility"] != "mismatch" and bool(loads(row["result"])["complete"])
+
+    def _line(self, rows: list, run_id: str) -> list:
+        """一个位置的请求按前序连成的一条。通常只有一条，旧版的不同运行各出过一次时会有几条：取自己的，没有就取有图的、再取还没停止的。"""
+        after = {row["predecessor"]: row for row in rows if row["predecessor"]}
+        lines = []
+        for row in rows:
+            if row["predecessor"]:
+                continue
+            line = [row]
+            while line[-1]["request_id"] in after:
+                line.append(after[line[-1]["request_id"]])
+            lines.append(line)
+        return max(lines, default=[], key=lambda line: (
+            any(row["run_id"] == run_id for row in line), any(map(self._pictured, line)), any(row["running"] for row in line)))
+
+    def _claim(self, db, run, position: str, task: ExecutionTask, again: Reexecution | None):
+        """能不能为这张预览图另发一笔，只在登记的写事务里由这里决定。返回应直接取回的已有请求，为空才登记新的。
+
+        自己接着自己的上一笔重出，仍按同一运行内的规则核（_may_follow）。接着别的运行的，须整条都核实停止，因此不会有两笔同时在出。
+        """
+        line = self._line([*self._own(db, run["run_id"], position), *self._shared(db, run, position)], run["run_id"])
+        if not line:
+            return None
+        tip, busy = line[-1], next((row for row in line if row["running"] or row["state"] in IN_FLIGHT), None)
+        if not again:
+            if busy or any(map(self._pictured, line)):
+                return busy or next(row for row in reversed(line) if self._pictured(row))
+            raise Refused("CONFLICT", f"这张图已由运行 {tip['run_id']} 的 {tip['request_id']} 出过，没有得到图，请以它为前序再执行")
+        last = next((row for row in line if row["request_id"] == again.predecessor), None)
+        if not last:
+            return None
+        if last is not tip:
+            # 已经被接续过。要求相同又还没有结果或已得到图的，取回那一笔。
+            taken = line[line.index(last) + 1]
+            alike = {**loads(self.store.fetch(taken["task_ref"])), "run_id": task.run_id, "grant_id": task.grant_id} == dump(task)
+            if alike and taken is tip and (busy or self._pictured(tip)):
+                return tip
+            raise Refused("CONFLICT", f"{again.predecessor} 已经由运行 {taken['run_id']} 接着执行过，请以 {tip['request_id']} 为前序")
+        if last["run_id"] != run["run_id"] and busy:
+            raise Refused("CONFLICT", self._stuck(busy))
+        return None
+
+    @staticmethod
+    def _stuck(row) -> str:
+        return (
+            f"运行 {row['run_id']} 的 {row['request_id']} 已为这张图发出，还没有核实停止（{row['state']}），不能另发。"
+            "执行 resume 会先对账，核实停止且没有图之后才能接着补")
+
+    def _settle_others(self, run, position: str | None = None) -> None:
+        """同一张图由别的运行发出、还没有核实结束的，先对账。只查询和登记结论，不替它重发，也不替它取消。
+
+        那个运行正在推进时不打扰，仍按在途处理。
+        """
+        with self.store.read() as db:
+            rows = [row for row in self._shared(db, run, position) if row["running"]]
+        for row in rows:
+            if row["request_id"] in self._sending:
+                continue
+            with self._leading(row["run_id"], 0) as leading:
+                if leading:
+                    try:
+                        self._recover(self._run(row["run_id"]), row["request_id"], resend=False)
+                    except Refused:
+                        pass
+
+    @staticmethod
+    def _own(db, run_id: str, position: str) -> list:
+        return db.execute("SELECT * FROM requests WHERE run_id = ? AND position = ? ORDER BY rowid", (run_id, position)).fetchall()
 
     def _user_only(self, run, by: str) -> None:
         if by != run["operator"]:
@@ -791,6 +958,8 @@ class Harness:
                 old = self._row(db, request_id)
                 if old and old["task_ref"] != task_ref:
                     raise Refused("CONFLICT", f"请求 {request_id} 已登记过不同的内容或版本")
+                if not old and task.use == "preview" and (known := self._claim(db, run, position, task, again)):
+                    return self._view(run, known["request_id"])
                 resend = resend and bool(old) and old["state"] in ("reserved", "not_accepted") and not self._followed(db, request_id)
                 if not old or resend:
                     if not leading:
@@ -842,6 +1011,12 @@ class Harness:
         返回是否只是换了任务：前序从未被收下，这个机会现在改做另一项。这是头一次做这一项，不算重发，不用请用户决定。
         """
         last = self._row(db, again.predecessor)
+        if last and task.use == "preview" and last["run_id"] != run["run_id"]:
+            if last["request_id"] not in {row["request_id"] for row in self._shared(db, run, position)}:
+                raise Refused("INVALID_INPUT", "前序请求不是同一张图的")
+            if task.returns != self._returns(db, last, again.reason):
+                raise Refused("INVALID_INPUT", "再执行须沿用原返回约定")
+            return False
         if not last or (last["run_id"], last["position"]) != (run["run_id"], position):
             raise Refused("INVALID_INPUT", "前序请求不在同一运行的同一位置")
         if last["state"] in IN_FLIGHT:
@@ -864,13 +1039,12 @@ class Harness:
         return moved
 
     def _sends(self, db, run, position: str) -> int:
-        return db.execute(
-            "SELECT SUM(attempts) FROM requests WHERE run_id = ? AND position = ?", (run["run_id"], position)
-        ).fetchone()[0] or 0
+        """这个位置已执行几次。同一张图跨运行合计。"""
+        return sum(row["attempts"] for row in self._line([*self._own(db, run["run_id"], position), *self._shared(db, run, position)], run["run_id"]))
 
     def _dispatch(self, run, request_id: str, still=None) -> None:
         """发送前再核一次授权，再把状态改为已发出，然后发送并等到完成或超时。still 见 submit。"""
-        row = self._rows(run, request_id)[0]
+        row, stamp = self._rows(run, request_id)[0], self._stamp()
         task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
         outbound = Outbound(request_id, self.store.fetch(row["sent_ref"]), task.returns, self._outbound_images(task))
         with self.store.write() as db:
@@ -886,7 +1060,7 @@ class Harness:
             db.execute("UPDATE requests SET attempts = attempts + 1 WHERE request_id = ?", (request_id,))
             self._set(
                 db, row, "sent", None, attempt=row["attempts"] + 1, sent_ref=row["sent_ref"],
-                capabilities=self.executor.capabilities, delivery="pending",
+                capabilities=self.executor.capabilities, delivery="pending", runtime=stamp,
             )
         failure: list[Exception] = []
         barred: list[Refused] = []
@@ -1055,7 +1229,7 @@ class Harness:
                 "停位或决定之后才到的结果，只用于对账，不采用" if late else receipt.reason, settled, settled, 0,
                 raw=raw_ref, visibility=visibility, usage=receipt.usage, metered=receipt.metered,
                 **({"received_images": receipt.received_images} if task.images else {}),
-                over={k: v for k, v in actual.items() if k != "calls" and v > need.get(k, 0)},
+                over={k: v for k, v in actual.items() if k != "calls" and v > need.get(k, 0)}, **({"host": receipt.host} if receipt.host else {}),
             )
 
     @staticmethod
@@ -1089,8 +1263,8 @@ class Harness:
         if receipt and not (sending and receipt.outcome == "not_accepted"):
             self._receive(request_id, receipt)
 
-    def _recover(self, run, request_id: str) -> None:
-        """H08：按已提交状态恢复一笔请求。发不发有条件的只对账，登记了还没发的退回未受理，让出占用。
+    def _recover(self, run, request_id: str, resend: bool = True) -> None:
+        """H08：按已提交状态恢复一笔请求。发不发有条件的只对账，登记了还没发的退回未受理，让出占用。resend 为假时一律只对账。
 
         推进权在手，且本会话没有等着执行端返回，就说明没有别人在处理它。
         """
@@ -1108,7 +1282,7 @@ class Harness:
                         self._lookup(request_id, sending)
             # 对账可能刚查明从未受理，所以要不要重发按对账之后的状态定。
             row = self._rows(run, request_id)[0]
-            idle = row["state"] in ("reserved", "not_accepted") and self._needless(run, row)
+            idle = row["state"] in ("reserved", "not_accepted") and (not resend or self._needless(run, row))
             with self.store.write() as db:
                 row = self._row(db, request_id)
                 if idle and row["state"] == "reserved":
@@ -1139,7 +1313,11 @@ class Harness:
     def _decide(self, run, request_id: str, decision: Decision, still=None) -> dict:
         self._user_only(run, decision.by)
         row = self._rows(run, request_id)[0]
-        if row["state"] == "unresolved" and row["running"]:
+        if row["run_id"] != run["run_id"]:
+            self._settle_others(run, row["position"])
+            if decision.choice == "abandon":
+                raise Refused("DENIED", f"请求 {request_id} 属于运行 {row['run_id']}，是否放弃由那次运行决定")
+        elif row["state"] == "unresolved" and row["running"]:
             self._halt(request_id, "用户决定时，执行端已确认停止")
         if decision.choice == "abandon":
             with self.store.write() as db:
@@ -1167,7 +1345,7 @@ class Harness:
     # ---- 查询 ----
 
     def _view(self, run, request_id: str | None) -> dict:
-        """同一时刻的完整视图，全部取自一次读取。"""
+        """同一时刻的完整视图，全部取自一次读取。同一张图由别的运行发出的请求也在其中，写明是哪次运行。"""
         with self.store.read() as db:
             rows = db.execute("SELECT * FROM requests WHERE run_id = ? ORDER BY rowid", (run["run_id"],)).fetchall()
             balance = self._balance(db, run)
@@ -1178,12 +1356,14 @@ class Harness:
             expires = self._expires(db, run)
             started = db.execute("SELECT MIN(at) FROM events WHERE run_id = ? AND kind = 'reserved'", (run["run_id"],)).fetchone()[0]
             events = db.execute(
-                "SELECT kind, body, at FROM events WHERE run_id = ? AND request_id = ? ORDER BY seq",
-                (run["run_id"], request_id),
+                "SELECT kind, body, at FROM events WHERE request_id = ? ORDER BY seq", (request_id,),
             ).fetchall()
-            chains: dict[str, list] = {}
-            for row in rows:
-                chains.setdefault(row["position"], []).append(row)
+            groups: dict[str, list] = {}
+            for row in (*rows, *self._shared(db, run)):
+                groups.setdefault(row["position"], []).append(row)
+            chains = {key: self._line(found, run["run_id"]) for key, found in groups.items()}
+            rows = [row for found in groups.values() for row in found]
+            adopted = {tuple(loads(row["key"])) for row in records if row["kind"] == "image"}
             # 已登记未发的和等用户决定的，占用还没有结算，只核授权。
             barred = {
                 key: self._barred(db, run, key, None if chain[-1]["state"] in ("reserved", "unresolved") else loads(chain[-1]["need"]))
@@ -1203,7 +1383,7 @@ class Harness:
         if request_id is None:
             view["records"] = {f"{r['kind']}/{r['key']}": r["ref"] for r in records}
             view["positions"] = [
-                self._position(position, chain, barred[position], taken, position in open_) for position, chain in sorted(chains.items())]
+                self._position(position, chain, barred[position], taken, position in open_, run["run_id"], adopted) for position, chain in sorted(chains.items())]
             return view
         view["request"] = {
             **self._summary(chosen, taken),
@@ -1213,24 +1393,39 @@ class Harness:
             "events": [{"kind": e["kind"], "at": e["at"], **loads(e["body"])} for e in events],
         }
         name = chosen["position"]
-        view["position"] = self._position(name, chains[name], barred[name], taken, name in open_)
+        view["position"] = self._position(name, chains[name], barred[name], taken, name in open_, run["run_id"], adopted)
         return view
 
     @staticmethod
     def _summary(row, taken: dict) -> dict:
         """taken 是执行端有没有收下，假是能证明从未收下，空是说不清。"""
         return {
-            "request_id": row["request_id"], "position": row["position"], "state": row["state"],
+            "request_id": row["request_id"], "run_id": row["run_id"], "position": row["position"], "state": row["state"],
             "predecessor": row["predecessor"], "reason": row["reason"], "attempts": row["attempts"], "taken": taken[row["request_id"]],
             "note": row["note"], "running": bool(row["running"]), "visibility": row["visibility"], "reserved": loads(row["need"]),
             "settled": loads(row["settled"]), "metered": loads(row["metered"]), "result": loads(row["result"]),
             "task_ref": row["task_ref"], "sent_ref": row["sent_ref"], "raw_ref": row["raw_ref"],
         }
 
-    def _position(self, position: str, chain: list, barred: str | None, taken: dict, conditional: bool) -> dict:
+    def _used(self, line: list, position: str, run_id: str, adopted: set) -> list:
+        """这次运行看到这条的哪里为止。自己出过图的以自己最后一笔为准，否则以已经采用过的那张为准，都没有才看到最后。
+
+        所以别的运行后来重出，不会换掉这里已经判断过的图。
+        """
+        own = [number for number, row in enumerate(line, 1) if row["run_id"] == run_id]
+        known = [number for number, row in enumerate(line, 1) if self._pictured(row) and any(
+            (f"{DRAWN}{position}", image["ref"][:16]) in adopted for image in loads(row["result"]).get("images", []) if "ref" in image)]
+        for end in (own[-1:], known[-1:]):
+            if end and any(map(self._pictured, line[:end[0]])):
+                return line[:end[0]]
+        return line
+
+    def _position(self, position: str, line: list, barred: str | None, taken: dict, conditional: bool, run_id: str, adopted: set) -> dict:
         """采用哪些完整项：从最新一笔往前取。补缺放回前序所缺的位置，重出未得结果时仍用前序，
         送达不符或已按组包错误作废的原返不采用。
-        下一步需要派发而现在不能派发时，barred 写明原因，next 不再建议执行。"""
+        下一步需要派发而现在不能派发时，barred 写明原因，next 不再建议执行。
+        同一张图由别的运行出过的，follow 写明可以接着哪一笔补一次，为空就是现在不能补或不用补。"""
+        chain = self._used(line, position, run_id, adopted) if any(row["run_id"] != run_id for row in line) else line
         items, state = {}, chain[-1]["state"]
         for row in reversed(chain):
             if row["result"] and row["visibility"] != "mismatch" and row["state"] in ("received", "partial"):
@@ -1257,15 +1452,23 @@ class Harness:
             }.get(state)
         if conditional:
             hint = UNTAKEN
-        if state not in ("reserved", "partial", "failed", "not_accepted", "unresolved") and not (mismatch and state == "received"):
+        follow = None
+        if (tip := line[-1])["run_id"] != run_id and not items:
+            busy = next((row for row in line if row["running"] or row["state"] in IN_FLIGHT), None)
+            follow = None if busy else {"predecessor": tip["request_id"], "reason": self._next_reason(tip)}
+            hint = self._stuck(busy) if busy else f"运行 {tip['run_id']} 的 {tip['request_id']} 已停止，没有得到图，可以它为前序补一次"
+            barred = None if busy else barred
+        elif tip is not chain[-1]:
+            hint = f"运行 {tip['run_id']} 后来重出过这张图，这里仍用原来的。要再改请以 {tip['request_id']} 为前序"
+        elif state not in ("reserved", "partial", "failed", "not_accepted", "unresolved") and not (mismatch and state == "received"):
             barred = None
         if barred:
             hint = f"{'请用户决定是否放弃。' if state == 'unresolved' else ''}现在不能再执行：{barred}"
         return {
             "position": position, "use": use, "executor": task["executor"], "state": state, "conditional": conditional,
             "items": [items[slot] for slot in sorted(items)], "next": hint, "barred": barred,
-            "running": [row["request_id"] for row in chain if row["running"]],
+            "running": [row["request_id"] for row in line if row["running"]],
             # 最新一笔自己收齐才算完成，沿用前序结果不算。
             "complete": state == "received" and not mismatch,
-            "requests": [self._summary(row, taken) for row in chain],
+            "requests": [self._summary(row, taken) for row in line], "follow": follow,
         }

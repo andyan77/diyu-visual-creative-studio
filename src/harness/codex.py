@@ -63,6 +63,7 @@ class CodexExecutor:
         """folder 存放各请求的运行目录。codex_home 是专供本执行端使用、已由本人登录的 CODEX_HOME。都须在代码仓库外。"""
         self.folder, self.home = Path(folder).resolve(), Path(codex_home).resolve()
         self.model, self.command = model, command
+        self.settings = {"model": model or "没有指定，由 Codex 决定"}
 
     # 执行
 
@@ -161,6 +162,7 @@ class CodexExecutor:
         if not turn:
             return Receipt("stopped", reason=record.get("note") or "执行已停止，没有留下回合记录")
         contract, items = record["returns"], turn["items"]
+        host = {name: record[name] for name in ("model", "version") if record.get(name)} or None
         said = [item for item in items if item["type"] == "agentMessage" and item.get("phase") != "commentary"]
         raw = said[-1]["text"] if said else None
         drawn = [item for item in items if item["type"] == "imageGeneration"]
@@ -175,7 +177,7 @@ class CodexExecutor:
         outcome = {"completed": "completed", "failed": "failed"}.get(turn["status"], "stopped")
         return Receipt(
             outcome, raw, {"images": len(drawn)} if drawn or contract.get("images") else None, received["metered"],
-            received["text"], "。".join(filter(None, reasons)) or None, images, received["images"])
+            received["text"], "。".join(filter(None, reasons)) or None, images, received["images"], host)
 
     def _received(self, rollout: str | None) -> dict:
         """从会话记录读出实际提交的文字、图片和用量。格式不是公开约定，读不出就留空，不影响取回结果。"""

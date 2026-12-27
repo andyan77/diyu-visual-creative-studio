@@ -8,10 +8,12 @@ from dataclasses import replace
 
 from cie.matrix import Unsupported, check_effect, frozen, normalize
 from cie.questions import Answers
-from cie.tasks import discover, propose, task_matches
+from cie.state import owing
+from cie.tasks import aims, constrained, discover, propose, satisfies
 from contracts.codec import ContractError, digest, parse, text_digest
+from contracts.review import SearchState
 from contracts.search import (
-    Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
+    LOCK, Aim, Carried, Judgment, Matrix, OpenLimit, PlanResult, PlanRow, SearchSpec, TaskPlan, TaskSpec, Unselected, Want,
 )
 
 ALGORITHM = "exhaustive/1+sha256-rank/1"
@@ -24,14 +26,20 @@ def by_row(task: TaskSpec) -> tuple[str, str, str]:
 
 
 def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
-    """返回 TaskPlan、缺口或所需判断。resources 是各项资源的可用余量，calls 为执行次数。"""
+    """返回 TaskPlan、缺口或所需判断。resources 是各项资源的可用余量，calls 为执行次数。
+
+    首次规划时 state 为空。接续（spec.round 大于 1）时，state 是带来的成果现在的搜索状态，由 inherit 给出的计划起头。
+    """
     try:
         spec = parse(SearchSpec, spec)
         resources = parse(dict[str, int], resources, "资源快照")
         judgments = parse(tuple[Judgment, ...], judgments, "判断")
         rules = frozen(matrix, spec.matrix_ref)
         wanted = _check(spec, rules, state)
-        answers, opens = Answers(spec.lead, judgments), discover(spec, rules)
+        answers = Answers(spec.lead, judgments)
+        if spec.round > 1:
+            return _extend(spec, rules, wanted, parse(SearchState, state), resources, answers)
+        opens = discover(spec, rules)
     except ContractError as error:
         return PlanResult("INVALID_INPUT", reasons=(str(error),))
     except Unsupported as error:
@@ -80,6 +88,89 @@ def plan(spec, matrix, state, resources, judgments=()) -> PlanResult:
     ), used=answers.used)
 
 
+def inherit(spec, matrix, before, carried) -> PlanResult:
+    """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务）。
+
+    旧任务在新矩阵里的要求和要看的视图必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
+    """
+    try:
+        spec, before = parse(SearchSpec, spec), normalize(parse(Matrix, before))
+        rules = frozen(matrix, spec.matrix_ref)
+        carried = [(parse(str, position, "位置"), parse(TaskSpec, task)) for position, task in carried]
+        wanted = _check(spec, rules, True)
+        for task in {task.id: task for task in (*(task for _, task in carried), *(item.task for item in spec.resumed))}.values():
+            if _read(before, task) != _read(rules, task):
+                raise ContractError(f"新矩阵里，任务“{task.text}”的要求或要看的视图与当时派发的不同，不能直接接续。请用原来的矩阵，或不带这一项")
+    except ContractError as error:
+        return PlanResult("INVALID_INPUT", reasons=(str(error),))
+    except Unsupported as error:
+        return PlanResult("UNSUPPORTED", reasons=(str(error),))
+    return PlanResult("OK", _continued(spec, wanted, (), [task for _, task in carried], {}, tuple(
+        Carried(position, task.id, digest(task)) for position, task in carried)))
+
+
+def _read(rules, task: TaskSpec):
+    try:
+        return rules.brief(task), rules.needed(task)
+    except KeyError:
+        return None
+
+
+def _continued(spec, wanted, rows, tasks, resources, carried, **found) -> TaskPlan:
+    return TaskPlan(**{
+        "direction_order": (), "unselected": (), "excluded": (), "unresolved_limits": (), "truncated": 0, **found,
+        "schema": "task-plan/1", "spec_ref": digest(spec), "matrix_ref": spec.matrix_ref, "algorithm": ALGORITHM, "rows": rows,
+        "tasks": tuple({task.id: task for task in tasks}.values()), "resources": resources, "wanted": wanted, "carried": carried})
+
+
+def _extend(spec, rules, wanted, state: SearchState, resources, answers) -> PlanResult:
+    """只安排获准补的缺项和续做的任务，每条各占不同的一行，连同出图放得下才算可行。放不下就报缺口，不替用户减少。
+
+    已经够了的不补。锁定的关系不再改动。做过的任务，只在没有别的办法补这一项时才再做。
+    """
+    fill = tuple(Aim(rules.names[item.relation], item.effect) for item in spec.fill)
+    lacking_now = {(item.relation, item.effect): item.short for item in owing(state)}
+    for (relation, effect), wished in Counter((item.relation, item.effect) for item in fill).items():
+        if wished > (left := lacking_now.get((relation, effect), wished)):
+            raise ContractError(f"{relation}={effect} 现在还缺 {left} 个，获准补的有 {wished} 个，请改成实际缺的数量")
+    closed = {rules.names[item.relation] for item in spec.locks}
+    held = tuple(item.id for item in spec.fixed if item.id.startswith(LOCK))
+    resumed = tuple(replace(item, task=constrained(item.task, held)) for item in spec.resumed)
+    for item in resumed:
+        if touched := closed & {item.task.relation, *item.task.links}:
+            raise ContractError(f"续做的“{item.task.text}”会改动已锁定的 {'、'.join(sorted(touched))}")
+    order = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}")))
+    pool, found = {item.task.id: item.task for item in resumed}, {}
+    if fill:
+        candidates = propose(replace(spec, fill=fill), rules, answers, order)
+        if answers.needs:
+            return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+        found = {"excluded": candidates.excluded, "truncated": candidates.truncated}
+        free = [task for task in candidates.tasks if not closed & {task.relation, *task.links}]
+        for item in fill:
+            fit = [task for task in free if aims(task, item)]
+            fresh = [task for task in fit if task.id not in spec.tried]
+            enough = len(fresh) >= Counter(fill)[item]
+            pool |= {task.id: task for task in (fresh if enough else fit)}
+    required = (*fill, *resumed)
+    if len(pool) > MOST_CANDIDATES:
+        raise ContractError(f"一次最多接续 {MOST_CANDIDATES} 项，请分批")
+    room = replace(spec, required=required)
+
+    def spend(task: TaskSpec) -> dict[str, int]:
+        return whole(rules, task)
+    chosen, dropped = choose(pool.values(), room, resources, order, spend) if required else ([], {})
+    if required and not chosen:
+        return PlanResult("GAP", used=answers.used, reasons=tuple(_explain_gap(list(pool.values()), room, resources, spend)))
+    origins = {item.task.id: item.origin for item in resumed}
+    chosen.sort(key=lambda task: (task.priority, order.index(task.direction) if task.direction in order else len(order), task.id))
+    rows = tuple(PlanRow(f"b{spec.round}", f"o{i}", task.id, digest(task), origin=origins.get(task.id)) for i, task in enumerate(chosen, 1))
+    carried = tuple(Carried(key, item.task_id, digest(state.tasks[item.task_id])) for key, item in state.progress.items())
+    return PlanResult("OK", _continued(
+        spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order,
+        unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()), **found), used=answers.used)
+
+
 def _room_beside(chosen, opens, spec, rules, resources) -> bool:
     """没有写明的那次开放发现放得下：必保任务都在，它们和开放发现连同出图，资源都够。没有必保任务时，至少做得成一项定向任务。"""
     return any(
@@ -103,21 +194,28 @@ def _spare(chosen: list[TaskSpec], spec: SearchSpec, wanted) -> TaskSpec | None:
     return max(free, key=lambda task: (not aimed(task), chosen.index(task))) if free and len(chosen) > 2 else None
 
 
-def aims(task: TaskSpec, want: Want) -> bool:
-    """专业方认为这项任务适合尝试这一类作用。"""
-    return any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)
-
-
 def _check(spec, rules, state) -> tuple[Want, ...]:
     """返回已换成规范关系的 wanted。"""
-    if state:
-        raise Unsupported("按已有搜索状态规划随接续在 I3 接入，本版只接受空状态")
+    if bool(state) != (spec.round > 1):
+        raise ContractError("按已有搜索状态规划只用于接续：接续须给出状态，首次规划须为空")
+    if spec.round > 1:
+        if spec.mode != "PREPLAN" or spec.discovery or spec.required:
+            raise ContractError("接续只补获准的缺项，不改派，不另留开放发现，也不重列必保任务")
+        if spec.opportunities != len(spec.fill) + len(spec.resumed):
+            raise ContractError("接续的机会数应等于获准补的缺项加上续做的任务数")
+    elif spec.fill or spec.resumed or spec.locks:
+        raise ContractError("fill、resumed 和 locks 只用于接续")
+    for item in (*spec.fill, *spec.locks):
+        if item.relation not in rules.names:
+            raise ContractError(f"接续引用了不存在的关系 {item.relation}")
+        if isinstance(item, Aim):
+            check_effect(rules.relations, replace(item, relation=rules.names[item.relation]), "fill")
     if spec.mode == "FEEDBACK_REASSIGN" and not spec.wanted:
         known = "、".join(rules.key_relations) or "矩阵还没有声明作用类"
         raise ContractError(f"反馈改派缺 wanted：请写明需要哪类作用，每条写 relation 和 effect。可用的关系：{known}")
     if spec.mode == "FEEDBACK_REASSIGN" and not spec.wait_s:
         raise ContractError("反馈改派缺 wait_s：请写明留下的机会最多等多少秒，至少为 1")
-    if not spec.opportunities or not spec.max_outputs:
+    if spec.round == 1 and not (spec.opportunities and spec.max_outputs):
         raise ContractError("机会数和最多方案份数至少为 1")
     if not 1 <= spec.max_candidates <= MOST_CANDIDATES:
         raise ContractError(f"备选行数上限应在 1 到 {MOST_CANDIDATES} 之间")
@@ -172,13 +270,13 @@ def lacking(wanted: dict[str, int], left: dict[str, int]) -> list[str]:
     return [f"{name} 需要 {amount}，可用 {max(left.get(name, 0), 0)}" for name, amount in sorted(wanted.items()) if amount > left.get(name, 0)]
 
 
-def _limits(tasks, spec, resources) -> list[tuple[str, int, object]]:
+def _limits(tasks, spec, resources, spend) -> list[tuple[str, int, object]]:
     """（名称，可用量，某行占用量）。所有硬限用同一方式核对。"""
-    names = sorted({name for task in tasks for name in need(task)})
+    names = sorted({name for task in tasks for name in spend(task)})
     return [
         ("机会", spec.opportunities, lambda task: 1),
         ("方案份数", spec.max_outputs, lambda task: task.outputs),
-        *((name, resources.get(name, 0), lambda task, name=name: need(task).get(name, 0)) for name in names),
+        *((name, resources.get(name, 0), lambda task, name=name: spend(task).get(name, 0)) for name in names),
     ]
 
 
@@ -187,7 +285,7 @@ def _covers_required(combination, required) -> bool:
     if not required:
         return True
     return any(
-        task_matches(task, required[0]) and _covers_required(combination[:i] + combination[i + 1:], required[1:])
+        satisfies(task, required[0]) and _covers_required(combination[:i] + combination[i + 1:], required[1:])
         for i, task in enumerate(combination)
     )
 
@@ -196,10 +294,10 @@ def _combinations(tasks):
     return (c for size in range(1, len(tasks) + 1) for c in itertools.combinations(tasks, size))
 
 
-def choose(tasks, spec, resources, direction_order) -> tuple[list[TaskSpec], dict[str, str]]:
-    """按架构第 4.2.1 节逐级比较。返回入选行与其余各行的落选原因。"""
+def choose(tasks, spec, resources, direction_order, spend=need) -> tuple[list[TaskSpec], dict[str, str]]:
+    """按架构第 4.2.1 节逐级比较。返回入选行与其余各行的落选原因。spend 是一行要用多少，缺省只算构思。"""
     tasks = sorted(tasks, key=by_row)
-    limits = _limits(tasks, spec, resources)
+    limits = _limits(tasks, spec, resources, spend)
     left = [
         c for c in _combinations(tasks)
         if all(sum(map(amount, c)) <= available for _, available, amount in limits)
@@ -253,17 +351,21 @@ def compare(left, tasks, direction_order):
         left = kept
 
 
-def _explain_gap(tasks, spec, resources) -> list[str]:
+def _explain_gap(tasks, spec, resources, spend=need) -> list[str]:
     """列出光是满足必保任务就已超出的限额。"""
+    if lost := [item for item in spec.required if isinstance(item, Aim) and not any(satisfies(task, item) for task in tasks)]:
+        return [f"矩阵里没有还能用来补 {item.relation}={item.effect} 的操作（操作须在 fills 写明它）" for item in dict.fromkeys(lost)]
     if not tasks:
         return ["没有可用备选"]
-    missing = [r for r in spec.required if not any(task_matches(t, r) for t in tasks)]
+    missing = [r for r in spec.required if not any(satisfies(t, r) for t in tasks)]
     if missing:
         return [f"必保任务 {r.direction} {r.operator or ''}".rstrip() + " 没有可用备选" for r in missing]
     enough = [c for c in _combinations(tasks) if _covers_required(c, spec.required)]
     reasons = [
         f"{name}至少需要 {least}，可用 {available}"
-        for name, available, amount in _limits(tasks, spec, resources)
+        for name, available, amount in _limits(tasks, spec, resources, spend)
         if (least := min((sum(map(amount, c)) for c in enough), default=0)) > available
     ]
+    if not enough and spec.round > 1:
+        return ["可用的做法不够各补一项，有几项缺口只能靠同一项任务去补"]
     return reasons or ["各项限额单独都够，合在一起没有可行组合"]

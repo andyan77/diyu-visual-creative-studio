@@ -223,6 +223,37 @@ class Reviews:
     findings: tuple[Finding, ...] = added(())
 
 
+# ---- 接续 ----
+
+
+@dataclass(frozen=True)
+class Brought:
+    """接续时原样带来的一版方案：它在父运行的位置、当时派发的任务、原返来自哪次运行的哪笔请求，和现在用的预览图。"""
+
+    candidate: str
+    position: str
+    task: TaskSpec
+    run: str
+    request_id: str
+    executor: str
+    visible: bool
+    previews: tuple[Preview, ...] = ()
+
+
+@dataclass(frozen=True)
+class Continuation:
+    """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
+
+    views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
+    """
+
+    schema: Literal["continuation/1"]
+    parent: str
+    candidates: tuple[Brought, ...]
+    resumed: tuple[str, ...] = ()
+    views: tuple[str, ...] | None = None
+
+
 # ---- C05、C06：特征与比较 ----
 
 
@@ -439,6 +470,20 @@ class Action:
 
 
 @dataclass(frozen=True)
+class Due:
+    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案，一个方案只抵一项，不因兼有几种作用重复计数。"""
+
+    relation: str
+    effect: str
+    count: int
+    candidates: tuple[str, ...]
+
+    @property
+    def short(self) -> int:
+        return self.count - len(self.candidates)
+
+
+@dataclass(frozen=True)
 class AdvanceResult:
     status: Status
     state: SearchState | None = None
@@ -447,6 +492,7 @@ class AdvanceResult:
     convergence: tuple[Convergence, ...] = ()
     actions: tuple[Action, ...] = ()
     reasons: tuple[str, ...] = ()
+    due: tuple[Due, ...] = ()
 
 
 # ---- C08：反馈改派 ----
