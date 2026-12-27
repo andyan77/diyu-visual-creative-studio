@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from reassign import LENGTH, RHYTHM as CUFF, ROLES, FeedbackCase
+from casting import CastingCase
 from visual import ORDER, VisualCase
 
 from harness import Refused
@@ -48,6 +49,41 @@ class Browser:
 
 class DeskCase(Browser, VisualCase):
     pass
+
+
+class ExtendedPageTest(Browser, CastingCase):
+    """接续之后的页面：分得清是第几批，看得到约定缺几个，能锁定和解除局部。"""
+
+    def test_batches_shortage_and_locks_are_shown(self):
+        self.begin()
+        self.open()
+        home, sent = self.of("home"), len(self.texts())
+        found = self.state()
+        self.assertEqual((sum(item["short"] for item in found["due"]), found["locks"], found["lockable"]), (3, [], True))
+        self.assertEqual(self.get("lock", {"candidate": home, "relation": "cast", "locked": True})[0], 200)
+        self.assertEqual(self.state()["locks"], [{"relation": "cast", "candidate": home, "text": "人物安静看着商品", "recheck": False}])
+        self.assertEqual(self.get("lock", {"candidate": home, "relation": "没有", "locked": True})[0], 404)
+        self.assertEqual(len(self.texts()), sent)
+        self.studio()
+        self.ok(self.extend(fill=[{"relation": "scene", "effect": "studio"}]))
+        self.ok(self.now.deliver("r2"))
+        self.open("r2")
+        found = self.state()
+        names = {self.scheme(key): card["name"] for key, card in found["cards"].items()}
+        self.assertEqual(({names["home"], names["street"]}, names["studio"]), ({"方案 1", "方案 2"}, "第 2 批方案 1"))
+        self.assertEqual((sum(item["short"] for item in found["due"]), found["locks"][0]["candidate"]), (2, home))
+        for card in found["cards"].values():
+            self.assertEqual({self.get(f"image/{ref}")[0] for ref in card["images"].values()}, {200})
+            self.assertEqual(self.get(f"cea/{card['cea']}")[0], 200)
+        self.assertEqual(self.get("lock", {"candidate": home, "relation": "cast", "locked": False})[0], 200)
+        self.assertEqual(self.state()["locks"], [])
+
+    def test_a_formal_run_opened_for_rehearsal_cannot_be_locked(self):
+        self.rehearse = False
+        self.begin()
+        self.open()
+        self.assertFalse(self.state()["lockable"])
+        self.assertEqual(self.get("lock", {"candidate": self.of("home"), "relation": "cast", "locked": True})[0], 409)
 
 
 class FeedbackPageTest(Browser, FeedbackCase):

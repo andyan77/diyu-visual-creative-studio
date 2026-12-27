@@ -452,9 +452,9 @@ class Studio:
         names = {(item.relation, item.effect) for item in spec.fill}
         return any(item["short"] for item in due if (item["relation"], item["effect"]) in names)
 
-    def _due(self, run_id: str) -> list[dict]:
+    def _due(self, run_id: str, seen=None) -> list[dict]:
         spec, matrix, *_ = self._saved(run_id)
-        return self._owing(matrix, self._followed(run_id).due) if spec.wanted else []
+        return self._owing(matrix, self._followed(run_id, seen).due) if spec.wanted else []
 
     def _frozen(self, run_id: str) -> SearchSpec | None:
         """已登记的运行沿用当时冻结的规范，以后改了缺省值也能用原来的输入续跑。输入是否相同由 open_run 核对。"""
@@ -510,16 +510,16 @@ class Studio:
                 return PlanResult("NEEDS", needs=seen.needs, reasons=("带来的方案还有没判完的，先用 deliver 交回答，再继续",))
             # 带来的方案还缺、这次又获准补的图，先给它们留出来。
             pictures = len(self._drawable(run_id, seen.gaps))
-            left, state = {**left, **{name: max(left.get(name, 0) - pictures, 0) for name in ("calls", "images")}}, self._followed(run_id).state
+            left, state = {**left, **{name: max(left.get(name, 0) - pictures, 0) for name in ("calls", "images")}}, self._followed(run_id, seen).state
 
         def compute(answers):
             return cie.plan(inputs["spec"], inputs["matrix"], state, left, answers)
         return self._resolve(run_id, {"judgment": Judgment}, compute, supplied)[0]
 
-    def _followed(self, run_id: str):
-        """只凭已保存的判断算出的搜索状态。"""
+    def _followed(self, run_id: str, seen=None):
+        """只凭已保存的判断算出的搜索状态。seen 是刚看过的结果，已经算过就直接给。"""
         _, matrix, plan, _ = self._saved(run_id)
-        seen = self._look(run_id)[0]
+        seen = seen or self._look(run_id)[0]
         progress = review.progress(plan, accepted(self.harness.candidates(run_id)), lambda task, slot: None)
         found = review.follow(plan, matrix, progress, seen.features, seen.verdicts, seen.gaps)
         if found.status != "OK":
@@ -1207,11 +1207,13 @@ class Studio:
             }
             expected = sum(tasks[row["task_id"]]["outputs"] for row in saved["rows"])
             report["complete"] = sum(p["complete"] for p in view["positions"] if p["use"] == "ideation") == expected
-            if due := self._due(run_id):
+            spec, matrix, *_ = self._saved(run_id)
+            seen = self._look(run_id)[0] if matrix.views or spec.wanted else None
+            if due := self._due(run_id, seen):
                 report["due"] = due
-                report["complete"] = report["complete"] and not self._unfilled(self._saved(run_id)[0], due)
-            if self._saved(run_id)[1].views:
-                report["gaps"] = dump(self._look(run_id)[0].gaps)
+                report["complete"] = report["complete"] and not self._unfilled(spec, due)
+            if matrix.views:
+                report["gaps"] = dump(seen.gaps)
                 report["complete"] = report["complete"] and not report["gaps"]
             if feedback := self._feedback(run_id, None)[0]:
                 report["feedback"] = feedback

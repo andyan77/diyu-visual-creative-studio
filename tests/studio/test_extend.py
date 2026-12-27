@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 from casting import WANTED, CastingCase
+from reassign import PLACE, FeedbackCase
 
 STREET = "在街头快步走过"
 
@@ -210,6 +211,30 @@ class ResumedTest(CastingCase):
         self.assertEqual(self.got(use="idea"), 2)
 
 
+class SpareChanceTest(FeedbackCase):
+    """父运行按反馈改派留着一个机会：接续、恢复和改派是三件事，这个机会只做一次。"""
+
+    def test_a_spare_chance_taken_up_is_no_longer_reassigned(self):
+        question = self.offered()
+        child = {**self.grant, "id": "converge-2"}
+        done = self.now.extend("r2", "r1", child, resumed=[PLACE])
+        self.assertEqual((done["status"], self.got()), ("OK", (1, 0)), done)
+        self.assertEqual(done["plan"]["rows"][0]["origin"], f"r1/{PLACE}")
+        self.assertNotIn("feedback", done, "接续按预先规划做，不再改派")
+        self.assertEqual(self.now.confirm("r1", question, "confirmed")["status"], "DENIED")
+        for shift in (0, 3601):
+            self.shift = shift
+            self.now.resume("r1")
+        self.assertEqual(self.got(), (1, 0))
+
+    def test_a_chance_already_reassigned_and_sent_cannot_be_taken(self):
+        question = self.offered()
+        self.now.confirm("r1", question, "confirmed")
+        self.now.resume("r1")
+        done = self.now.extend("r2", "r1", {**self.grant, "id": "converge-2"}, resumed=[PLACE])
+        self.assertEqual((done["status"], self.got()), ("CONFLICT", (0, 1)))
+
+
 class LockTest(CastingCase):
     def test_the_person_stays_while_the_scene_changes(self):
         """锁定人物、只换场景。新图里看不见这个人物，只暂停那一版，带着问题重出，复验通过后照常。"""
@@ -277,6 +302,19 @@ class LockTest(CastingCase):
         self.assertFalse([text for key, text in self.texts() if key in mine and "已由用户锁定" in text])
         self.assertEqual(self.ok(self.now.deliver("r3")).get("locks", []), [])
         self.assertEqual([item["candidate"] for item in self.now.locks("r1")], [self.of("home")], "父运行里的决定不变")
+
+    def test_a_lock_whose_ground_fell_away_says_so(self):
+        """锁定之后主责更正了观察：锁定写明要复核，不悄悄换成新的作用，也不替用户解除。"""
+        self.begin()
+        home = self.of("home")
+        self.ok(self.now.lock("r1", home, "cast"))
+        asked = self.now.harness.recorded("r1", "question")
+        for key, item in self.now.harness.recorded("r1", "observation").items():
+            if asked[key]["subject"] == home:
+                item["effects"]["cast"] = "active"
+                self.now.deliver("r1", None, {"schema": "reviews/1", "observations": [item]})
+        self.assertEqual([(item["effect"], item["recheck"]) for item in self.now.locks("r1")], [("calm", True)])
+        self.assertTrue(self.now.deliver("r1")["locks"][0]["recheck"])
 
     def test_a_locked_relation_is_not_worked_on(self):
         """会改动人物的做法，锁定人物之后不拿来补场景。"""

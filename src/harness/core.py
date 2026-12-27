@@ -271,11 +271,11 @@ class Harness:
         ).fetchone()
 
     def recorded(self, run_id: str, kind: str, before: float | None = None) -> dict:
-        """这一类的全部记录。给出 before 时，取那一刻之前存着的那一版。"""
+        """这一类的全部记录，按存入的先后。给出 before 时，取那一刻之前存着的那一版。"""
         self._run(run_id)
         with self.store.read() as db:
             if before is None:
-                rows = db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = ?", (run_id, kind)).fetchall()
+                rows = db.execute("SELECT key, ref FROM records WHERE run_id = ? AND kind = ? ORDER BY rowid", (run_id, kind)).fetchall()
             else:
                 rows = [loads(row["body"]) for row in db.execute(
                     "SELECT body FROM events WHERE run_id = ? AND kind IN ('recorded', 'revised') AND at < ? ORDER BY seq", (run_id, before))]
@@ -724,8 +724,10 @@ class Harness:
 
         带来的图可能出自上一版方案的位置，也在其中，只供查看和接续。
         """
-        if run["kind"] != "search" or position and not db.execute(
-                "SELECT 1 FROM records WHERE run_id = ? AND kind = 'candidate' AND key = ?", (run["run_id"], position.partition("/")[0])).fetchone():
+        def mine(name: str):
+            return db.execute("SELECT 1 FROM records WHERE run_id = ? AND kind = 'candidate' AND key = ?", (run["run_id"], name)).fetchone()
+        # 预览图的位置只有“方案/视图”两段，构思的位置是三段。
+        if run["kind"] != "search" or position and (position.count("/") != 1 or not mine(position.partition("/")[0])):
             return []
         commission = "COALESCE((SELECT ref FROM records WHERE run_id = {} AND kind = 'input' AND key = 'commission'), '')"
         kept = [image["request_id"] for item in self._brought(db, run["run_id"]) for image in item["previews"]]

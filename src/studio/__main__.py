@@ -193,7 +193,8 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError) as error:
         result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise", "lock", "shelf", "trace") or result["complete"])
+    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise", "lock", "shelf", "trace")
+                                             or getattr(options, "plan_only", False) or result["complete"])
     return 0 if finished else 1
 
 

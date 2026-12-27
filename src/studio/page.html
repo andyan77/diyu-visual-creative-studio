@@ -204,9 +204,9 @@ function picked() {
         item.recheck && h("span", {class: "tag warn"}, "依据有变，需复核"), item.stand_in && h("span", {class: "tag warn"}, "演练"));
     })));
 }
-// 约定要几个、还缺几个。选了多少不能代替交了多少。
+// 约定要几个、还缺几个。清单组织好之后，由清单自己的说明写明。
 function due() {
-  const short = data.due.filter(item => item.short);
+  const short = data.status === "OK" ? [] : data.due.filter(item => item.short);
   return short.length ? h("div", {class: "note"}, list(short.map(item => `约定要 ${item.count} 个“${item.text}”，还缺 ${item.short} 个`))) : null;
 }
 function locked() {

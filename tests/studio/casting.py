@@ -1,12 +1,13 @@
 """人物与场景分开决定的样例：约定五个场景各一版，父运行先做出两版，其余由接续补。
 
-图是程序生成的纯色图，每张图里“实际画了什么”写在 facts。所有判断、锁定、选定都是替代数据，不代表专业质量。
+图是程序画的示意图，从文件名就知道画的是哪个场景。所有判断、锁定、选定都是替代数据，不代表专业质量。
 """
 
 import hashlib
 import time
 
 from support import StudioCase
+from visual import painter
 
 from contracts.codec import parse
 from contracts.review import OBSERVER
@@ -16,8 +17,9 @@ from harness.controlled import ControlledExecutor, draw
 from studio import Studio
 from studio.intake import attach
 
+drawing = painter("casting")
 # 方案原文里的一句 → 这一版是哪个场景。
-SCHEMES = {"坐在窗边": "home", "在街头快步走过": "street", "立在纯色背景前": "studio", "站在舞台追光里": "stage", "走在田野小路上": "field"}
+SCHEMES = {text: name for name, (*_, text) in drawing.SCENES.items()}
 WANTED = tuple({"relation": "scene", "effect": name} for name in ("studio", "stage", "field"))
 
 
@@ -27,19 +29,15 @@ class CastingCase(StudioCase):
     def setUp(self):
         super().setUp()
         self.shelf = self.home / "drawn"
-        self.shelf.mkdir()
-        self.pictures, self.names = {}, {}
-        self.picture("product")
-        for text, name in SCHEMES.items():
-            for view, words in (("full", "全景，环境"), ("face", "人物近景")):
-                self.pictures[f"{text} & 这一张的视图：{words}"] = [self.picture(f"{name}-{view}")]
-        for image in self.commission["images"]:
-            image["path"] = str(self.shelf / image["path"])
-        self.commission, self.paths = attach(self.commission, self.shelf)
+        # 用例改过的委托照改过的来，只取图片路径。
+        drawn, self.pictures = drawing.prepare(self.shelf)
+        self.commission, self.paths = attach({**self.commission, "images": drawn["images"]}, self.shelf)
+        self.names = {hashlib.sha256((self.shelf / f"{name}.png").read_bytes()).hexdigest(): name for name in drawing.PICTURES}
         # 近景里的人物，缺省都安静。verdicts 是主责对某个场景的合格判断。
         self.people, self.verdicts, self.asked, self.shift, self.develop = {}, {}, [], 0, {}
 
     def picture(self, name):
+        """另画一张，用来替换样例里的。"""
         path = self.shelf / f"{name}.png"
         path.write_bytes(draw(name))
         self.names[hashlib.sha256(path.read_bytes()).hexdigest()] = name

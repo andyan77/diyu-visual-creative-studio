@@ -34,6 +34,27 @@ class CommandLineTest(unittest.TestCase):
     def inputs(self, case):
         return [item for name in ("commission", "matrix", "grant") for item in (f"--{name}", str(CASES / case / f"{name}.json"))]
 
+    def test_continue_look_back_and_trace(self):
+        """I3.4：从只规划过的运行接续，找回没有派发的，查当时的版本。每条命令都是新进程。"""
+        case, grant = "four-pick-three", str(CASES / "four-pick-three" / "grant.json")
+        judged = ["--judgments", str(CASES / case / "judgments.json")]
+        self.studio("plan", "--run", "f1", *self.inputs(case), *judged)
+        code, kept = self.studio("shelf", "--run", "f1")
+        waiting = [item["opportunity"] for item in kept["not_sent"] if item["kind"] == "planned"]
+        self.assertEqual((code, waiting), (0, ["b1/o1", "b1/o2", "b1/o3"]))
+        code, planned = self.studio("extend", "--run", "f2", "--from", "f1", "--grant", grant, "--resume", "b1/o2", "--plan-only")
+        self.assertEqual((code, [row["origin"] for row in planned["plan"]["rows"]]), (0, ["f1/b1/o2"]))
+        code, done = self.studio("resume", "--run", "f2")
+        self.assertEqual((code, done["complete"], len(done["positions"])), (0, True, 1))
+        code, rest = self.studio("resume", "--run", "f1")
+        self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 3, "两次运行合起来每项只发一次")
+        code, found = self.studio("trace", "--run", "f2")
+        self.assertEqual((code, found["parent"], found["unknown"], len(found["runtimes"])), (0, "f1", [], 1))
+        code, refused = self.studio("extend", "--run", "f3", "--from", "f1", "--grant", grant, "--resume", "b1/o1")
+        self.assertEqual((code, refused["status"]), (1, "CONFLICT"))
+        self.assertEqual(self.studio("lock", "--run", "f2", "--candidate", "C-0", "--relation", "r")[0], 1)
+        self.assertEqual(self.studio("extend", "--run", "f4", "--from", "没有", "--grant", grant)[1]["status"], "NOT_FOUND")
+
     def test_plan_judge_run_query(self):
         case = "four-pick-three"
         code, first = self.studio("plan", "--run", "f1", *self.inputs(case))

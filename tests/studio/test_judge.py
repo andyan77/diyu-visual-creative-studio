@@ -15,6 +15,22 @@ class JudgeTest(VisualCase):
         self.start(studio)
         return studio
 
+    def test_after_a_continuation_only_what_is_new_is_judged(self):
+        """接续带来的判断不再花次数。新运行里只多问没有判过的。"""
+        studio = self.prepare()
+        first = studio.deliver("r1", judge=True)
+        self.assertEqual(first["status"], "OK")
+        seen = len(Reader.seen)
+        done = studio.extend("r2", "r1", {**self.grant, "id": "visual-2"})
+        self.assertEqual((done["status"], done["complete"]), ("OK", True), done)
+        listed = studio.deliver("r2", judge=True)
+        self.assertEqual((listed["status"], len(Reader.seen), [item["id"] for item in listed["list"]]), ("OK", seen, [item["id"] for item in first["list"]]))
+        kept, = [item["id"] for item in first["list"] if INVERT in item["proposal"]]
+        studio.extend("r3", "r1", {**self.grant, "id": "visual-3"}, candidates=[item["id"] for item in first["list"] if item["id"] != kept])
+        listed = studio.deliver("r3", judge=True)
+        self.assertEqual((listed["status"], {kind for kind, *_ in Reader.seen[seen:]}), ("OK", {"ranking"}), "少了一版，只有排序要重作")
+        self.assertFalse([text for _, text, _ in Reader.seen[seen:] if kept in text or INVERT in text])
+
     def test_model_answers_every_question_and_is_marked(self):
         studio = self.prepare()
         self.assertEqual(studio.deliver("r1")["status"], "NEEDS")
