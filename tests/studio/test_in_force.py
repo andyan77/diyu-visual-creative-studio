@@ -2,7 +2,7 @@
 
 import unittest
 
-from reassign import NEW, OLD, FeedbackCase
+from reassign import NEW, OLD, PLACE, FeedbackCase
 
 
 class AnswerTest(FeedbackCase):
@@ -41,7 +41,7 @@ class AnswerTest(FeedbackCase):
                 self.assertTrue(self.tasks()["o3"].startswith(OLD))
 
     def test_a_change_of_mind_while_deciding_takes_effect(self):
-        """算完要换、还没有登记替换时改口：同一次 resume 就按改口后的办。"""
+        """算完要换、还没有登记替换时改口：同一次 resume 就按改口后的办，登记过的替换随即撤回。"""
         question = self.offered()
         self.now.confirm("r1", question, "confirmed")
         other, self.now = self.now, self.studio()
@@ -54,7 +54,8 @@ class AnswerTest(FeedbackCase):
             return assign(*given)
         self.now.harness.assign = step
         done = self.now.resume("r1")
-        self.assertEqual((self.got(), done["complete"], self.now.harness.recorded("r1", "assignment")), ((1, 0), True, {}))
+        self.assertEqual((self.got(), done["complete"], done["refused"], done["feedback"]["assigned"]), ((1, 0), True, [], None))
+        self.assertIsNone(self.now.harness.recorded("r1", "assignment")[PLACE]["task"])
 
     def test_a_change_of_mind_after_dispatch_is_told_so(self):
         question = self.offered()

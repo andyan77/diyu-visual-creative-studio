@@ -7,6 +7,7 @@ from support import FIELDS, SearchCase, grant, row, task
 
 from contracts.codec import digest, parse
 from contracts.search import TaskSpec
+from harness import Refused
 
 PLACE = "b1/o2"
 
@@ -39,6 +40,13 @@ class AssignTest(SearchCase):
     def now(self, harness, run_id="s1"):
         plan, _ = harness.current_plan(run_id)
         return [(item.opportunity, item.task_id, item.replaces) for item in plan.rows]
+
+    def holding(self, harness, run_id="s1"):
+        """提出的一方给的再核办法：那份回答还是 yes 才放行。"""
+        def still():
+            if harness.recorded(run_id, "finding")["Q"] != {"answer": "yes"}:
+                raise Refused("CONFLICT", "回答刚改过")
+        return still
 
     def test_only_the_current_task_can_be_sent(self):
         harness = self.begin()
@@ -86,33 +94,34 @@ class AssignTest(SearchCase):
             self.assertEqual(harness.assign("s1", PLACE, *given)["status"], answer)
         self.assertEqual((self.now(harness)[1], harness.recorded("s1", "assignment")[PLACE]["basis"]), (("o2", "T-3", "T-2"), {"why": "y"}))
 
-    def test_a_replacement_lapses_when_what_it_relies_on_changes(self):
-        """依据改过，替换就不能派发，也不能登记。撤回后原任务照常。已经派发的不受影响，同一机会余下的份数照发。"""
-        yes = {"answer": "yes"}
-        for moment in ("登记前", "派发前", "派发后"):
-            with self.subTest(moment):
-                run_id = f"s{moment}"
-                harness = self.begin(run_id)
-                double = {**self.other, "outputs": 2}
-                harness.record(run_id, "finding", "Q", yes)
-                if moment == "登记前":
-                    harness.record(run_id, "finding", "Q", {"answer": "no"}, revise=True)
-                done = harness.assign(run_id, PLACE, double, {}, {"finding": {"Q": yes}})
-                self.assertEqual(done["status"], "CONFLICT" if moment == "登记前" else "OK")
-                if moment == "登记前":
-                    self.assertEqual(self.now(harness, run_id)[1][1], "T-2")
-                    continue
-                if moment == "派发后":
-                    self.assertEqual(harness.submit(self.job(double, run_id=run_id))["status"], "OK")
-                harness.record(run_id, "finding", "Q", {"answer": "no"}, revise=True)
-                late = harness.submit(self.job(double, run_id=run_id, slot="s2"))
-                if moment == "派发后":
-                    self.assertEqual(late["status"], "OK")
-                    continue
-                self.assertEqual((late["status"], "finding/Q 刚改过" in late["reason"], harness.query(run_id)["positions"]), ("CONFLICT", True, []))
-                self.assertEqual(harness.submit(self.job(self.kept, run_id=run_id))["status"], "INVALID_INPUT", "撤回之前原任务也不能发")
-                harness.assign(run_id, PLACE, None)
-                self.assertEqual(harness.submit(self.job(self.kept, run_id=run_id))["status"], "OK")
+    def test_what_no_longer_holds_is_not_registered(self):
+        """登记请求时再核不成立：不登记，也不占额度。撤回替换之前原任务也不能发，撤回后照常。"""
+        harness = self.begin()
+        harness.record("s1", "finding", "Q", {"answer": "yes"})
+        harness.assign("s1", PLACE, self.other, {})
+        harness.record("s1", "finding", "Q", {"answer": "no"}, revise=True)
+        before = harness.query("s1")["balance"]
+        late = harness.submit(self.job(self.other), still=self.holding(harness))
+        self.assertEqual((late["status"], late["reason"]), ("CONFLICT", "回答刚改过"))
+        self.assertEqual((harness.query("s1")["positions"], harness.query("s1")["balance"]), ([], before))
+        self.assertEqual(harness.submit(self.job(self.kept))["status"], "INVALID_INPUT", "撤回之前原任务也不能发")
+        harness.assign("s1", PLACE, None)
+        self.assertEqual(harness.submit(self.job(self.kept))["status"], "OK")
+
+    def test_a_record_is_kept_only_while_it_holds(self):
+        """保存记录时再核不成立就不存，旧的不动。内容与已存的相同时不必再核。"""
+        harness = self.begin()
+        harness.record("s1", "finding", "Q", {"answer": "no"})
+        with self.assertRaises(Refused):
+            harness.record("s1", "consent", "Q", {"answer": "yes"}, revise=True, still=self.holding(harness))
+        self.assertEqual(harness.recorded("s1", "consent"), {})
+        harness.record("s1", "finding", "Q", {"answer": "yes"}, revise=True)
+        harness.record("s1", "consent", "Q", {"answer": "yes"}, revise=True, still=self.holding(harness))
+        harness.record("s1", "finding", "Q", {"answer": "no"}, revise=True)
+        harness.record("s1", "consent", "Q", {"answer": "yes"}, revise=True, still=self.holding(harness))
+        with self.assertRaises(Refused):
+            harness.record("s1", "consent", "Q", {"answer": "maybe"}, revise=True, still=self.holding(harness))
+        self.assertEqual(harness.recorded("s1", "consent"), {"Q": {"answer": "yes"}})
 
     def turned_away(self, harness, item, run_id="s1", **changes):
         """交出去一次，执行端没有收下。返回请求号。"""
@@ -137,22 +146,25 @@ class AssignTest(SearchCase):
                 follow = {"predecessor": request, "reason": "user_request"}
                 self.assertEqual(harness.submit(self.job(first, run_id=run_id), follow)["status"], "CONFLICT", "任务没换，只能沿用原来的身份")
                 self.assertEqual(harness.assign(run_id, PLACE, None if name == "撤回" else self.other, {})["changed"], True)
-                refused, = harness.resume(run_id, request)["refused"]
-                self.assertEqual((refused["status"], self.received() - before), ("INVALID_INPUT", 0), "已经换掉的，指明了也不发")
+                self.assertEqual((harness.resume(run_id, request)["refused"], self.received() - before), ([], 0), "已经换掉的，指明了也不发")
+                self.assertEqual(harness.submit(self.job(first, run_id=run_id), resend=True)["status"], "INVALID_INPUT")
                 self.assertEqual(harness.submit(self.job(then, run_id=run_id), follow)["status"], "OK")
                 self.assertEqual((harness.resume(run_id)["refused"], self.received() - before), ([], 1))
                 self.assertEqual(harness.balance(run_id)["calls"], calls - 2, "没被收下的那次和收下的这次")
                 self.assertEqual(harness.assign(run_id, PLACE, self.other if name == "撤回" else None, {})["status"], "CONFLICT")
 
     def test_a_resend_checks_the_grounds_again(self):
-        """替换登记过、没有被收下，依据随后改了：指明重发时在写事务里拦下。改回来就能发。"""
+        """替换登记过、没有被收下，依据随后改了：再发时在写事务里拦下。改回来就能发。指明请求恢复或重复提交，都不再发。"""
         harness = self.begin()
         harness.record("s1", "finding", "Q", {"answer": "yes"})
-        harness.assign("s1", PLACE, self.other, {}, {"finding": {"Q": {"answer": "yes"}}})
+        harness.assign("s1", PLACE, self.other, {})
         request = self.turned_away(harness, self.other)
-        for answer, status, count in (("no", ["CONFLICT"], 0), ("yes", [], 1)):
+        for answer, status, count in (("no", "CONFLICT", 0), ("yes", "OK", 1)):
             harness.record("s1", "finding", "Q", {"answer": answer}, revise=True)
-            self.assertEqual(([item["status"] for item in harness.resume("s1", request)["refused"]], self.received()), (status, count))
+            self.assertEqual((harness.resume("s1", request)["refused"], harness.submit(self.job(self.other))["status"], self.received()), ([], "OK", 0))
+            before = harness.balance("s1")["calls"]
+            done = harness.submit(self.job(self.other), still=self.holding(harness), resend=True)
+            self.assertEqual((done["status"], self.received(), before - harness.balance("s1")["calls"]), (status, count, count), "登记时就拦下，不白花次数")
 
     def test_a_change_between_registering_and_taking_stops_it(self):
         """请求已经登记，执行端收下之前依据改了、或任务换掉了：在收下的那个事务里拦住，留作没有被收下。"""
@@ -161,7 +173,7 @@ class AssignTest(SearchCase):
                 run_id = f"s{name}"
                 harness, before = self.begin(run_id), self.received()
                 harness.record(run_id, "finding", "Q", {"answer": "yes"})
-                harness.assign(run_id, PLACE, self.other, {}, {"finding": {"Q": {"answer": "yes"}}})
+                harness.assign(run_id, PLACE, self.other, {})
                 dispatch = harness._dispatch
 
                 def late(*given):
@@ -171,7 +183,7 @@ class AssignTest(SearchCase):
                         self.assertEqual(harness.assign(run_id, PLACE, None)["status"], "OK")
                     return dispatch(*given)
                 harness._dispatch = late
-                self.assertEqual(harness.submit(self.job(self.other, run_id=run_id))["status"], "CONFLICT")
+                self.assertEqual(harness.submit(self.job(self.other, run_id=run_id), still=self.holding(harness, run_id))["status"], "CONFLICT")
                 place, = harness.query(run_id)["positions"]
                 self.assertEqual((place["state"], place["requests"][0]["taken"], self.received() - before), ("not_accepted", False, 0))
 
@@ -229,7 +241,7 @@ class AssignTest(SearchCase):
                 start.wait()
                 work()
             threads = [threading.Thread(target=act, args=(work,)) for work in (
-                lambda: harness.assign(run_id, PLACE, None), lambda: harness.resume(run_id, request),
+                lambda: harness.assign(run_id, PLACE, None), lambda: harness.submit(self.job(self.other, run_id=run_id), resend=True),
                 lambda: harness.submit(self.job(self.kept, run_id=run_id), {"predecessor": request, "reason": "user_request"}))]
             for thread in threads:
                 thread.start()
@@ -324,7 +336,7 @@ class AssignTest(SearchCase):
         self.assertEqual((harness.query("s1")["positions"], harness.query("s1")["balance"], self.received()), ([], before, 0))
 
     def test_extra_work_is_not_retried_on_its_own(self):
-        """对照图没有被受理：resume 只对账。指明请求才重发，发出之后要给别的任务留够。"""
+        """对照图没有被受理：resume 只对账，指明请求也一样。提出的一方说要再发才发，发出之后要给别的任务留够。"""
         harness = self.begin(limits={"calls": 3, "images": 2})
         harness.record("s1", "probe", "P-1", {"question_id": "Q-1"})
         harness.executor.faults["对照"] = "reject"
@@ -334,11 +346,12 @@ class AssignTest(SearchCase):
         self.assertEqual((tight["status"], "另须留下 3" in tight["reason"], harness.query("s1")["positions"]), ("LIMIT", True, []))
         self.assertEqual(harness.submit(job, None, {"calls": 2, "fee": 9})["request"]["state"], "not_accepted", "用不到的资源不必留")
         request, = [item["requests"][0]["request_id"] for item in harness.query("s1")["positions"]]
-        self.assertEqual((harness.resume("s1")["refused"], self.received()), ([], 0))
-        self.assertIn("仍需要时", harness.query("s1")["positions"][0]["next"])
-        for leave, state, refused in (({"images": 2}, "not_accepted", 1), ({"calls": 1, "images": 1}, "received", 0)):
-            done = harness.resume("s1", request, leave=leave)
-            self.assertEqual((done["request"]["state"], len(done["refused"])), (state, refused))
+        for named in (None, request):
+            self.assertEqual((harness.resume("s1", named)["refused"], self.received()), ([], 0))
+        self.assertIn("由提出的一方按现在的依据决定", harness.query("s1")["positions"][0]["next"])
+        for leave, state, status in (({"images": 2}, "not_accepted", "LIMIT"), ({"calls": 1, "images": 1}, "received", "OK")):
+            self.assertEqual(harness.submit(job, None, leave, resend=True)["status"], status)
+            self.assertEqual(harness.query("s1", request)["request"]["state"], state)
 
     def test_a_contrast_picture_needs_its_own_permission(self):
         """对照图是单独的用途，须对应已登记的一次对照，和预览图共用图片额度。"""

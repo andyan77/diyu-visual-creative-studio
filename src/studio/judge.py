@@ -52,7 +52,6 @@ class ModelJudge:
         parts["question"] = [question.text]
         parts["returns"] = ["返回一个 JSON 列表，共 1 项，字段如下，每个都要写：", *(f"{name}：{text}" for name, text in fields.items())]
         again = None
-        self._retry(question)
         for _ in range(2):
             request, answer = self._send(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields), again)
             try:
@@ -71,26 +70,18 @@ class ModelJudge:
             return "packaging_error"
         return "fill_gap" if request["state"] == "partial" else "user_request"
 
-    def _retry(self, question: Question) -> None:
-        """上次没有被受理的，现在仍要问，才沿用原身份再发。"""
-        place = next((item for item in self.harness.query(self.run_id)["positions"] if item["position"] == f"{question.id}/a1"), None)
-        if place and place["state"] == "not_accepted":
-            for item in self.harness.resume(self.run_id, place["requests"][-1]["request_id"], leave=self.leave)["refused"]:
-                raise Refused(item["status"], self._unsent(item["reason"]))
-
-    def _unsent(self, reason: str) -> str:
-        return f"看图判断没有发出{'，要先给计划里还没做完的任务留够次数' if self.leave.get('calls') else ''}：{reason}"
-
     def _send(self, question: Question, parts: dict, images: list, fields: tuple[str, ...], again) -> tuple[dict, dict | None]:
+        """问一次。上次没有被受理的，现在仍要问，就沿用原身份再发。"""
         grant = parse(Grant, self.harness.recorded(self.run_id, "input")["grant"])
         done = self.harness.submit(ExecutionTask(
             schema="execution-task/1", run_id=self.run_id, project=self.spec.project, operator=self.harness.operator,
             grant_id=grant.id, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),
             slot="a1", segments=segments(parts), visible=tuple(dict.fromkeys([*parts, *(image.source for image in images)])),
             must_carry=tuple(line for lines in parts.values() for line in lines), returns=ReturnContract(1, fields),
-            images=tuple(images)), again, self.leave)
+            images=tuple(images)), again, self.leave, resend=True)
         if done["status"] != "OK":
-            raise Refused(done["status"], self._unsent(done["reason"]))
+            room = "，要先给计划里还没做完的任务留够次数" if self.leave.get("calls") else ""
+            raise Refused(done["status"], f"看图判断没有发出{room}：{done['reason']}")
         # 不能证明看到了全部图和文字的回答不用。
         items = done["position"]["items"] if done["request"]["visibility"] == "confirmed" else []
         return done["request"], items[0]["item"] if items else None

@@ -16,7 +16,7 @@ from contracts.review import (
     ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held,
     Interchange, Placement, Ranking, Verdict,
 )
-from contracts.search import OPEN, DeliveryDirection, SearchSpec
+from contracts.search import OPEN, DeliveryDirection, Question, SearchSpec
 
 
 @answered(DeliverResult)
@@ -158,10 +158,7 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
     def agreed(group: tuple[str, ...]) -> bool:
         if len(group) == 1 or not any(features[name].evidence for name in group):
             return True
-        answer = merges.get(question("merge", f"{direction.id}:{'+'.join(group)}", (
-            f"在交付方向 {direction.label or direction.id} 上，主责判定 {'、'.join(group)} 用于这份委托时可以互换。"
-            "看过原图后，是否同意只展示其中最推荐的一个，其余收在它下面？不回答就分开展示"),
-            spec, _premise(direction, {name: grounds(features[name]) for name in group}), *group, by=USER))
+        answer = merges.get(_merging(spec, direction, group, features))
         return answer is not None and answer.answer == "confirmed"
 
     for name in eligible:
@@ -173,6 +170,20 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
         whole = all(links[member] == reach for member in reach)
         groups[name] = tuple(sorted(reach)) if whole and agreed(tuple(sorted(reach))) else (name,)
     return groups
+
+
+def _merging(spec, direction, group: tuple[str, ...], features) -> Question:
+    return question("merge", f"{direction.id}:{'+'.join(group)}", (
+        f"在交付方向 {direction.label or direction.id} 上，主责判定 {'、'.join(group)} 用于这份委托时可以互换。"
+        "看过原图后，是否同意只展示其中最推荐的一个，其余收在它下面？不回答就分开展示"),
+        spec, _premise(direction, {name: grounds(features[name]) for name in group}), *group, by=USER)
+
+
+def merging(spec, matrix, asked, features) -> bool:
+    """请用户确认的这一组合并，按现在的特征重新问，还是不是同一个问题。作用或图有一处变了、打不开，就不是。"""
+    spec, asked, features = parse(SearchSpec, spec), parse(Question, asked), {item.candidate: item for item in features}
+    direction, group = frozen(matrix, spec.matrix_ref).delivery.get(asked.subject.partition(":")[0]), asked.materials[2:]
+    return bool(direction) and set(group) <= set(features) and _merging(spec, direction, group, features).id == asked.id
 
 
 def _premise(direction: DeliveryDirection, found: dict) -> list:

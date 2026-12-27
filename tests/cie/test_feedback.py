@@ -167,6 +167,20 @@ class ConditionTest(unittest.TestCase):
                 board.left = {"calls": 99, "images": 99, "fee": 99}
                 self.assertEqual(board.weigh()[0].change is not None, fits)
 
+    def test_fewer_pictures_do_not_pay_for_more_outputs(self):
+        """总执行次数同是 4：原任务一份三个视图，替代任务两份各一个视图。份数超了就不换，反过来出图多了也不换。"""
+        for old, new, wide, fits in ((1, 2, "rb", False), (2, 1, "ra", False), (2, 2, "rb", True)):
+            with self.subTest(old=old, new=new, wide=wide):
+                found = rules(fill={**FILL, "outputs": new})
+                found["search_directions"][2]["operators"][0]["outputs"] = old
+                found["views"] += [{"id": "x", "text": "侧面"}]
+                next(item for item in found["relations"] if item["id"] == wide)["views"] = ["v", "w", "x"]
+                works = {"甲": {"task": ONE, "effects": {"ra": "e1"}}, "乙": {"task": TWO, "effects": {"ra": "e1"}}}
+                board = Board(works, found, max_outputs=9)
+                board.pictures = {name: {view: f"{name}{view}图" for view in "vwx"} for name in works}
+                board.left = {"calls": 99, "images": 99}
+                self.assertEqual(board.weigh()[0].change is not None, fits)
+
     def test_the_best_replacement_does_not_depend_on_input_order(self):
         """几项替代都合适时，先选能多覆盖一个方向的，与声明次序无关。"""
         other = {**FILL, "text": "换个对象垂落", "scope": "下装"}

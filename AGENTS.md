@@ -25,7 +25,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 **现状**　入口和用法见 [README](README.md)，定义、口径与实测见实施方案第 3 节。
 
 - I1（计划与派发）、I2（响应与决定）、I3.1（图像通道与 Codex 适配端）、I3.2（看图选稿）均已由用户批准合入 `main`，PR 1 至 4。
-- I3.3（开放发现、反馈改派、按需消融）在 `i3.3` 分支，独立初审退回的问题已按三个根因修改，等待差异复核。开放发现按架构缺省留 1 次，反馈改派由委托写 `mode: FEEDBACK_REASSIGN` 才启用。
+- I3.3（开放发现、反馈改派、按需消融）在 `i3.3` 分支，独立初审和差异复核退回的问题已重做：留下的机会只在一处决定，执行端收下时把同一个决定再算一次。等待复核。开放发现按架构缺省留 1 次，反馈改派由委托写 `mode: FEEDBACK_REASSIGN` 才启用。
 - 真实出图从 I3.1 起累计 11 张。I3.2 里普通模型直接出的三张对照图没有作过评价，不得据此声称 CIE 有增益。
 
 **未验证**
@@ -54,9 +54,9 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 
 **改动前先看**
 
-- 恢复相关的五条不变量，改动前先读 `src/harness/core.py` 开头：同一运行只由一个会话推进；交给执行端之前先登记开始送达，没有这条才算从未受理；执行端收下请求的写事务里再核授权、撤权和单次截止；要求停止过的身份不再重试；没有核实停止就一直占并发。
+- 恢复相关的五条不变量，改动前先读 `src/harness/core.py` 开头：同一运行只由一个会话推进；交给执行端之前先登记开始送达，没有这条才算从未受理；执行端收下请求的写事务里再核授权、撤权、单次截止、现行任务和提出方的决定；要求停止过的身份不再重试；没有核实停止就一直占并发。
 - 图位状态只由 `src/studio/review.py` 的 `Places` 给出，口径见实施方案 I3.2 第 8 条。先改这一处和 `tests/studio/test_places.py`，不在入口另加判断。
-- 一个机会现在是哪项任务，只由 `src/harness/core.py` 的 `current_plan` 给出，口径见实施方案 I3.3 第 1 至 3 条。先改这一处和 `tests/studio/opportunities.py`。
+- 一个机会现在是哪项任务，只由 `src/harness/core.py` 的 `current_plan` 给出，口径见实施方案 I3.3 第 1 至 3 条。先改这一处和 `tests/studio/opportunities.py`。留下的机会该做什么，只由 `src/studio/app.py` 的 `_settle` 决定，生效时由 `_still` 重算，不在别的入口另加核对。
 
 ## 规矩
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 from cie.matrix import CanonicalMatrix, frozen
 from cie.observing import grounds
-from cie.planning import aims, by_row, compare, lacking, whole
+from cie.planning import aims, by_row, compare, lacking, need, whole
 from cie.questions import Answers, answered, question
 from cie.state import TRIED, align, respond, short
 from cie.tasks import SOURCES, firm, propose
@@ -208,13 +208,16 @@ def _seen(item: Feature, relation: str) -> bool:
 def _pick(rules: CanonicalMatrix, plan: TaskPlan, spare: TaskSpec, resources, pool, want: Want) -> TaskSpec | str:
     """从没有用过、适合补缺口的任务里，按整批比较选一项，没有就说明为什么。
 
-    其余行不动。从构思到出图，它要的都不超过原任务，现在的余量也都够。
+    其余行不动。它要的份数、各项资源和出图张数，逐项都不超过原任务，少出图也不能换成多做几份。现在的余量也都够。
     """
     known, used = {task.id: task for task in plan.tasks}, {row.task_id for row in plan.rows}
     others = tuple(known[row.task_id] for row in plan.rows if row.task_id != spare.id)
+
+    def pictures(task: TaskSpec) -> int:
+        return len(rules.needed(task)) * task.outputs
     fit = sorted((
         task for task in pool if task.id not in used and task.direction != OPEN and aims(task, want)
-        and not lacking(whole(rules, task), whole(rules, spare))), key=by_row)
+        and not lacking(need(task), need(spare)) and pictures(task) <= pictures(spare)), key=by_row)
     if not fit:
         return "没有预先提供、能补上又放得下的替代任务"
     if not any(affordable := [not lacking(whole(rules, task), resources) for task in fit]):

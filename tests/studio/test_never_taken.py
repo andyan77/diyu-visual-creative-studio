@@ -1,10 +1,9 @@
 """留下的机会交出去过，但能证明执行端从未收下：不算派发，每次再发之前都按现在的依据重新决定。"""
 
 import contextlib
-import time
 import unittest
 
-from reassign import NEW, OLD, PLACE, ROLES, FeedbackCase
+from reassign import NEW, OLD, ROLES, FeedbackCase
 
 
 class NeverTakenTest(FeedbackCase):
@@ -15,10 +14,6 @@ class NeverTakenTest(FeedbackCase):
         self.now = self.studio({NEW: fault})
         self.now.resume("r1")
         return question
-
-    def last(self):
-        """这个机会最后一笔请求。"""
-        return next(item for item in self.now.query("r1")["positions"] if item["position"] == f"{PLACE}/s1")
 
     def settled(self, want):
         """再恢复一次、重启后再恢复一次，执行端收到的都不变，整次运行已经完成。"""
@@ -166,33 +161,12 @@ class NeverTakenTest(FeedbackCase):
                     self.now.resume("r1")
                     self.assertEqual(self.got(), want)
 
-    def late_at_the_gate(self, sure=True):
-        """用户同意改派，替代任务拖到单次时限也没有走到收下。sure 为假时，执行端说不清有没有停止。"""
-        self.setUp()
-        self.grant["request_timeout_s"] = 1
-        self.grant["uses"].append("text_task")
-        question = self.offered()
-        self.now.confirm("r1", question, "confirmed")
-        executor, send = self.now.harness.executor, self.now.harness.executor.send
-
-        def slow(request, timeout, accepting):
-            time.sleep(timeout + .2)
-            return send(request, timeout, accepting)
-        executor.send = slow
-        if not sure:
-            executor.cancel = lambda key: None
-        self.now.resume("r1")
-        self.settle()
-        self.now = self.studio()
-        self.assertEqual((self.got(), self.last()["state"]), ((0, 0), "failed"))
-        return question
-
     def test_grounds_other_than_answers_are_checked_when_named(self):
-        """依据的图丢了，回答没有变：指明这一笔重出或恢复，也不能把它发出去。"""
+        """依据的图丢了，回答没有变：指明这一笔重出，写明不发。指明它恢复，只对账。都不把它发出去。"""
         self.late_at_the_gate()
         self.lose(next(item["ref"] for item in self.now.harness.previews("r1")["previews"] if item["candidate"] == self.id_of(ROLES)))
-        for work in (lambda key: self.now.redo("r1", key, "user_request"), lambda key: self.now.resume("r1", key)):
-            self.assertEqual((work(self.last()["request_id"])["status"], self.got()), ("CONFLICT", (0, 0)))
+        for work, status in ((lambda key: self.now.redo("r1", key, "user_request"), "CONFLICT"), (lambda key: self.now.resume("r1", key), "OK")):
+            self.assertEqual((work(self.last()["request_id"])["status"], self.got()), (status, (0, 0)))
 
     def test_what_it_still_needs_is_counted_from_the_start(self):
         """登记了没发的占用不算用掉；从未收下的，说明里照样按从头做完核余量。"""
@@ -230,7 +204,7 @@ class NeverTakenTest(FeedbackCase):
             self.assertEqual((self.got(), self.now.query("r1")["feedback"]["sent"]), ((0, 1), True))
 
     def test_naming_the_request_does_not_get_around_it(self):
-        """指明这一笔恢复、决定再执行或重出，都不能把依据已经失效的发出去。"""
+        """指明这一笔恢复、决定再执行或重出，都不能把依据已经失效的发出去。恢复只对账，另外两样写明不发。"""
         question = self.swapped()
         key = self.last()["request_id"]
         self.now.confirm("r1", question, "rejected")
@@ -239,7 +213,7 @@ class NeverTakenTest(FeedbackCase):
             "决定": lambda: self.now.resume("r1", key, {"choice": "reexecute", "by": "local-user", "basis": "再试"}),
             "重出": lambda: self.now.redo("r1", key, "user_request")}.items():
             with self.subTest(name):
-                self.assertEqual((work()["status"], self.got()), ("CONFLICT", (0, 0)))
+                self.assertEqual((work()["status"], self.got()), ("OK" if name == "恢复" else "CONFLICT", (0, 0)))
         self.now.resume("r1")
         self.settled((1, 0))
 

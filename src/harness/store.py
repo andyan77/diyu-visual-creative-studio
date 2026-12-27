@@ -84,6 +84,7 @@ class Store:
         self.originals = self.home / "originals"
         self.locks = self.home / "locks"
         self._leases: dict[str, Lease] = {}
+        self._open = threading.local()
         for folder in (self.originals, self.locks):
             folder.mkdir(parents=True, exist_ok=True)
         with self.write() as db:
@@ -117,11 +118,26 @@ class Store:
         finally:
             db.close()
 
+    @contextmanager
     def write(self):
-        return self._connect("BEGIN IMMEDIATE")
+        """同一线程里再次读写，都并入最外层的这个写事务，一起提交或撤回。"""
+        if outer := getattr(self._open, "db", None):
+            yield outer
+            return
+        with self._connect("BEGIN IMMEDIATE") as db:
+            self._open.db = db
+            try:
+                yield db
+            finally:
+                self._open.db = None
 
+    @contextmanager
     def read(self):
-        return self._connect("BEGIN")
+        if outer := getattr(self._open, "db", None):
+            yield outer
+            return
+        with self._connect("BEGIN") as db:
+            yield db
 
     def keep(self, content: str | bytes) -> str:
         """写入原件并读回校验，成功后返回可登记的引用。文字和图片都按字节保存。"""

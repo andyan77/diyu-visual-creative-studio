@@ -1,5 +1,8 @@
 """反馈改派用例的共用部分：两项任务都把分界停在腰部，还缺落到下摆的一种，袖口那项先留着。"""
 
+import json
+import shutil
+import tempfile
 import time
 
 from visual import VisualCase, painter
@@ -8,6 +11,8 @@ ROLES, LENGTH, DRAPE, RHYTHM, BACK = "罩在毛衣外面", "向上收短一截",
 PLACE = "b1/o3"
 # 留下的机会原来的任务，和替代任务。
 OLD, NEW = "改变袖口露出的数量与节奏", "借用幕布垂落的机制"
+# 输入 → 走到等用户确认时的现场副本，和那个问题。
+SCENES = {}
 
 
 class FeedbackCase(VisualCase):
@@ -67,8 +72,18 @@ class FeedbackCase(VisualCase):
                 return self.now.deliver("r1", None, {"schema": "reviews/1", "observations": [{**answer, **changes}]}, stand_in=True)
 
     def offered(self):
-        """停在等用户确认，返回那个问题。"""
+        """停在等用户确认，返回那个问题。相同的输入只真走一遍，之后从那时的现场副本接着走。"""
+        key = json.dumps([type(self).__name__, self.commission, self.matrix, self.grant, self.finding, self.interchange, self.rehearse], sort_keys=True)
+        if key in SCENES:
+            scene, question = SCENES[key]
+            shutil.copytree(scene.name, self.home, dirs_exist_ok=True)
+            self.now = self.studio()
+            return question
         offer, = self.begin()["feedback"]["offers"]
+        self.settle()
+        scene = tempfile.TemporaryDirectory()
+        shutil.copytree(self.home, scene.name, dirs_exist_ok=True)
+        SCENES[key] = scene, offer["question_id"]
         return offer["question_id"]
 
     def amend(self, answer):
@@ -92,6 +107,31 @@ class FeedbackCase(VisualCase):
                 "segments": [{"source": "brief", "text": "改短"}], "visible": ["brief"], "must_carry": ["改短"],
                 "returns": {"items": 1, "fields": ["title"]}})
             self.assertEqual(done["status"], "OK", done)
+
+    def last(self):
+        """留下的机会最后一笔请求。"""
+        return next(item for item in self.now.query("r1")["positions"] if item["position"] == f"{PLACE}/s1")
+
+    def late_at_the_gate(self, sure=True):
+        """用户同意改派，替代任务拖到单次时限也没有走到收下。sure 为假时，执行端说不清有没有停止。"""
+        self.setUp()
+        self.grant["request_timeout_s"] = 1
+        self.grant["uses"].append("text_task")
+        question = self.offered()
+        self.now.confirm("r1", question, "confirmed")
+        executor, send = self.now.harness.executor, self.now.harness.executor.send
+
+        def slow(request, timeout, accepting):
+            time.sleep(timeout + .2)
+            return send(request, timeout, accepting)
+        executor.send = slow
+        if not sure:
+            executor.cancel = lambda key: None
+        self.now.resume("r1")
+        self.settle()
+        self.now = self.studio()
+        self.assertEqual((self.got(), self.last()["state"]), ((0, 0), "failed"))
+        return question
 
     def got(self):
         """执行端收到原任务和替代任务各几次。"""

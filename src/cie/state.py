@@ -191,8 +191,11 @@ def _actions(state: SearchState, responses, cells, aligned):
             if place.barred and kind != "pause":
                 kind, advice = "pause", "执行保障现在不放行，先不派发"
             finished = False
-            if place.state == "unsent" and not place.barred and position.rpartition("/")[0] in state.held:
-                kind, advice = "keep", "留作反馈改派。依据齐全且用户看图确认后才换成别的任务，否则按原计划派发"
+            if place.state == "unsent" and not place.barred and (held := position.rpartition("/")[0]) in state.held:
+                begun = any(item.sent for key, item in state.progress.items() if key != position and key.rpartition("/")[0] == held)
+                kind, advice = "keep", (
+                    "同一项任务已有一份交出去，其余几份发不发跟着它定" if begun else
+                    "留作反馈改派。依据齐全且用户看图确认后才换成别的任务，否则按原计划派发")
             yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
 
     for key, item in sorted(state.gaps.items()):

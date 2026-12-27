@@ -183,7 +183,7 @@ class ReassignTest(FeedbackCase):
         """换了任务却因并发占满没有发出：留在原处，下次按那时的依据重新决定。"""
         self.begin()
         self.agree()
-        submit, self.now.harness.submit = self.now.harness.submit, lambda *given: {"status": "LIMIT", "reason": "占满"}
+        submit, self.now.harness.submit = self.now.harness.submit, lambda *given, **more: {"status": "LIMIT", "reason": "占满"}
         self.assertEqual(self.now.resume("r1")["refused"][0]["reason"], "占满")
         self.now.harness.submit = submit
         self.assertTrue(self.tasks()["o3"].startswith(NEW))
@@ -196,7 +196,7 @@ class ReassignTest(FeedbackCase):
         """登记后用户改口又改回来：撤回一次，再登记一次，最后只派发替代任务。每次都查得到。"""
         self.begin()
         self.agree()
-        submit, self.now.harness.submit = self.now.harness.submit, lambda *given: {"status": "LIMIT", "reason": "占满"}
+        submit, self.now.harness.submit = self.now.harness.submit, lambda *given, **more: {"status": "LIMIT", "reason": "占满"}
         self.now.resume("r1")
         question = self.now.harness.recorded("r1", "assignment")[PLACE]["basis"]["confirmation"]
         self.now.resume("r1")
