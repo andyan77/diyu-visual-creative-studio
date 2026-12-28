@@ -86,6 +86,18 @@ class ListedTest(PackingCase):
         self.assertIn("只有一次列举列出它", str(done["notices"]))
         self.assertTrue(next(item for item in done["requirements"] if item["quote"] == HIKE)["tasks"])
 
+    def test_ideation_is_told_to_write_the_scheme_as_one_text(self):
+        """执行端允许把一栏分成几段返回，候选只收整段。由 prepare 写出的矩阵写明这一句，手写的矩阵正文不变。"""
+        from studio.express import WHOLE
+        studio = self.studio()
+        done = self.made(studio=studio)
+        self.go(done, studio=studio)
+        self.go({"files": done["files"] | {"matrix": {name: value for name, value in done["files"]["matrix"].items() if name != "material"}}}, "r2", studio)
+        for run_id, told in (("r1", True), ("r2", False)):
+            texts = [studio.query(run_id, request["request_id"])["request"]["sent_text"] for place in studio.harness.query(run_id)["positions"] for request in place["requests"] if place["use"] == "ideation"]
+            self.assertTrue(texts)
+            self.assertEqual({WHOLE in text for text in texts}, {told})
+
     def test_the_same_words_put_differently_are_one_requirement(self):
         """引的是同一处原话，说法差得再远也是一条，两种说法都留着。同一处原话里有两件事的，各配各的。"""
         def other(found):

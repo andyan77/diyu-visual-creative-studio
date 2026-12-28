@@ -15,6 +15,8 @@ FIELDS = ("proposal", "key_relations", "conditions")
 # 方案以外的说明另写一栏，只留在原返里供查看，不进候选，也就不进出图和判断。
 NOTE = "note"
 ROLES = {"product": "商品原图，商品以它为准", "reference": "参考图，只按委托写明的用途参考"}
+# 执行端可以把一栏分成几段返回，候选却只收整段的方案。长方案容易分段，所以由 prepare 写出的矩阵都写明这一句。
+WHOLE = "proposal 写成一整段文字，要分点就在文字里换行，不要写成列表。"
 # 重出时要改正的问题单独成段，之后据此复验。
 ISSUE = "issue"
 # 专家专属的展示规范单独成段，构思、预览、重出和对照图都原样带着。
@@ -64,7 +66,7 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
     lines.append(where)
     # 不先说明，方案里写的取景会与选稿图对不上。
     lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
-    return {**given(spec), f"task:{task.id}": lines, **norm(matrix), "returns": [returns()]}
+    return {**given(spec), f"task:{task.id}": lines, **norm(matrix), "returns": [returns(), *([WHOLE] if matrix.material else [])]}
 
 
 def scheme(item: CandidateVersion | dict) -> list[str]:
