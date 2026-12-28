@@ -300,7 +300,8 @@ def check(
 ) -> Checked:
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
-        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements), *_directions(table, commission, requirements)]
+        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements), *_directions(table, commission, requirements),
+        *_dependent(table, commission)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
@@ -384,6 +385,24 @@ def _requirements(table: Table, requirements: tuple[Requirement, ...]) -> list[s
         if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.why):
             wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用或开放项，或说明这次为什么不安排")
     return wrong
+
+
+def _dependent(table: Table, commission: Commission) -> list[str]:
+    """必保任务和约定作用，都要有不靠解除前提的操作去做。
+
+    写了 opens 的操作，主责没有确认就派不出去。前提是模型自己想出来的，委托要的不能取决于它获不获确认。
+    用户自己点名要解除前提的，照用户写的。
+    """
+    ways = [(item, use) for item in table.directions for use in item.operators if not use.opens]
+    wants = [(f"要求 {fate.id} 的", want) for fate in table.requirements for want in fate.wanted] + [("委托写明的", want) for want in commission.wanted]
+    musts = [(f"要求 {fate.id} 的", task) for fate in table.requirements for task in fate.required]
+    musts += [("委托写明的", task) for task in commission.required if task.operator != "Relax"]
+    told = "要另有一个不写 opens 的操作去做，否则主责不确认那条前提就没人做"
+    return [
+        *(f"{whose}约定作用 {want.relation}={want.effect} {told}。在那个操作的 fills 写明它" for whose, want in wants if not any(
+            (aim.relation, aim.effect) == (want.relation, want.effect) for _, use in ways for aim in use.fills)),
+        *(f"{whose}必保任务 {task.direction}{f' 的 {task.operator}' if task.operator else ''} {told}" for whose, task in musts if not any(
+            item.id == task.direction and task.operator in (None, use.op) and {name.dimension for name in task.states} <= set(use.varies) for item, use in ways))]
 
 
 def _directions(table: Table, commission: Commission, requirements: tuple[Requirement, ...]) -> list[str]:

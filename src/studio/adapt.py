@@ -109,7 +109,7 @@ effects 写成果里看得出来的作用，彼此不同，不写任务名。要
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
 一个方向只改一项关系，varies 只能写这项关系 dimensions 里的变量，会同时改到的另一项关系写进 links。priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。
-op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
+op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的，也不能靠它独自承担 required 和 wanted；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
 每个操作都写 start 和 varies。Relax 可以不写 varies。fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"作用 id"}]，说不准写 []。""",
     "delivery": """清单按什么分组给人看。[{"id":"英文短名","label":"叫法","level":"L2","relations":["关系 id"]}]。每个搜索方向用的关系都要进某一组。要再细分的写 L3 并写 "parent":"上一级 id"。""",
     "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"open":null,"why":null}]，至少写一种去向：
@@ -117,6 +117,7 @@ fixed 写 true：每份方案都必须守住的条件。
 required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
   每份方案都该守住的写 fixed，不写 required。只是和某个方向有关的，写进那个方向的 serves，也不写 required。
 wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。
+  required 和 wanted 的每一项，都至少要有一个不写 opens 的操作能去做，wanted 的那一类作用要写进它的 fills。
 open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
 }

@@ -42,6 +42,22 @@ class AgreedTest(CastingCase):
         self.assertEqual(short["status"], "GAP")
         self.assertIn("需要", " ".join(short["reasons"]))
 
+    def test_all_agreed_is_there_yet_the_run_is_not_done(self):
+        """约定的两项都有合格方案了，第三次机会还没有做完：仍不算交齐，写明是运行没有做完。做完了才算。"""
+        self.commission.update(opportunities=3, wanted=[{"relation": "scene", "effect": name} for name in ("home", "street")])
+        ways = self.matrix["search_directions"][0]["operators"] = self.matrix["search_directions"][0]["operators"][:3]
+        extra = ways[2]["text"]
+        done = self.begin(faults={extra: "fail"})
+        self.assertEqual([item["short"] for item in done["due"]], [0, 0], "约定的都有了")
+        self.assertEqual((done["complete"], done["fulfilled"], [item["kind"] for item in done["lacking"]]), (False, False, ["run"]))
+        self.assertEqual({(name, self.now.query("r1")[name]) for name in ("complete", "fulfilled")}, {("complete", False), ("fulfilled", False)})
+        self.studio()
+        failed, = [item for item in self.now.query("r1")["positions"] if item["state"] == "failed"]
+        self.ok(self.now.redo("r1", failed["request_id"], "user_request"))
+        self.ok(self.now.resume("r1"))
+        done = self.now.deliver("r1")
+        self.assertEqual((done["complete"], done["fulfilled"], "lacking" in done), (True, True, False))
+
     def test_nothing_agreed_is_not_called_delivered(self):
         self.commission = {name: value for name, value in self.commission.items() if name not in ("required", "wanted")}
         done = self.begin()

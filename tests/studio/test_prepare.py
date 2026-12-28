@@ -1,5 +1,6 @@
 """从委托和专业资料到能直接派发的矩阵：两头对账、逐字核引文、错了再问一次、中断接着做。资料是编造的，执行端是模拟的。"""
 
+import copy
 import json
 import subprocess
 import sys
@@ -246,6 +247,48 @@ class CheckedTest(PackingCase):
         ran = self.go(done, judgments=[{"question_id": need["question_id"], "answer": "confirmed", "by": need["answer_by"], "basis": "委托没有这样要求"}])
         self.assertTrue(ran["complete"], ran)
         self.assertIn("Relax", [row["operator"] for row in ran["plan"]["rows"]])
+
+    def leaning(self, spare: bool):
+        """取用方向要交出两类作用。只挂在解除前提的操作上，或（spare）另有一个不靠前提的操作也能做。"""
+        aims = [{"relation": "reach", "effect": name} for name in ("seated", "moving")]
+
+        def change(found):
+            found["defaults"] = [{"id": "one_order", "text": "所有场合用同一种取用先后", "source": "model", "directions": ["occasion"]}]
+            way, = found["directions"][0]["operators"]
+            relax = {**way, "op": "Relax", "opens": "one_order", "text": "不再默认各场合先后相同", "fills": aims}
+            found["directions"][0]["operators"] = [relax, {**way, "fills": aims}] if spare else [relax]
+            for item, aim in zip(found["requirements"], aims):
+                item.update(required=[], wanted=[{**aim, "count": 1}])
+        return self.changed("usage", change)
+
+    def test_what_was_agreed_never_hangs_on_a_guess_alone(self):
+        """约定作用和必保任务只有解除前提的操作能做：带原因退回一次。另有不靠前提的操作：主责怎样答都有任务去做。"""
+        alone, spare = self.leaning(False), self.leaning(True)
+        Scribe.script["usage"] = [alone, spare]
+        done = self.adapt()
+        again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+        for name in ("seated", "moving"):
+            self.assertIn(f"约定作用 reach={name} 要另有一个不写 opens 的操作去做，否则主责不确认那条前提就没人做", again)
+        self.assertEqual((done["status"], len(done["needs"])), ("NEEDS", 1), "解除前提的操作照样留着，照样要主责先核")
+        need, = done["needs"]
+        for number, answer in enumerate(("confirmed", "rejected", "unknown")):
+            with self.subTest(answer):
+                ran = self.go(done, f"r{number}", judgments=[{"question_id": need["question_id"], "answer": answer, "by": need["answer_by"], "basis": "看过委托"}])
+                self.assertTrue(ran["complete"], ran)
+                rows = [(row["direction"], row["operator"]) for row in ran["plan"]["rows"]]
+                self.assertIn("occasion", [name for name, _ in rows])
+                self.assertEqual(("occasion", "Relax") in rows, answer == "confirmed")
+        Scribe.script["usage"] = [alone]
+        self.assertEqual((self.adapt(run_id="a2")["status"], self.adapt(run_id="a2")["files"]), ("GAP", {}))
+
+        def must(found):
+            for item in found["requirements"][:2]:
+                item.update(wanted=[], required=[{"direction": "occasion", "states": [{"dimension": "use", "state": "hike"}]}])
+        Scribe.script["usage"], Scribe.asked = [copy.deepcopy(alone), copy.deepcopy(spare)], []
+        for found in Scribe.script["usage"]:
+            must(found)
+        self.assertEqual(self.adapt(run_id="a3")["status"], "NEEDS")
+        self.assertIn("必保任务 occasion 要另有一个不写 opens 的操作去做", str(Scribe.asked))
 
     def test_a_stopped_entry_cannot_be_used(self):
         """只在这一次停用：用到它的要改，资料和别的委托不受影响。"""

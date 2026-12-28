@@ -298,7 +298,7 @@ def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
         return {"fulfilled": NOTHING_AGREED}
     if not done and not lacking:
         lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
-    return {"fulfilled": bool(done) and not lacking, **({"lacking": lacking} if lacking else {})}
+    return {"fulfilled": not lacking, **({"lacking": lacking} if lacking else {})}
 
 
 def unstarted(commission) -> dict:
