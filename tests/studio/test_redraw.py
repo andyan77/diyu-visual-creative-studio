@@ -208,6 +208,14 @@ class LockedTest(CastingCase):
                 self.assertEqual((len(entry["received"]), entry["images"][-1][1:]), (1, [before["ref"]]))
                 self.assertEqual((held in entry["received"][0], text in entry["received"][0]), (not changed, True))
                 self.assertEqual(calls - done["balance"]["calls"], 1)
+                # 重复原来的命令，取回实际发出的那一笔，不再出图。要求不同的照旧拒绝。
+                count = lambda: sum(len(item["received"]) for item in self.executor.ledger().values())
+                sent, left = count(), self.now.query("r1")["balance"]
+                same = self.ok(self.now.redo("r1", before["request_id"], "user_request", text, mine))
+                self.assertIn(f"{after['request_id']} 已按同样的要求登记过", same["base"])
+                other = self.now.redo("r1", before["request_id"], "user_request", "窗帘换成红色", mine)
+                self.assertEqual((other["status"], after["request_id"] in other["reasons"][0]), ("CONFLICT", True), other)
+                self.assertEqual((count(), self.now.query("r1")["balance"]), (sent, left))
 
 
 if __name__ == "__main__":

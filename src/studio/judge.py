@@ -19,14 +19,14 @@ NONE = "无"
 NEW = {
     "relation": "靠已列关系之外的什么新关系成立，只是换了名字的不算", "subject": "新关系作用于什么",
     "effect": "相对已列的关系新在哪里", "where": "在图里哪个位置看到"}
-# 逐件核对商品的结论。后两种不能证明作用，必须同时写进对应视图的问题。
+# 逐件核对商品的结论。后两种不能证明作用，连同写明的问题由程序并进那个视图的问题，不让模型另写一遍。
 SAME, HIDDEN, WRONG, UNSURE = "相符", "未入画", "不符", "待核"
 GOODS = (
     "第 {n} 张图那件商品（{source}），只核它在预览图里露出来的部位。每个部位先写预览图里实际的形状、朝向、数目或颜色，"
     "再写商品原图里同一部位的，再比对，角度、长短、宽窄明显不同也算不同。被遮住、没有入画的部位和尺寸数字、成分不核，也不用写。整件没有露出来就写未入画")
 RESULT = (
-    "只写一个：相符、不符、待核、未入画。露出来的部位都看清且相同写相符，有不同写不符，露出来了却分辨不清是否相同写待核，整件没有露出来写未入画。"
-    "写了不符或待核的，{where}写明是哪件商品的哪个部位、应该是什么样")
+    "{view}图里这件商品的结论。露出来的部位都看清且相同，只写相符。整件没有露出来，只写未入画。有不同，写“不符：”加问题。"
+    "露出来了却分辨不清是否相同，写“待核：”加问题。问题写明是哪个部位、现在画成什么样、应该是什么样，有几处都写上，重出时照它改")
 
 
 class ModelJudge:
@@ -130,15 +130,18 @@ class ModelJudge:
         for key, item in self.relations.items():
             fields[f"effect_{key}"] = (
                 "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
-        fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图现在还有的问题，没有就只写{NONE}。原来的问题已经改正的写进 basis，不写在这里" for item in pictures}
         goods = self._goods(pictures)
+        only = "。商品的问题已经写在 result 栏，不用重复" if goods else ""
+        fields |= {
+            f"flaw_{item.view}": f"{self.views[item.view]}图现在还有的问题，没有就只写{NONE}。原来的问题已经改正的写进 basis，不写在这里{only}"
+            for item in pictures}
         # 先逐件核对，再写图的问题，次序就是返回字段的次序。
         fields = {**goods, **fields, "basis": "依据，写明在图里哪个位置看到"}
         new = NEW if question.subject in self.open else {}
         fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
 
         def read(answer, q):
-            checked = self._checked({name: answer[name] for name in goods if name in answer}, answer, pictures)
+            checked, wrong = self._checked(answer, pictures)
             effects, temporary = {}, []
             for key, item in self.relations.items():
                 name = answer[f"effect_{key}"]
@@ -148,7 +151,11 @@ class ModelJudge:
                 elif name not in {UNKNOWN, ABSENT, *(effect.id for effect in item.effects)}:
                     raise ContractError(f"没有声明的作用 {name}")
                 effects[key] = name
-            flaws = [Flaw(item.view, answer[f"flaw_{item.view}"]) for item in pictures if answer[f"flaw_{item.view}"] != NONE]
+            flaws = []
+            for item in pictures:
+                other = answer[f"flaw_{item.view}"]
+                if issues := [*wrong[item.view], *([other] if other != NONE else [])]:
+                    flaws.append(Flaw(item.view, "；".join(text.rstrip("。；") for text in issues)))
             found = {name: answer[f"new_{name}"] for name in new}
             if NONE in found.values() and set(found.values()) != {NONE}:
                 raise ContractError("新关系的四项须一起写明")
@@ -158,29 +165,36 @@ class ModelJudge:
         return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
 
     def _goods(self, pictures) -> dict[str, str]:
-        """每件商品两栏：先写露出来的部位各是什么样，再写结论。几个视图时，结论后面写明是哪个视图。"""
-        if not pictures:
-            return {}
-        where = f"同时在 {f'flaw_{pictures[0].view}' if len(pictures) == 1 else '对应视图的 flaw 栏'} "
-        only = "" if len(pictures) == 1 else f"。不符和待核后面用冒号接视图标识，如 {WRONG}:{pictures[0].view}"
+        """每件商品先写露出来的部位各是什么样，再逐个视图写结论。"""
         return {
-            name: text for n, image in enumerate(self.spec.images, 1) if image.role == "product" for name, text in (
-                (f"goods_{n}", GOODS.format(n=n, source=image.source)), (f"result_{n}", RESULT.format(where=where) + only))}
+            name: text for n, image in enumerate(self.spec.images, 1) if pictures and image.role == "product" for name, text in (
+                (f"goods_{n}", GOODS.format(n=n, source=image.source)),
+                *((f"result_{n}_{item.view}", RESULT.format(view=self.views[item.view])) for item in pictures))}
 
-    def _checked(self, found: dict[str, str], answer: dict, pictures) -> list[str]:
-        """逐件核对的结论，写进依据。不符和待核没有同时写进那张图的问题，就是两处对不上，回答不用。"""
-        lines, views = [], [item.view for item in pictures]
+    def _checked(self, answer: dict, pictures) -> tuple[list[str], dict[str, list[str]]]:
+        """逐件核对的结论：写进依据的一句，和各视图里不符、待核的商品问题。判了不符或待核却没有写明问题的，回答不用。
+
+        登记时还没有这几栏的，照旧不核。只写了结论和视图的旧写法，问题取它的逐项比对，两张图都算上。
+        """
+        lines, wrong = [], {item.view: [] for item in pictures}
         for n, image in enumerate(self.spec.images, 1):
-            if f"result_{n}" not in found:
-                continue
-            result, _, view = found[f"result_{n}"].rstrip("。").replace("：", ":").partition(":")
-            view = view.strip() or (views[0] if len(views) == 1 else "")
-            if result not in (SAME, HIDDEN, WRONG, UNSURE) or result in (WRONG, UNSURE) and view not in views:
-                raise ContractError(f"没有写明 {image.source} 的核对结论")
-            if result in (WRONG, UNSURE) and answer[f"flaw_{view}"] == NONE:
-                raise ContractError(f"{image.source} {result}，{self.views[view]}图的问题里却没有写")
-            lines.append(f"{image.source} {result}")
-        return [f"商品逐件核对，只核露出来的部位：{'，'.join(lines)}"] if lines else []
+            for item in pictures:
+                said, spare = answer.get(f"result_{n}_{item.view}"), ""
+                if said is None:
+                    said, spare = answer.get(f"result_{n}"), answer.get(f"goods_{n}", "")
+                if said is None:
+                    continue
+                result = next((known for known in (SAME, HIDDEN, WRONG, UNSURE) if said.startswith(known)), "")
+                issue = said.removeprefix(result).strip(" ：:，,。；;")
+                if issue in self.views:
+                    issue = ""
+                bad = result in (WRONG, UNSURE)
+                if not result or (not (issue or spare) if bad else issue):
+                    raise ContractError(f"没有写明 {image.source} 的核对结论和问题")
+                if bad:
+                    wrong[item.view].append(f"{image.source} {result}：{issue or spare}")
+                lines.append(f"{image.source} {result}" if len(pictures) == 1 else f"{image.source} {self.views[item.view]}图{result}")
+        return [f"商品逐件核对，只核露出来的部位：{'，'.join(lines)}"] if lines else [], wrong
 
     def _response(self, question: Question):
         """只重核响应。不带已认出的响应和依据，免得照抄。"""

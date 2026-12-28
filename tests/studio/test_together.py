@@ -252,59 +252,68 @@ class TroubleTest(TogetherCase):
 
 
 class GoodsTest(TogetherCase):
-    """逐件核对商品，几种结论各有去处。"""
+    """逐件核对商品，几种结论各有去处。商品的问题只写一遍，由程序并进那个视图的问题。"""
 
-    def ask_about(self, answer):
-        """第一案的全身图上，商品核对按 answer 回答，其余相符。"""
+    def ask_about(self, work=INVERT, **answer):
+        """这一案的图上，写明的几栏按 answer 回答，其余相符。"""
         class Careful(Reader):
             def observation(self, text, fields, names):
-                mine = {"result_1": answer[0], "flaw_full": answer[1]} if INVERT in text else {}
-                return {**super().observation(text, fields, names), **mine}
+                return {**super().observation(text, fields, names), **(answer if work in text else {})}
         return self.prepare(executor=Careful).deliver("r1", judge=True)
 
-    def test_wrong_and_unclear_wait_for_another_picture_and_the_rest_go_on(self):
-        for result in ("不符", "待核", "不符：full"):
-            with self.subTest(result):
-                self.setUp()
-                done = self.ask_about((result, "衬衫的扣子数不对"))
-                self.assertEqual((done["status"], len(done["list"])), ("OK", 2))
-                left, = done["not_listed"]
-                self.assertEqual((left["id"], done["complete"]), (self.id_of(INVERT), False))
-                self.assertIn("衬衫的扣子数不对", "".join(left["reasons"]))
-                self.assertTrue(any("重出" in (step["reason"] or "") or step["kind"] == "repair" for step in done["actions"]), done["actions"])
-                self.assertFalse([text for kind, text, _ in self.model.seen if kind in ("appraisal", "ranking", "interchange") and INVERT in text])
-                self.assertIn("商品:衬衫与毛衣 " + result[:2], left["observed"]["basis"])
+    def redrawn(self, work, view):
+        """不另写问题，直接重出这一张，返回实际发出的全文。"""
+        find = lambda: next(item for item in self.now.query("r1")["positions"] if item["position"] == f"{self.id_of(work)}/{view}")["request_id"]
+        self.assertEqual(self.now.redo("r1", find(), "user_request")["status"], "OK")
+        return self.executor.ledger()[find()]["received"][-1]
+
+    def test_what_is_wrong_with_the_goods_reaches_the_redraw(self):
+        """问题栏写的是别的、写无，或重复写了一遍，商品的问题都进待修原因和重出要求。这张图不进排序，其余照常。"""
+        issue = "领尖画成水平，应向外上方挑起"
+        for result in ("不符", "待核"):
+            for other in ("裤线不清楚", "无", issue):
+                with self.subTest(result=result, other=other):
+                    self.setUp()
+                    done = self.ask_about(result_1_full=f"{result}：{issue}", flaw_full=other)
+                    self.assertEqual((done["status"], len(done["list"]), done["complete"]), ("OK", 2, False))
+                    left, = done["not_listed"]
+                    self.assertEqual(left["id"], self.id_of(INVERT))
+                    self.assertIn("商品:衬衫与毛衣 " + result, left["observed"]["basis"])
+                    self.assertTrue(any(step["kind"] == "repair" for step in done["actions"]), done["actions"])
+                    self.assertFalse([text for kind, text, _ in self.model.seen if kind in ("appraisal", "ranking", "interchange") and INVERT in text])
+                    for told in ("".join(left["reasons"]), self.redrawn(INVERT, "full")):
+                        self.assertIn(f"商品:衬衫与毛衣 {result}：{issue}", told)
+                        self.assertEqual("裤线不清楚" in told, other == "裤线不清楚")
+
+    def test_every_wrong_product_in_every_view_is_told(self):
+        """两件商品、两个视图，各处的问题各归各的视图，一处也不少。"""
+        self.commission["images"] = [*self.commission["images"], {**self.commission["images"][0], "source": "商品:手提包"}]
+        self.paths = {**self.paths, "商品:手提包": next(iter(self.paths.values()))}
+        done = self.ask_about(RHYTHM, result_1_full="不符：扣子少两粒", result_2_full="待核：提手看不清", result_1_cuffs="不符：袖口颜色偏深", result_2_cuffs="未入画",
+                              flaw_cuffs="左手被裁掉")
+        self.assertEqual(done["status"], "OK", done)
+        full, cuffs = self.redrawn(RHYTHM, "full"), self.redrawn(RHYTHM, "cuffs")
+        self.assertIn("商品:衬衫与毛衣 不符：扣子少两粒；商品:手提包 待核：提手看不清", full)
+        self.assertIn("商品:衬衫与毛衣 不符：袖口颜色偏深；左手被裁掉", cuffs)
+        self.assertFalse("袖口颜色偏深" in full or "扣子少两粒" in cuffs)
 
     def test_same_or_out_of_the_picture_goes_on(self):
-        for result in ("相符", "未入画"):
+        for result in ("相符", "未入画", "相符。"):
             with self.subTest(result):
                 self.setUp()
-                done = self.ask_about((result, "无"))
+                done = self.ask_about(result_1_full=result)
                 self.assertEqual((done["status"], len(done["list"]), done["complete"]), ("OK", 3, True))
                 self.assertIn("商品细节以你本人对照商品原图为准，模型判相符的也可能看漏", done["notices"])
 
-    def test_two_answers_that_disagree_are_asked_again_then_left_to_a_person(self):
-        """结论写不符或待核，图的问题里却写无，或没有照给定的几种写：回答不用，再问一次，仍不行就留给人。"""
-        for answer in (("不符", "无"), ("待核", "无"), ("差不多", "无"), ("不符:没有的视图", "扣子数不对")):
-            with self.subTest(answer):
+    def test_an_unclear_result_is_asked_again_then_left_to_a_person(self):
+        """判了不符或待核却没有写明问题，或没有照给定的几种写：回答不用，再问一次，仍不行就留给人。"""
+        for result in ("不符", "待核：", "差不多", "不符:full", "相符：但扣子少两粒"):
+            with self.subTest(result):
                 self.setUp()
-                done = self.ask_about(answer)
+                done = self.ask_about(result_1_full=result, flaw_full="裤线不清楚")
                 self.assertEqual((done["status"], [need["subject"] for need in done["needs"]]), ("NEEDS", [self.id_of(INVERT)]))
                 self.assertEqual(sum(kind == "observation" and INVERT in text for kind, text, _ in self.model.seen), 2)
                 self.assertEqual(len(self.now.harness.recorded("r1", "observation")), 2)
-
-    def test_several_views_say_which_picture(self):
-        """有两个视图的，不符须写明在哪一张。写错成没有问题的那张，也算对不上。"""
-        for result, flaw, good in (("不符:cuffs", {"flaw_cuffs": "袖口颜色不对"}, True), ("不符", {"flaw_cuffs": "袖口颜色不对"}, False),
-                                   ("不符:full", {"flaw_cuffs": "袖口颜色不对"}, False)):
-            with self.subTest(result):
-                self.setUp()
-
-                class Careful(Reader):
-                    def observation(self, text, fields, names):
-                        return {**super().observation(text, fields, names), **({"result_1": result, **flaw} if RHYTHM in text else {})}
-                done = self.prepare(executor=Careful).deliver("r1", judge=True)
-                self.assertEqual(done["status"], "OK" if good else "NEEDS")
 
     def test_only_products_are_checked(self):
         """参考图不核。没有商品图就没有这几栏。"""

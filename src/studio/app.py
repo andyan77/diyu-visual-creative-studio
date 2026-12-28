@@ -1395,6 +1395,10 @@ class Studio:
         asked = again["reason"] == "user_request" or owner != task.task_id
         if asked and not wanted and now and now["request_id"] == request_id and not now.get("lost"):
             raise Refused("INVALID_INPUT", "重出预览图须写明原来的图有什么问题")
+        # 没有被收下、又因锁定变了另起的，实际发出的是它后面那一笔。
+        changed = {row["request_id"] for row in places.rows.get(f"{owner}/{view}", ()) if row["reason"] == "changed"}
+        while then + 1 < len(chain) and chain[then + 1] in changed:
+            then += 1
         if then < len(chain):
             known = self.harness.query(run_id, chain[then])["request"]["task"]
             base = self._attached(spec, known)

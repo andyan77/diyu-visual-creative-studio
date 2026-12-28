@@ -88,6 +88,34 @@ class ReviewTest(VisualCase):
                         self.assertEqual(before[first["request_id"]], ledger[second["request_id"]]["received"][0])
 
 
+    def test_goods_checked_the_earlier_way_still_reach_the_redraw(self):
+        """合入前的写法只写结论和视图，问题另写在问题栏。已收下没有存下的，接着读得懂：问题取当时的逐项比对，不重问。"""
+        class Model(Reader):
+            names, seen, broken = self.names, [], []
+
+            def observation(this, text, fields, names):
+                mine = {"goods_1": "扣子六粒，原图四粒", "result_1": "不符", "flaw_full": "裤线不清楚"} if INVERT in text else {}
+                return {**super().observation(text, fields, names), **mine}
+        now = self.studio(executor=Model, ask=None)
+        self.start(now)
+        ask, columns = ModelJudge._send, {"goods_1": "逐项比对", "result_1": "结论"}
+
+        def cut(this, task, again):
+            done = ask(this, task, again)
+            if "看候选" in "".join(part.text for part in task.segments):
+                raise KeyboardInterrupt
+            return done
+        with mock.patch.object(ModelJudge, "_goods", lambda *_: columns), mock.patch.object(ModelJudge, "_send", cut), \
+                self.assertRaises(KeyboardInterrupt):
+            now.deliver("r1", judge=True)
+        now = self.studio(executor=Model, ask=None)
+        now.resume("r1")
+        done = now.deliver("r1", judge=True)
+        self.assertEqual((done["status"], len(done["list"])), ("OK", 2), done.get("reasons"))
+        self.assertIn("商品:衬衫与毛衣 不符：扣子六粒，原图四粒；裤线不清楚", "".join(done["not_listed"][0]["reasons"]))
+        self.assertTrue(all(len(entry["received"]) <= 1 for entry in self.executor.ledger().values()))
+
+
 class ReplacedTest(FeedbackCase):
     def test_a_replaced_task_keeps_the_agreed_return(self):
         """替代任务没有被受理，用户又改口：原任务以它为前序接着发，返回约定须与它相同。没有改口的沿用原身份。"""
