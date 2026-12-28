@@ -21,6 +21,7 @@ from contracts.search import Adjustment, Commission, Confirmed, Material
 from harness import Harness, Refused
 from studio import experts, table
 from studio.express import given, segments
+from studio.intake import chances
 from studio.review import UNCONFIRMED
 from studio.table import Asked, Checked, Inventory, Item, Said, Table
 
@@ -108,12 +109,13 @@ effects 写成果里看得出来的作用，彼此不同，不写任务名。要
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
 一个方向只改一项关系，varies 只能写这项关系 dimensions 里的变量，会同时改到的另一项关系写进 links。priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。
-op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
+op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
 每个操作都写 start 和 varies。Relax 可以不写 varies。fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"作用 id"}]，说不准写 []。""",
     "delivery": """清单按什么分组给人看。[{"id":"英文短名","label":"叫法","level":"L2","relations":["关系 id"]}]。每个搜索方向用的关系都要进某一组。要再细分的写 L3 并写 "parent":"上一级 id"。""",
     "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"open":null,"why":null}]，至少写一种去向：
 fixed 写 true：每份方案都必须守住的条件。
-required：必须派人去试的任务，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
+required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
+  每份方案都该守住的写 fixed，不写 required。只是和某个方向有关的，写进那个方向的 serves，也不写 required。
 wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。
 open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
@@ -163,7 +165,8 @@ class Adapter:
         def read(answer: dict):
             made, wrong = _table(answer)
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed) if made else None
-            return (made, checked), [*wrong, *(checked.wrong if checked else ())], list(checked.aside) if checked else []
+            return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
+                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *(f"试排的结果：{line}" for line in checked.short)] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
             return self._stopped("使用表两次都没有通过核对", wrong, requirements)
@@ -175,10 +178,10 @@ class Adapter:
             listed = [_told(name, item) for name, item in named.items()]
 
             def reread(answer: dict):
-                got, wrong, _ = read(answer)
+                got, wrong, better = read(answer)
                 replied = _items(Reply, answer.get("answers"), "answers", wrong)
                 wrong += table.unmatched((item.doubt for item in replied), named, "疑点")
-                return (*got, replied), wrong, []
+                return (*got, replied), wrong, better
             later, wrong = self._ask("usage-again", {
                 **wanted, "table": ["现在的使用表：", *_shown(made)], "doubts": [
                     "没有参与起草的一方拿原文对照，提出下面的疑点。逐条处理：说得对就改表，这次确实不用的写明为什么。没有提到的不动。" + KEPT, *listed]},
@@ -294,28 +297,28 @@ class Adapter:
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
             "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
-            "question": [*USAGE.splitlines(), *self._frame(), *view]}
+            "question": [*USAGE.splitlines(), chances(self.commission), *self._frame(), *view]}
 
     # ---- 发问 ----
 
     def _ask(self, name: str, wanted: dict, fields: dict, read, images=(), base: dict | None = None):
-        """问一次，不过就带着原因再问一次。read 返回（读到的，哪里不对，隔离了什么）。
+        """问一次，不过就带着原因再问一次。read 返回（读到的，哪里不对，还能改好的）。
 
-        隔离的部分也请它改一次，再不改就照隔离处理，不拦。返回（读到的，还是不对的地方）。
+        还能改好的是会被隔离的部分和试排的缺口，也请它改一次，再不改就照样往下走，列给人看。返回（读到的，还是不对的地方）。
         base 是要它改的那一份，写了照旧的栏从这里取。
         """
         first, answer = self._answer(self._task(name, "a1", wanted, fields, images))
         answer = _kept(answer, base)
-        value, wrong, aside = read(answer) if answer else (None, first, [])
-        if not (wrong or aside):
+        value, wrong, better = read(answer) if answer else (None, first, [])
+        if not (wrong or better):
             return value, []
         kept, before = value if not wrong else None, answer
         second, answer = self._answer(self._task(name, "a2", {
-            **wanted, "again": [AGAIN, *(f"- {line}" for line in (*wrong, *(f"{line}。这一处会被整个隔离掉" for line in aside))),
+            **wanted, "again": [AGAIN, *(f"- {line}" for line in (*wrong, *better)),
                                 *([KEPT, "上一次的回答：", json.dumps(answer, ensure_ascii=False)] if answer else [])]}, fields, images))
         answer = _kept(answer, before)
         value, wrong, _ = read(answer) if answer else (None, second, [])
-        # 第一次只是有隔离、本身没有错的，第二次反而写错了，就用第一次的。
+        # 第一次本身没有错、只是还能改好的，第二次反而写错了，就用第一次的。
         return (kept, []) if wrong and kept is not None else (value, wrong)
 
     def _task(self, name: str, slot: str, wanted: dict, fields: dict, images) -> ExecutionTask:

@@ -14,7 +14,7 @@ from typing import Literal
 import cie
 from contracts.codec import ContractError, added, digest, parse, text_digest
 from contracts.search import (
-    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Material, Matrix, OperatorUse, Prepared,
+    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Judgment, Material, Matrix, OperatorUse, Prepared,
     Relation, RequiredTask, Requirement, SharedDefault, State, View, Want,
 )
 from studio import experts
@@ -123,7 +123,7 @@ KINDS = {
 class Checked:
     """对账的结果。wrong 是使用表自己的错，改对之前不写文件。short 是要人拿主意的缺口，矩阵和委托没有错。
 
-    aside 是隔离掉的部分。它不涉及要求，就不拦。
+    aside 是隔离掉的部分。它不涉及要求，就不拦。needs 是要主责先答的，这时 plan 是都按“未知”试排的。
     """
 
     wrong: tuple[str, ...]
@@ -305,13 +305,17 @@ def check(
         matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate)
         spec = freeze(effective, matrix)
         costs = {name for item in table.directions for use in item.operators for name in use.cost}
-        result = cie.plan(spec, matrix, None, dict.fromkeys({"calls", "images", *costs}, AMPLE))
+        ample = dict.fromkeys({"calls", "images", *costs}, AMPLE)
+        result = first = cie.plan(spec, matrix, None, ample)
+        if first.status == "NEEDS":
+            # 要主责先答的照列。先都按“未知”试排，放不放得下这时就看得见，不等答完才说。
+            result = cie.plan(spec, matrix, None, ample, [Judgment(item.id, "unknown", item.answer_by, "还没有答") for item in first.needs])
     except ContractError as error:
         return Checked((str(error),))
     if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
         return Checked(result.reasons)
     aside = tuple(f"{item.part}：{item.reason}" for item in cie.isolated(matrix))
-    return Checked((), result.reasons, aside, result.needs, effective, matrix, result.plan, spec.estimate)
+    return Checked((), result.reasons, aside, first.needs, effective, matrix, result.plan, spec.estimate)
 
 
 def unmatched(names, known, what: str) -> list[str]:

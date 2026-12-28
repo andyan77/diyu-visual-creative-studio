@@ -49,6 +49,13 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         f"委托的上限 {commission.opportunity_limit} 次，规划一次最多 {MOST_OPPORTUNITIES} 次，定为 {amount} 次"))
 
 
+def chances(commission: Commission) -> str:
+    """这份委托最多探索几次，写给起草使用表的一方，免得必保写得比机会还多。"""
+    most = commission.opportunities or min(commission.opportunity_limit or OPPORTUNITIES, MOST_OPPORTUNITIES)
+    kept = 0 if commission.discovery == 0 else commission.discovery or 1
+    return f"这次最多派出 {most} 项任务，每项交给一位创作者" + (f"，有余量时其中 {kept} 项留给开放发现" if kept else "") + f"。必保任务合起来不能超过 {most} 项。"
+
+
 def _left(spec: SearchSpec, matrix: Matrix) -> bool:
     """资源给足时按这些机会试排，还有没有做得成的状态没轮到。缺判断、排不出的，由规划去说明。"""
     costs = {name for item in matrix.search_directions for use in item.operators for name in use.cost}

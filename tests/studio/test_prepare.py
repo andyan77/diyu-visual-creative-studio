@@ -188,6 +188,36 @@ class CheckedTest(PackingCase):
         self.assertEqual(self.adapt(studio), done)
         self.assertEqual(self.steps(), asked)
 
+    def test_more_must_haves_than_chances_is_sent_back_once(self):
+        """起草方知道这次有几次机会。必保写多了，带着试排的结果再问一次，仍放不下就列给人，文件照写。"""
+        def greedy(found):
+            found["requirements"][2]["required"] = [{"direction": "structure", "operator": "Vary", "states": [{"dimension": "opening", "state": name}]} for name in ("top", "side", "front")]
+        many = self.changed("usage", greedy)
+        Scribe.script["usage"] = [many, self.good["usage"]]
+        self.assertEqual(self.made()["status"], "OK")
+        first, again = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertIn("这次最多派出 4 项任务，每项交给一位创作者，有余量时其中 1 项留给开放发现。必保任务合起来不能超过 4 项。", first)
+        self.assertIn("试排的结果：", again)
+        Scribe.script["usage"] = [many]
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], done["complete"], set(done["files"])), ("GAP", False, {"usage", "commission", "matrix", "inventory"}))
+        self.assertEqual(self.go(done)["status"], "GAP")
+
+    def test_what_the_lead_must_settle_first_is_listed_with_a_trial_plan(self):
+        """要解除一条前提，得主责先核。问题与 run 问的是同一个，答一次就能用。"""
+        def relax(found):
+            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["structure"]}]
+            found["directions"][1]["operators"].append({"op": "Relax", "start": "都装进包里", "varies": [], "text": "不再默认都装进包里", "scope": "包内格局", "links": [], "fills": [], "opens": "all_in"})
+        Scribe.script["usage"] = [self.changed("usage", relax)]
+        done = self.adapt()
+        self.assertEqual((done["status"], done["complete"], len(done["needs"])), ("NEEDS", False, 1))
+        self.assertTrue(next(item for item in done["requirements"] if item["id"] == "R1")["tasks"], "没答之前也看得到试排")
+        need, = done["needs"]
+        self.assertEqual([item["question_id"] for item in self.go(done)["needs"]], [need["question_id"]])
+        ran = self.go(done, judgments=[{"question_id": need["question_id"], "answer": "confirmed", "by": need["answer_by"], "basis": "委托没有这样要求"}])
+        self.assertTrue(ran["complete"], ran)
+        self.assertIn("Relax", [row["operator"] for row in ran["plan"]["rows"]])
+
     def test_a_stopped_entry_cannot_be_used(self):
         """只在这一次停用：用到它的要改，资料和别的委托不受影响。"""
         stop = [{"change": "stop", "item": "K2", "by": "用户", "basis": "这次不换分格"}]
