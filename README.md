@@ -1,10 +1,10 @@
 # Diyu Visual Creative Studio
 
-**工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-26**
+**工作区入口 · CIE 架构设计 0.8 · 视觉交付修订版 · 2026-12-27**
 
 [CIE 架构设计稿 0.8](CIE架构设计稿.md)定义系统行为。增量 I1（计划与派发）和 I2（响应与决定）已可运行，图像通道和 Codex 适配端（I3.1）已离线验证，并用真实模型实测过收图、出图、出图途中取消和重启后找回。看图选稿（I3.2）可在本机网页操作，已用真实模型跑通一组。开放发现、反馈改派和按需消融（I3.3）可运行，**没有证实能改善创意结果**。沿同一项目接续、锁定局部、找回留存和查当时的版本（I3.4）可运行，锁定人物换场景、补缺和按新要求重出已用真实模型各跑通一次（I4），另一次按看图意见重出没有达成，不代表每次都能做到。专业判断目前是替代数据或未经校准的模型判断，没有生产基线。此前架构独审未通过，遗留反例按所属能力保留到代码验证。真实模型和出图只用用户现有的 Codex 订阅额度，订阅之外的付费和发布须另行授权。
 
-构建方从 [AGENTS.md](AGENTS.md) 进入。
+只想拿来用，看[使用说明](使用说明.md)。构建方从 [AGENTS.md](AGENTS.md) 进入。
 
 **目标**　在相同资源约束下，帮助专家突破未经要求的共同限制，保护最佳作品质量，交出更多值得选择、实质不同的方案，并让选中的关系完整保留到真实制品。复刻和局部修订按已定条件收敛。
 
@@ -49,17 +49,27 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 ### 用构建好的包运行
 
-检查命令会在 `build` 目录生成 `contracts.zip`、`cie.zip`、`harness.zip`、`studio.zip`，不用安装。把 `src` 换成这几个包，其余命令不变：
+第一次用、只想拿成品来用的，看[使用说明](使用说明.md)：领取、核对、运行、备份、恢复和移除都在那里。
+
+检查命令会在 `build` 目录生成 `contracts.zip`、`cie.zip`、`harness.zip`、`studio.zip` 四个包，和把它们连同样例、说明装在一起的交付包 `diyu-studio-版本号.zip`，都不用安装。同一份源码在任何机器上构建，校验值都相同：
 
 ```bash
 uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 ```
 
+把 `src` 换成这几个包，其余命令不变：
+
 ```bash
 PYTHONPATH=build/contracts.zip:build/cie.zip:build/harness.zip:build/studio.zip uv run --no-cache --offline --no-project --python 3.12 -m studio query --run demo-1
 ```
 
-单独用 CIE 只需要前两个，单独用 Harness 只需要 `contracts.zip` 和 `harness.zip`。`build/manifest.json` 是各包文件的校验值。每次运行实际用的版本和源文件摘要由 `trace --run …` 列出。
+单独用 CIE 只需要前两个，单独用 Harness 只需要 `contracts.zip` 和 `harness.zip`，样例脚本在 `tests/cases/standalone`。每个包写明自己和哪些版本一起验过，版本不对会直接拒绝导入。`build/manifest.json` 是各包的版本、绑定关系、源文件摘要和校验值，每次运行实际用的由 `trace --run …` 列出，两边应当一致。
+
+本地耗时、内存和故障恢复用下面这条量，约两三分钟，不调用真实模型。指标和实测见实施方案 3.3 节：
+
+```bash
+uv run --no-cache --offline --no-project --python 3.12 python tools/load.py
+```
 
 ## 运行 I2
 

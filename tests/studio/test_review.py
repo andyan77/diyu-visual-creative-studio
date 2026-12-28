@@ -119,7 +119,7 @@ class TwoBranchesTest(ReviewCase):
         self.assertEqual((kind, gap), ("repair", "undelivered"))
         broken = next(a["evidence"][0] for a in done["actions"] if a["target"] == position)
         self.assertIsNotNone(studio.query("r1", broken)["request"]["raw"])
-        self.assertIn("还有 1 个位置没有收齐，见 actions", done["notices"])
+        self.assertIn("还有 1 个位置没有收齐。怎样接着做，执行命令 deliver，看输出里的 actions", done["notices"])
 
         fixed = studio.redo("r1", broken, "packaging_error")
         self.assertEqual((fixed["complete"], fixed["balance"]), (True, {"calls": 1}))

@@ -7,12 +7,19 @@ holding 把一项锁定写成任务要守的要求，meaning 给出一类作用�
 touched 列出一项任务会改动哪几项锁定，规划时的拒绝和给用户的提示都取它。
 """
 
+from importlib import import_module
+
+VERSION = "1.0.0"
+# 一起验过的版本，差一点也不收。
+NEEDS = {"contracts": "1.0.0"}
+for _name, _version in NEEDS.items():
+    if (_found := import_module(_name).VERSION) != _version:
+        raise ImportError(f"cie {VERSION} 只和 {_name} {_version} 一起验过，现在装的是 {_found}。请换成同一份交付里的包")
+
 from cie.delivery import deliver, merging
 from cie.feedback import reassign
 from cie.observing import compare, observe
 from cie.planning import brief, holding, inherit, meaning, needed, plan, touched
 from cie.state import advance
-
-VERSION = "0.4.0"
 
 __all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "meaning", "merging", "needed", "observe", "plan", "reassign", "touched"]

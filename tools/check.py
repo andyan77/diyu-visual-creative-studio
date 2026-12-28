@@ -1,6 +1,6 @@
 """统一检查入口，本地与 CI 共用。任一必要项失败返回非零并指出失败项。
 
-先核依赖方向，再从源码构建四个可导入产物，用同一批产物分别验证独用和集成。
+先核依赖方向，再从源码构建四个可导入产物和一份交付包，用同一批产物分别验证独用、集成，和照使用说明从领取走到移除。
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ GROUPS = {
     "cie": ["contracts", "cie"],
     "harness": ["contracts", "harness"],
     "studio": ["contracts", "cie", "harness", "studio"],
+    "delivery": [],
 }
 PRIVATE = {
     "本机路径": r"/(?:home|Users|mnt)/\w|[A-Z]:\\\\?Users",
@@ -68,19 +69,56 @@ def check_dependencies() -> list[str]:
     return problems
 
 
-def build() -> dict[str, str]:
-    """每个包打成一个可直接导入的压缩包。时间戳固定，同一源码得到同一校验值。"""
+DESCRIBE = """
+import importlib, json, sys
+sys.path[:0] = json.loads(sys.argv[1])
+from contracts.versions import loaded
+from cie.planning import ALGORITHM
+from harness.codex import CodexExecutor
+from harness.controlled import ControlledExecutor
+from harness.store import SCHEMA_VERSION
+from studio.receive import CEA
+print(json.dumps({
+    "packages": {name: {**loaded(name), "needs": getattr(importlib.import_module(name), "NEEDS", {})} for name in json.loads(sys.argv[2])},
+    "python": "3.12", "data_format": SCHEMA_VERSION, "executors": [ControlledExecutor.name, CodexExecutor.name],
+    "strategy": {"planning": ALGORITHM, "cea": CEA}}))
+"""
+
+
+def pack(target: Path, files: dict[str, bytes]) -> bytes:
+    """固定次序和时间戳，不压缩：同一源码在任何机器上都得到同一校验值。"""
+    with zipfile.ZipFile(target, "w") as archive:
+        for name, content in sorted(files.items()):
+            archive.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), content)
+    return target.read_bytes()
+
+
+def build() -> tuple[Path, dict]:
+    """每个包打成一个可直接导入的压缩包，再连同样例、说明和校验值合成一份交付包。返回交付包和版本清单。"""
     BUILD.mkdir(exist_ok=True)
-    digests = {}
-    for package in ALLOWED:
-        target = BUILD / f"{package}.zip"
-        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-            for path in sorted(p for p in (SRC / package).rglob("*") if p.suffix in (".py", ".html")):
-                info = zipfile.ZipInfo(path.relative_to(SRC).as_posix(), (2026, 1, 1, 0, 0, 0))
-                archive.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED)
-        digests[package] = hashlib.sha256(target.read_bytes()).hexdigest()
-    (BUILD / "manifest.json").write_text(json.dumps(digests, indent=2), encoding="utf-8")
-    return digests
+    packages = {
+        f"{package}.zip": pack(BUILD / f"{package}.zip", {
+            path.relative_to(SRC).as_posix(): path.read_bytes() for path in (SRC / package).rglob("*") if path.suffix in (".py", ".html")})
+        for package in ALLOWED}
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", DESCRIBE, json.dumps([str(BUILD / name) for name in packages]), json.dumps(list(ALLOWED))],
+        capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"构建出的包装不起来：{done.stderr}")
+    manifest = json.loads(done.stdout)
+    for name, item in manifest["packages"].items():
+        item["sha256"] = hashlib.sha256(packages[f"{name}.zip"]).hexdigest()
+    files = {**packages, "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2).encode()}
+    (BUILD / "manifest.json").write_bytes(files["manifest.json"])
+    files |= {name: (ROOT / name).read_bytes() for name in ("使用说明.md", "README.md")}
+    files |= {path.relative_to(ROOT).as_posix(): path.read_bytes() for path in (TESTS / "cases").rglob("*") if path.suffix in (".py", ".json")}
+    files["SHA256SUMS"] = "".join(f"{hashlib.sha256(content).hexdigest()}  {name}\n" for name, content in sorted(files.items())).encode()
+    folder = f"diyu-studio-{manifest['packages']['studio']['version']}"
+    for old in BUILD.glob("diyu-studio-*.zip"):
+        old.unlink()
+    target = BUILD / f"{folder}.zip"
+    pack(target, {f"{folder}/{name}": content for name, content in files.items()})
+    return target, manifest
 
 
 def run_tests(group: str, file: str) -> tuple[list[str], int]:
@@ -122,9 +160,10 @@ def main() -> int:
             failed.append(name)
 
     report("依赖方向", check_dependencies())
-    digests = build()
-    report("构建产物 " + "、".join(f"{name} {value[:12]}" for name, value in digests.items()), [])
-    names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成"}
+    target, manifest = build()
+    report("构建产物 " + "、".join(f"{name} {item['version']} {item['sha256'][:12]}" for name, item in manifest["packages"].items()), [])
+    report(f"交付包 {target.name} {hashlib.sha256(target.read_bytes()).hexdigest()}", [])
+    names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成", "delivery": "交付包，从领取到移除"}
     with ThreadPoolExecutor(max_workers=8) as pool:
         running = {
             group: [pool.submit(run_tests, group, path.name) for path in sorted((TESTS / group).glob("test_*.py"))]
