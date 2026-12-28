@@ -243,9 +243,13 @@ class Adapter:
             good = [item for item in found if item.quote in self.text]
             return good, [*wrong, *(f"“{item.quote}”不是资料原文，须逐字照抄" for item in found if item not in good)], []
         found, wrong = self._ask(name, {
-            **{key: lines for key, lines in wanted.items() if key != "question"}, "question": [*SPACE.splitlines(), *self._frame()]}, {
+            **self._unseen(wanted), "question": [*SPACE.splitlines(), *self._frame()]}, {
             "doubts": '[{"kind":"possibility","entry":"条目编号","quote":"资料里的原句，逐字照抄","table":"表里对应的那句，没有就写 没有写","text":"被压缩掉的是什么"}]'}, read)
         return found or [], [f"对照专业空间的那一次有几条没有采用：{line}" for line in wrong]
+
+    def _unseen(self, wanted: dict) -> dict:
+        """给没有参与起草的一方的材料：同一份委托、资料和使用表，不附图，也不说附了图。"""
+        return {**{key: lines for key, lines in wanted.items() if key != "question"}, **_commission(self.commission, seen=False)}
 
     def _left(self, wanted: dict, named: dict, listed: list[str], replies) -> tuple[tuple[Left, ...], list[str]]:
         """补过之后还有分歧的，交给主责，不自动加状态。"""
@@ -256,7 +260,7 @@ class Adapter:
             return tuple(item for item in found if item.doubt in named), [*wrong, *(f"疑点 {name} 不在清单里" for name in strange)], []
         answered = [f"{item.doubt} 的答复：{'改了表。' if item.changed else '这次不用。'}{item.why}" for item in replies]
         found, wrong = self._ask("space-again", {
-            **{key: lines for key, lines in wanted.items() if key != "question"}, "doubts": ["之前提出的疑点：", *listed, "起草一方的答复：", *answered],
+            **self._unseen(wanted), "doubts": ["之前提出的疑点：", *listed, "起草一方的答复：", *answered],
             "question": ["你没有参与起草。对照资料原文、现在的使用表和答复，之前的疑点里哪几条还没有解决？改对了的、理由说得通的都算解决。不提新的疑点。"]}, {
             "left": '[{"doubt":"D1","why":"还差什么"}]，都解决了写 []'}, read)
         return found or (), [f"复查疑点的那一次有几条没有采用：{line}" for line in wrong]
@@ -282,7 +286,7 @@ class Adapter:
             lines.append(f"{item.id}｜{item.name or ''}｜第 {start}{f' 至 {end}' if end > start else ''} 行" + (f"｜本次调整：{change.text}" if change else ""))
         lines += [f"{item.item}｜本次增加｜{item.text}" for item in self.material.adjustments if item.change == "add"]
         view = [
-            f"每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起。别的视图只作补充。"] if self.norm else []
+            f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
             "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
@@ -370,6 +374,7 @@ class Adapter:
             uses[PLACE[item.use]] = uses.get(PLACE[item.use], 0) + 1
         open_ = [item for item in usage["doubts"] if item["open"]]
         notices = [
+            *([f"这份委托按只出文字处理，不出图，所以{self.expert}的展示规范这次用不上。要图请在委托里写明"] if self.norm and not checked.matrix.views else []),
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
             *(f"要求 {item.id}“{item.text}”只有一次列举列出它，请看一眼" for item in prepared.requirements if item.alone),

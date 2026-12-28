@@ -35,8 +35,8 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
 
 
 def norm(matrix: Matrix) -> dict[str, list[str]]:
-    """展示规范全文。没有规范的专家什么都不多带。"""
-    return {DISPLAY: ["展示规范，选稿图必须逐条遵守，与别处说法不一致的以它为准：", *matrix.display.text]} if matrix.display else {}
+    """展示规范全文。没有规范的专家什么都不多带，只要文字、不出图的也不带。"""
+    return {DISPLAY: ["展示规范，选稿图必须逐条遵守，与别处说法不一致的以它为准：", *matrix.display.text]} if matrix.display and matrix.views else {}
 
 
 def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:

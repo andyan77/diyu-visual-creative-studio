@@ -520,7 +520,7 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
 
 
 def _display(matrix: Matrix) -> Display | None:
-    if matrix.display and (not matrix.display.text or matrix.display.full not in {item.id for item in matrix.views}):
+    if matrix.display and (not matrix.display.text or matrix.views and matrix.display.full not in {item.id for item in matrix.views}):
         raise ContractError(f"展示规范没有写内容，或它要求的视图 {matrix.display.full} 不在矩阵里")
     return matrix.display
 

@@ -1,6 +1,5 @@
 """从委托和专业资料到能直接派发的矩阵：两头对账、逐字核引文、错了再问一次、中断接着做。资料是编造的，执行端是模拟的。"""
 
-import copy
 import json
 import subprocess
 import sys
@@ -9,8 +8,6 @@ from pathlib import Path
 
 from packing import MATERIAL, PackingCase, Scribe
 from support import CASES
-
-import studio as package
 
 HIKE = "也要适合徒步"
 
@@ -63,7 +60,7 @@ class DirectTest(PackingCase):
         case, out = CASES / "packing", self.home / "far" / "out"
 
         def call(*rest):
-            code = "import sys; sys.path[:0] = %r; from studio.__main__ import main; sys.exit(main())" % [str(Path(package.__file__).parent.parent)]
+            code = "import sys; sys.path[:0] = %r; from studio.__main__ import main; sys.exit(main())" % sys.path
             found = subprocess.run([sys.executable, "-B", "-c", code, "--home", str(home), "--replies", str(case / "replies.json"), *map(str, rest)], capture_output=True, text=True)
             return found.returncode, json.loads(found.stdout or "{}"), found.stderr
         given = ("--commission", folder / "commission.json", "--material", case / "material.md", "--grant", case / "grant.json", "--expert", self.expert, "--out", out)
@@ -248,6 +245,24 @@ class InterruptedTest(PackingCase):
         self.assertEqual(len(self.executor.ledger()), 5)
         self.assertEqual(self.adapt(commission={**self.commission, "text": "换一份"})["status"], "CONFLICT")
 
+    def test_a_list_given_by_the_owner_is_used_as_it_is(self):
+        given = self.made()["files"]["inventory"]
+        self.setUp()
+        self.assertEqual(self.made(inventory=given)["files"]["inventory"], given)
+        self.assertNotIn("inventory", self.steps())
+
+    def test_only_who_drafts_is_told_of_pictures(self):
+        """没有附图的那几步，正文不说随附了图。"""
+        from harness.controlled import draw
+        import hashlib
+        data = draw("包")
+        (self.home / "包.png").write_bytes(data)
+        self.paths = {"包": self.home / "包.png"}
+        self.made(commission={**self.commission, "images": [
+            {"source": "包", "version": "1", "role": "product", "media_type": "image/png", "ref": hashlib.sha256(data).hexdigest()}]})
+        for step, text in Scribe.asked:
+            self.assertEqual("随附第 1 张图" in text, step == "usage", step)
+
     def test_the_same_material_is_listed_once(self):
         self.made()
         self.made(run_id="a2", commission={**self.commission, "id": "another"})
@@ -324,6 +339,16 @@ class StylistTest(PackingCase):
             text = next(text for name, text in Scribe.asked if name == step)
             self.assertIn("不能因为它就把条目写成不适用", text)
         self.assertNotIn(norm.text[0], next(text for name, text in Scribe.asked if name == "requirements"))
+
+    def test_a_commission_for_words_only_gets_no_pictures(self):
+        """委托只要文字：不因为规范替用户加图，写明这次不出图，直接能跑完。"""
+        done = self.made()
+        self.assertEqual((done["files"]["matrix"].get("views", []), done["files"]["matrix"]["expert"]), ([], self.expert))
+        self.assertIn("按只出文字处理", str(done["notices"]))
+        ran = self.go(done)
+        self.assertTrue(ran["complete"], ran)
+        self.assertEqual({item["use"] for item in self.sessions[-1].query("r1")["positions"]}, {"ideation"})
+        self.assertFalse([text for _, text in self.texts() if "展示规范，选稿图必须" in text])
 
 
 if __name__ == "__main__":

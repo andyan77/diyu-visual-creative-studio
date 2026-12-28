@@ -39,11 +39,14 @@ NORMS = {
 
 
 def assigned(matrix: Matrix, expert: str) -> Matrix:
-    """写明这份矩阵归哪位专家。有专属规范的照抄进去，那张必有的视图没有就补上，已经有的照它原来的写法。"""
+    """写明这份矩阵归哪位专家。有专属规范的照抄进去，那张必有的视图没有就补上，已经有的照它原来的写法。
+
+    一个视图都没有的，是委托只要文字：规范照记，不替用户加图。
+    """
     norm = NORMS.get(expert)
     if not norm:
         return replace(matrix, expert=expert, display=None)
-    views = matrix.views if norm.view.id in {item.id for item in matrix.views} else (norm.view, *matrix.views)
+    views = matrix.views if not matrix.views or norm.view.id in {item.id for item in matrix.views} else (norm.view, *matrix.views)
     return replace(matrix, expert=expert, views=views, display=Display(norm.text, norm.look, norm.view.id))
 
 
