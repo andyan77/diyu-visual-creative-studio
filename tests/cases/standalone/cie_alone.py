@@ -28,9 +28,11 @@ tasks = {task.id: task for task in planned.plan.tasks}
 for row in planned.plan.rows:
     print(f"任务 {row.opportunity}：{tasks[row.task_id].text}")
 
-# 2. 把任务交给你自己的执行方。取回的每份方案写成一个候选，写明它回应的是哪项任务的哪一版。
+# 2. 把任务交给你自己的执行方。取回的每份方案写成一个候选，写明它回应的是哪项任务的哪一版。候选只收这三栏，执行方另写的说明不放进来。
+SCHEME = ("proposal", "key_relations", "conditions")
 candidates = [
-    {"id": f"方案{number}", "task_id": task.id, "task_ref": digest(task), **reply, "request_id": f"外部请求{number}", "index": 0, "raw_ref": "外部原件"}
+    {"id": f"方案{number}", "task_id": task.id, "task_ref": digest(task), **{name: reply[name] for name in SCHEME},
+     "request_id": f"外部请求{number}", "index": 0, "raw_ref": "外部原件"}
     for number, task in enumerate(tasks.values(), 1) for key, (reply,) in replies.items() if key in task.text
 ]
 

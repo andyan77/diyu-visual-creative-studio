@@ -209,13 +209,13 @@ class ModelJudge:
 
     def _ranking(self, question: Question):
         names = question.materials[2:]
-        fields = {"order": "从最推荐到最不推荐的候选编号，用逗号隔开，并列的用等号连接。不推荐的不写"}
+        fields = {"order": f"从最推荐到最不推荐的候选编号，用逗号隔开，并列的用等号连接。不推荐的不写，一个都不推荐就写{NONE}"}
         fields |= {f"reason_{n}": f"推荐或不推荐 {name} 的理由" for n, name in enumerate(names, 1)}
 
         def read(answer, q):
             order = tuple(
                 tuple(name.strip() for name in tier.split("="))
-                for tier in answer["order"].replace("，", ",").replace("；", ",").split(",") if tier.strip())
+                for tier in answer["order"].replace("，", ",").replace("；", ",").split(",") if tier.strip() not in ("", NONE))
             listed = [name for tier in order for name in tier]
             if len(set(listed)) != len(listed) or not set(listed) <= set(names):
                 raise ContractError("次序里有重复或不在范围内的候选")

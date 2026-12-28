@@ -264,6 +264,19 @@ class GoodsTest(TogetherCase):
         self.assertFalse([text for _, text, _ in self.model.seen if "result_1" in text])
 
 
+class RankingTest(TogetherCase):
+    def test_none_recommended_is_an_answer(self):
+        """一个都不推荐写无：照样收下，不再问，那个方向列为没有推荐的。"""
+        class Strict(Reader):
+            def ranking(self, text, fields, names):
+                return {**super().ranking(text, fields, names), "order": "无"}
+        done = self.prepare(executor=Strict).deliver("r1", judge=True)
+        self.assertEqual((done["status"], done["list"]), ("OK", []))
+        self.assertEqual({times for asked in self.judged().values() for times in map(tuple, [asked])}, {(1,)})
+        self.assertTrue(self.now.harness.recorded("r1", "ranking"))
+        self.assertTrue([text for kind, text, _ in self.model.seen if kind == "ranking" and "一个都不推荐就写无" in text])
+
+
 class NoteTest(TogetherCase):
     def test_the_note_stays_in_the_original_return(self):
         """说明一栏只留在原返里：出图和判断一处也没有。画面的真实约束逐字送到。"""
