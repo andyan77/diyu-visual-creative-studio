@@ -212,15 +212,18 @@ def _spot(commission: Commission, quote: str) -> tuple[int, int, int] | None:
 
 
 def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked, ...]) -> tuple[Requirement, ...]:
-    """两次互不相见的列举取合并，按原话的先后编号。说的是同一处、意思也相近的才配成一条，两种说法都留着。
+    """两次互不相见的列举取合并，按原话的先后编号。引的是同一处原话的配成一条，只是部分重叠的还要意思相近，两种说法都留着。
 
-    只有一次列出的标 alone。配不上的各算一条，宁可重复也不丢。
+    同一处原话各列了几条的，意思最近的先配。只有一次列出的标 alone。配不上的各算一条，宁可重复也不丢。
     """
     def near(a: Asked, b: Asked) -> float:
         (i, start, end), (j, begin, stop) = _spot(commission, a.quote), _spot(commission, b.quote)
         shared = min(end, stop) - max(start, begin)
         alike = difflib.SequenceMatcher(None, a.text, b.text, autojunk=False).ratio()
-        return alike if i == j and shared * 2 >= min(end - start, stop - begin) and alike >= 0.5 else 0
+        if i != j or shared * 2 < min(end - start, stop - begin):
+            return 0
+        same = shared * 5 >= max(end - start, stop - begin) * 4
+        return 1 + alike if same else alike if alike >= 0.5 else 0
 
     first, second = tuple(dict.fromkeys(first)), tuple(dict.fromkeys(second))
     pairs = sorted(((near(a, b), i, j) for i, a in enumerate(first) for j, b in enumerate(second)), key=lambda item: (-item[0], item[1:]))
