@@ -311,7 +311,7 @@ def _fill(key: str, item: Gap) -> Action:
     elif item.next:
         advice = item.next
     elif item.flaw:
-        advice = f"{before}重出这一张，并复验原来的问题"
+        advice = f"{before}重出这一张，并复验原来的问题。重出一次仍是同样的问题，可以请主责改方案（revise）"
     else:
         advice = f"{before}再执行，只补这一张" if item.request_id else "只补这一张"
     return Action("repair", key, f"{fact}。{advice}", "evidence", (item.candidate,))

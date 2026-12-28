@@ -222,10 +222,10 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
     if unseen:
         lines.append(f"有 {unseen} 张图不能证明出图前收到了全部文字和商品原图")
     if gaps:
-        lines.append(f"还缺 {len(gaps)} 张合格的图，涉及的方案待核，见 actions")
+        lines.append(f"还缺 {len(gaps)} 张合格的图，涉及的方案先列为待核。怎样补，执行命令 deliver，看输出里的 actions")
     missing = sum(place.state != "returned" for place in places)
     if missing:
-        lines.append(f"还有 {missing} 个位置没有收齐，见 actions")
+        lines.append(f"还有 {missing} 个位置没有收齐。怎样接着做，执行命令 deliver，看输出里的 actions")
     return lines
 
 
