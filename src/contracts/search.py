@@ -407,8 +407,22 @@ class DeliveryDirection:
 
 
 @dataclass(frozen=True)
+class Display:
+    """这位专家的图必须遵守的展示规范，逐张核。text 是规范原文，每句一条，原样送达。
+
+    look 是请只看图的一方写下哪些画面事实。full 是每份方案都必须有的视图。
+    """
+
+    text: tuple[str, ...]
+    look: str
+    full: str
+
+
+@dataclass(frozen=True)
 class Matrix:
-    """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。settled 是本次已经定下、不再变化的状态。"""
+    """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。settled 是本次已经定下、不再变化的状态。
+    expert 是这份矩阵归哪位专家，display 是那位专家的展示规范，没有就为空。
+    """
 
     schema: Literal["matrix/2"]
     matrix: str
@@ -424,6 +438,8 @@ class Matrix:
     conditions: tuple[Condition, ...] = added(())
     settled: tuple[Chosen, ...] = added(())
     material: Material | None = added(None)
+    expert: str | None = added(None)
+    display: Display | None = added(None)
 
 
 @dataclass(frozen=True)

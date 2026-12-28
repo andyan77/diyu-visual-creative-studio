@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
 from contracts.search import (
-    LOCK, OPEN, Basis, Chosen, DeliveryDirection, Direction, FixedItem, Isolated, Lock, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View,
+    LOCK, OPEN, Basis, Chosen, DeliveryDirection, Direction, Display, FixedItem, Isolated, Lock, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View,
 )
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
@@ -100,6 +100,7 @@ class CanonicalMatrix:
     rules: Rules
     aside: Aside
     levels: tuple[str, ...]
+    display: Display | None = None
 
     @property
     def isolated(self) -> tuple[Isolated, ...]:
@@ -118,8 +119,18 @@ class CanonicalMatrix:
         return {key: item for key, item in self.relations.items() if item.effects}
 
     def own(self, task: TaskSpec) -> tuple[str, ...]:
-        """任务自己要看的视图，不算锁定。开放发现事先不知道该看哪里，要看全。"""
+        """任务自己要看的视图，不算锁定。开放发现事先不知道该看哪里，要看全。展示规范必有的那张也在其中。"""
+        mine = self.for_relations(task)
+        return tuple(view for view in self.views if view in mine or self.display and view == self.display.full)
+
+    def for_relations(self, task: TaskSpec) -> tuple[str, ...]:
+        """看清这项任务的关系要哪些视图，不算展示规范的。"""
         return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links))
+
+    @property
+    def looked(self) -> tuple[str, ...]:
+        """看图时要看哪些视图：关键关系用得到的。有展示规范的，每一张都要核。"""
+        return tuple(self.views) if self.display else self.views_of(self.key_relations)
 
     def needed(self, task: TaskSpec) -> tuple[str, ...]:
         """派发这项任务时，看清结果所必需的视图。带着锁定派发的，锁定的关系也要看得见。"""
@@ -502,7 +513,14 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
         rules=_rules(matrix, variables, states, aside),
         aside=aside,
         levels=levels,
+        display=_display(matrix),
     )
+
+
+def _display(matrix: Matrix) -> Display | None:
+    if matrix.display and (not matrix.display.text or matrix.display.full not in {item.id for item in matrix.views}):
+        raise ContractError(f"展示规范没有写内容，或它要求的视图 {matrix.display.full} 不在矩阵里")
+    return matrix.display
 
 
 def check_effect(relations: dict[str, Relation], aim, where: str) -> None:

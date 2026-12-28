@@ -55,7 +55,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
             *rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in bound if lock.relation in rules.names])})
         mine = {view: picture for (name, view), picture in given.items() if name == item.id}
         # 只取关键关系用得到的视图，多补一张无关的细节图不会引起重问。
-        pictures = tuple(mine[view] for view in rules.views_of(rules.key_relations) if view in mine and not mine[view].lost)
+        pictures = tuple(mine[view] for view in rules.looked if view in mine and not mine[view].lost)
         feature = viewing = answer = None
         settled = True
         ready = all(view in mine and not mine[view].lost for view in needed)
@@ -154,10 +154,11 @@ def _viewing(spec, rules: CanonicalMatrix, pictures: tuple[Preview, ...]):
     spots = {key: r.observe for key, r in sorted(rules.key_relations.items()) if set(r.views) <= {item.view for item in pictures}}
     text = (
         f"只看这 {len(pictures)} 张图（{views}），写下画面里实际看到的，不推测用意，看不清就写看不清。goods 写商品的款式、颜色和数得清的部件。"
-        "seen 逐项写：" + "；".join(f"{key}（{spot}）" for key, spot in spots.items()))
+        "seen 逐项写：" + "；".join(f"{key}（{spot}）" for key, spot in spots.items())
+        + (f"。frame 逐张写画面的环境和取景：{rules.display.look}" if rules.display else ""))
     return question(
         "viewing", "、".join(f"{item.view}:{item.ref[:12]}" for item in pictures), text, spec,
-        *(item.ref for item in pictures), spots, by=OBSERVER)
+        *(item.ref for item in pictures), spots, *([rules.display] if rules.display else []), by=OBSERVER)
 
 
 def _observed(seen: Answers, item: CandidateVersion, asked: Question, before: Question, again: Question) -> tuple[Observation | None, bool]:
@@ -213,6 +214,10 @@ def _observation(
         again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in issues if issue)
         text, only = f"{text}。{look}{FLAWS}{again}", only + look
         known += [[[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS]
+        if rules.display:
+            text += (
+                "。再逐张对照展示规范，在 display 按视图写 met 符合、broken 不符或 unclear 看不清，后两种写明是哪里：\n" + "\n".join(rules.display.text))
+            known.append(rules.display)
     before = question("observation", item.id, text, spec, *known)
     return (
         question("observation", item.id, text, spec, *known, demand), before,
@@ -224,6 +229,8 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, ans
     flaws = {flaw.view: flaw.text for flaw in answer.flaws}
     if len(flaws) != len(answer.flaws) or not set(flaws) <= {picture.view for picture in pictures}:
         raise ContractError(f"{where}在 flaws 里重复写了视图，或写了没有图的视图")
+    if rules.display and pictures:
+        flaws = _displayed(where, answer, viewing, pictures, flaws)
     evidence = tuple(Evidence(picture.view, picture.ref, flaws.get(picture.view)) for picture in pictures)
     sound = {found.view for found in evidence if not found.flaw}
     if set(answer.effects) != set(relations):
@@ -245,6 +252,23 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, ans
     return Feature(
         item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence,
         digest(viewing) if viewing else None, answer.model, _found(rules, task, answer.discovery, evidence, sound))
+
+
+def _displayed(where: str, answer: Observation, viewing: Viewing, pictures, flaws: dict[str, str]) -> dict[str, str]:
+    """不符合展示规范的、看不清符不符合的，都算这张图有问题，不能用。"""
+    if not viewing.frame:
+        raise ContractError(f"独立观察 {viewing.question_id} 没有在 frame 写明画面的环境和取景")
+    shown = {item.view: item for item in answer.display}
+    if len(shown) != len(answer.display) or set(shown) != {picture.view for picture in pictures}:
+        raise ContractError(f"{where}在 display 里没有恰好逐张写明符不符合展示规范")
+    told = {"broken": "不符合展示规范", "unclear": "看不清是否符合展示规范"}
+    for view, item in shown.items():
+        if item.result == "met":
+            continue
+        if not item.text:
+            raise ContractError(f"{where}判 {view} {told[item.result]}，却没有写明是哪里")
+        flaws = {**flaws, view: "；".join([*([flaws[view]] if view in flaws else []), f"{told[item.result]}：{item.text}"])}
+    return flaws
 
 
 def _found(rules: CanonicalMatrix, task: TaskSpec, new, evidence, sound: set[str]) -> Found | None:

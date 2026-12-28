@@ -26,7 +26,7 @@ from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResul
 from contracts.versions import loaded
 from harness import Harness, Moved, Refused
 from harness.core import DRAWN
-from studio import review
+from studio import experts, review
 from studio.carry import prepare, uses
 from studio.express import FIELDS, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
 from studio.intake import freeze
@@ -171,7 +171,9 @@ class Studio:
                 inputs["rehearsal"] = True
             if asked.mode != "PREPLAN" and not rules.views:
                 raise Refused("UNSUPPORTED", "反馈改派要用户看图确认，这份矩阵没有声明视图，没有图可看")
-            answers = parse(tuple[Judgment, ...], judgments, "判断")
+            answers, known = parse(tuple[Judgment, ...], judgments, "判断"), self._frozen(run_id)
+            if not known:
+                experts.check(rules)
             with self.harness.lead(run_id, inputs["grant"].request_timeout_s):
                 self.harness.open_run(run_id, "search", grant, inputs)
                 self._admit(run_id, asked.images, paths or {})
@@ -205,6 +207,8 @@ class Studio:
                     # 带来的全部取自父运行的同一时刻：准备期间它又变了，就重新准备。已登记过的沿用当时带来的。
                     mark = None if saved else self.harness.mark(parent)
                     inputs, copies = (saved, ()) if saved else prepare(self, parent, asked, matrix)
+                    if not saved:
+                        experts.check(inputs["matrix"])
                     if reason := self.harness.unfit(given, uses(inputs)):
                         raise Refused("DENIED", f"{reason}，不能这样接续。没有登记，父运行也没有变")
                     try:
@@ -1265,9 +1269,11 @@ class Studio:
         tasks, lacking = {task.id: task for task in plan.tasks}, review.waiting(matrix, seen.gaps)
         features, verdicts = ({item.candidate: item for item in items} for items in (seen.features, seen.verdicts))
         return {
-            item.id: dossier(
+            item.id: {**dossier(
                 review.binding(spec, matrix, item, tasks[item.task_id], seen), item, review.candidate_view(item, (), tasks, features, verdicts),
-                [found for found in pictures if found.candidate == item.id], lacking.get(item.id, ()))
+                [found for found in pictures if found.candidate == item.id], lacking.get(item.id, ())),
+                # 以后的商业制作从同版 CEA 带出同一份规范。
+                **({"display": {"expert": matrix.expert, **dump(matrix.display)}} if matrix.display else {})}
             for item in candidates}
 
     def _draw(self, run_id: str, resend: bool = False) -> list[dict]:

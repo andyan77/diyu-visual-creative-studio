@@ -230,7 +230,8 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
 
 def _read(rules, task: TaskSpec):
     try:
-        return rules.brief(task), rules.needed(task)
+        # 展示规范后来才加上的，方案照常带得来，图到了新运行再按规范重新核。
+        return rules.brief(task), rules.for_relations(task)
     except KeyError:
         return None
 
