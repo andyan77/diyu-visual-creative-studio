@@ -89,7 +89,7 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
     if not policy.top or policy.total == 0:
         raise ContractError("每方向上限和总限至少为 1")
-    levels = sorted({item.level for item in known.values()})
+    levels = rules.levels
     if policy.level not in levels:
         raise ContractError(f"矩阵没有层级 {policy.level}，可用 {'、'.join(levels)}")
 
@@ -105,6 +105,8 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
         if wanted == OPEN and discovered:
             continue
         inside = [key for key in _order(policy, found) if wanted in found[key]]
+        if not inside and wanted in rules.aside.delivery:
+            raise ContractError(f"交付方向 {wanted} 这次用不了：{rules.aside.delivery[wanted]}")
         if not inside:
             raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
         chosen += [key for key in inside if key not in chosen]

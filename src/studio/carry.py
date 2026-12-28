@@ -104,7 +104,7 @@ def _spec(commission: Commission, old: SearchSpec, rules: Matrix, plan, position
     most = max((use.outputs for direction in rules.search_directions for use in direction.operators if set(use.fills) & set(fill)), default=1)
     return replace(
         old, matrix_ref=digest(rules), fixed=commission.fixed, past=tuple(past.values()),
-        required=(), mode="PREPLAN", wait_s=None, discovery=0, discovery_spare=False, round=old.round + 1, fill=fill, resumed=resumed,
+        required=(), estimate=None, mode="PREPLAN", wait_s=None, discovery=0, discovery_spare=False, round=old.round + 1, fill=fill, resumed=resumed,
         opportunities=len(fill) + len(resumed), max_outputs=len(fill) * most + sum(item.task.outputs for item in resumed),
         tried=tuple(sorted({*old.tried, *(row.task_id for row in plan.rows if sent(positions, f"{row.batch}/{row.opportunity}"))})))
 

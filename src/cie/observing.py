@@ -189,7 +189,9 @@ def _observation(
     demand = (*rules.brief(task), *(f"必须保持：{fixed.text}" for fixed in spec.bound(task.constraints).fixed))
     response = (
         "交给创作方的任务要求原样如下，没有写出的操作和参数就是没有指定，不要自行补上：\n" + "\n".join(demand)
-        + "\n对照这些要求，它的响应是 full、partial、none 还是 unknown？依据不足、判断不了就写 unknown。")
+        + "\n对照这些要求，它的响应是 full、partial、none 还是 unknown？依据不足、判断不了就写 unknown。"
+        + ("要对照“原来是”的样子看成果本身有没有变成指定的样子：看得出变了才算 full，只变了一部分算 partial，"
+           "方案自称做到、内容和原来一样算 none。" if task.start else ""))
     relations = rules.key_relations
     choices = "；".join(
         f"{key}（{relation.observe}）：" + "、".join(f"{effect.id}={effect.text}" for effect in relation.effects)

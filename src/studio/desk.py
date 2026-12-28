@@ -14,8 +14,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+import cie
 from contracts.codec import parse
-from contracts.search import OPEN, Commission, Matrix
+from contracts.search import OPEN, Commission
 from harness import Refused
 from harness.core import DRAWN
 from studio.app import Studio
@@ -30,7 +31,7 @@ class Desk:
         self.rehearsal = studio.rehearsal(run_id)
         self.stand_in = stand_in or self.rehearsal
         inputs = studio.inputs(run_id)
-        self.commission, self.matrix = parse(Commission, inputs["commission"]), parse(Matrix, inputs["matrix"])
+        self.commission, self.matrix = parse(Commission, inputs["commission"]), cie.usable(inputs["matrix"])
         if not self.matrix.views:
             raise Refused("UNSUPPORTED", "这次运行的矩阵没有声明视图，没有可以看图选的方案")
         self.turn = threading.Lock()

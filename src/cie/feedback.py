@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 
 from cie.matrix import CanonicalMatrix, frozen
 from cie.observing import grounds
-from cie.planning import aims, by_row, compare, lacking, need, whole
+from cie.planning import FIRST, aims, by_row, compare, lacking, need, whole
 from cie.questions import Answers, answered, question
 from cie.state import TRIED, align, respond, short
 from cie.tasks import SOURCES, firm, propose
@@ -197,7 +197,7 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
             tasks = tuple(sorted({item.task_id for item in kept.values()}))
             if len(tasks) < 2 or firm(spec, default):
                 continue
-            opened = propose(spec, rules, Answers(None, ()), plan.direction_order, opened=key).tasks
+            opened = propose(spec, rules, Answers(None, ()), plan.direction_order, opened=key, first=plan.algorithm == FIRST).tasks
             task = _pick(rules, plan, spare, resources, [task for task in opened if task.opens == key], want)
             if ready(kept, task, where):
                 yield Ground("limit", want, tasks, tuple(kept), None, key, task)
@@ -254,7 +254,7 @@ def _said(rules: CanonicalMatrix, relation: str, effect: str) -> str:
 
 def _name(rules: CanonicalMatrix, task: TaskSpec) -> str:
     """任务的叫法：文字之后写明操作、范围、参数等要求，写法与创作方拿到的一致。文字相同、只差参数的几项也分得清。"""
-    _, *lines, _ = rules.brief(task)
+    _, *lines, _ = rules.brief(task, quoted=False)
     return f"“{task.text}”（{'；'.join(lines)}）"
 
 

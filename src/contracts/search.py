@@ -30,11 +30,20 @@ class FixedItem:
 
 
 @dataclass(frozen=True)
+class Chosen:
+    """某个专业变量取的一个状态。"""
+
+    dimension: str
+    state: str
+
+
+@dataclass(frozen=True)
 class RequiredTask:
-    """必保任务。不写 operator 时，该方向任一操作都算满足。"""
+    """必保任务。不写 operator 时，该方向任一操作都算满足。写了 states 的，任务须正好取了点名的这几个状态。"""
 
     direction: str
     operator: str | None = None
+    states: tuple[Chosen, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -55,10 +64,46 @@ class Want:
 
 
 @dataclass(frozen=True)
+class Requirement:
+    """从委托文字里列出的一条要求和它的去向：成为固定条件（fixed 是编号）、必保任务、开放项，或写明这次为什么不安排。
+
+    quote 是委托里的原话。alone 表示两次互不相见的列举里只有一次列出它。
+    """
+
+    id: str
+    quote: str
+    text: str
+    alone: bool = False
+    fixed: str | None = None
+    required: tuple[RequiredTask, ...] = ()
+    open: str | None = None
+    why: str | None = None
+
+
+@dataclass(frozen=True)
+class Confirmed:
+    """有人看过清单和委托原文，认为要求列全了。stand_in 为真是演练。"""
+
+    by: str
+    basis: str
+    stand_in: bool
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。"""
+
+    commission_ref: str
+    requirements: tuple[Requirement, ...]
+    confirmed: Confirmed | None = None
+
+
+@dataclass(frozen=True)
 class Commission:
     """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。
 
     反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
+    opportunity_limit 是机会上限：没有写明 opportunities 时，按状态数估算机会，不超过它。
     """
 
     schema: Literal["commission/1"]
@@ -82,6 +127,8 @@ class Commission:
     mode: Mode = added("PREPLAN")
     wanted: tuple[Want, ...] = added(())
     wait_s: int | None = added(None)
+    opportunity_limit: int | None = added(None)
+    prepared: Prepared | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -105,7 +152,10 @@ class Lock:
 
 @dataclass(frozen=True)
 class TaskSpec:
-    """CIE 搜索行。五元组为 relation、operator、parameters、scope、constraints。"""
+    """CIE 搜索行。五元组为 relation、operator、parameters、scope、constraints。
+
+    states 是这一行取的专业变量状态，start 是这项关系原来的样子，都由矩阵给出，任务据此写明从什么变成什么。
+    """
 
     id: str
     direction: str
@@ -125,6 +175,8 @@ class TaskSpec:
     cost: dict[str, int]
     priority: int
     fills: tuple[Aim, ...] = added(())
+    states: tuple[Chosen, ...] = added(())
+    start: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -171,6 +223,8 @@ class SearchSpec:
     resumed: tuple[Resumed, ...] = added(())
     tried: tuple[str, ...] = added(())
     past: tuple[FixedItem, ...] = added(())
+    # 机会是按状态数估算的，写明怎样算出来。
+    estimate: str | None = added(None)
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
@@ -188,13 +242,37 @@ class View:
 
 
 @dataclass(frozen=True)
+class State:
+    """专业变量的一个可选状态。same_as 声明与同一变量的另一状态等义，不增加机会。"""
+
+    id: str
+    text: str
+    same_as: str | None = None
+
+
+@dataclass(frozen=True)
+class Basis:
+    """所依据的专业资料条目，text 是原文。"""
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Dimension:
-    """same_as 声明与另一维度等义。等义子列不增加关系或机会。"""
+    """same_as 声明与另一维度等义。等义子列不增加关系或机会。
+
+    states 写了才是可以变化的专业变量。basis 是它依据的专业原文，found 写明它是本次新发现的、为什么。
+    两样都随用到它的任务送达，label 也因此会发给创作方。
+    """
 
     id: str
     type: str
     label: str | None = None
     same_as: str | None = None
+    states: tuple[State, ...] = added(())
+    basis: tuple[Basis, ...] = added(())
+    found: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -224,6 +302,44 @@ class Relation:
 
 
 @dataclass(frozen=True)
+class Conflict:
+    """不能同时成立的几个状态。"""
+
+    states: tuple[Chosen, ...]
+    reason: str
+
+
+@dataclass(frozen=True)
+class Condition:
+    """取了 state，needs 就必须在同一任务里也取了，或者本次已经定下。"""
+
+    state: Chosen
+    needs: Chosen
+    reason: str
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。"""
+
+    change: Literal["add", "stop", "limit"]
+    item: str
+    by: str
+    basis: str
+    text: str | None = None
+
+
+@dataclass(frozen=True)
+class Material:
+    """矩阵所依据的专业资料：哪一份、哪一版、原文的校验值，和本次的临时调整。"""
+
+    name: str
+    version: str
+    ref: str
+    adjustments: tuple[Adjustment, ...] = ()
+
+
+@dataclass(frozen=True)
 class SharedDefault:
     """多个方向共用的默认前提及其来源。priority 是解除它的业务优先级，数字越小越优先。"""
 
@@ -240,6 +356,7 @@ class OperatorUse:
 
     fills 是专业方认为它适合尝试的作用，反馈改派只从写了 fills 的操作里找替代。
     observe 只用于开放发现，写明在哪里观察差别。
+    parameters 是方法参数，只说用什么角度去找办法。varies 是这次变化的专业变量，start 是这项关系原来的样子。
     """
 
     op: str
@@ -254,6 +371,8 @@ class OperatorUse:
     label: str | None = None
     fills: tuple[Aim, ...] = added(())
     observe: str | None = added(None)
+    varies: tuple[str, ...] = added(())
+    start: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -280,7 +399,7 @@ class DeliveryDirection:
 
 @dataclass(frozen=True)
 class Matrix:
-    """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。"""
+    """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。settled 是本次已经定下、不再变化的状态。"""
 
     schema: Literal["matrix/2"]
     matrix: str
@@ -292,6 +411,10 @@ class Matrix:
     delivery_directions: tuple[DeliveryDirection, ...] = added(())
     views: tuple[View, ...] = added(())
     discovery: tuple[OperatorUse, ...] = added(())
+    conflicts: tuple[Conflict, ...] = added(())
+    conditions: tuple[Condition, ...] = added(())
+    settled: tuple[Chosen, ...] = added(())
+    material: Material | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -366,6 +489,36 @@ class OpenLimit:
 
 
 @dataclass(frozen=True)
+class Isolated:
+    """矩阵里这次用不了、已经隔离的一处，和原因。其余照常。"""
+
+    part: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Untried:
+    """有效但这次没有轮到的状态，和被什么挡住。"""
+
+    dimension: str
+    state: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Amounts:
+    """探索空间有多大，这次安排了多少。counted 为假时组合太多，没有逐一核，combinations 是上界。"""
+
+    variables: int
+    states: int
+    combinations: int
+    counted: bool
+    opportunities: int
+    arranged: int
+    untried: tuple[Untried, ...] = ()
+
+
+@dataclass(frozen=True)
 class TaskPlan:
     """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。
 
@@ -392,6 +545,8 @@ class TaskPlan:
     locks: tuple[Lock, ...] = added(())
     promised: tuple[Want, ...] = added(())
     unplanned: tuple[str, ...] = added(())
+    isolated: tuple[Isolated, ...] = added(())
+    amounts: Amounts | None = added(None)
 
 
 @dataclass(frozen=True)

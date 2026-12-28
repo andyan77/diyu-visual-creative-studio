@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import cie
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
 from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
@@ -35,7 +36,7 @@ class ModelJudge:
     def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
         self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
         self.candidates = {item.id: item for item in candidates}
-        self.relations = {item.id: item for item in matrix.relations if item.effects}
+        self.relations = {item.id: item for item in cie.usable(matrix).relations if item.effects}
         used = {view for item in self.relations.values() for view in item.views}
         self.views = {view.id: view.label or view.id for view in matrix.views if view.id in used}
         self.pictures = {

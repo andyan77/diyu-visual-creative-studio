@@ -259,5 +259,59 @@ def reassigned(item: dict) -> str:
     return line
 
 
+def unlisted(commission) -> list[str]:
+    """生效委托里的要求有没有列全，由人说了算。没有确认过，或确认只是演练的，写明。没有安排的要求也写明原因。"""
+    found = commission.prepared
+    if not found:
+        return []
+    sure = found.confirmed
+    lines = [UNCONFIRMED] if not sure else ["要求已列全这一条是演练确认的，不是用户的决定"] if sure.stand_in else []
+    return lines + [f"要求“{item.text}”这次没有安排：{item.why}" for item in found.requirements if item.why]
+
+
+UNCONFIRMED = "要求是否列全未确认，不能当成需求已经全部覆盖"
+
+
+def isolated(plan) -> list[str]:
+    """矩阵里这次用不了的部分，写进清单的说明。"""
+    return [f"{item.part} 这次用不了：{item.reason}" for item in plan.isolated]
+
+
+def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None, delivered: int | None = None) -> dict:
+    """各种数量分开列。还没有证据的写 None，就是未知。没有轮到的状态按原因归在一起。"""
+    space = plan and plan.amounts
+    waiting: dict[str, list[str]] = {}
+    for item in space.untried if space else ():
+        waiting.setdefault(item.reason, []).append(f"{item.dimension}={item.state}")
+    return {
+        **{name: getattr(space, name) if space else None for name in ("variables", "states", "combinations", "counted", "opportunities", "arranged")},
+        "calls": sum(row["attempts"] for place in positions for row in place["requests"] if row["run_id"] == run_id),
+        "candidates": len(pool["candidates"]), "distinct": distinct, "delivered": delivered,
+        "untried": [{"reason": reason, "states": states} for reason, states in waiting.items()]}
+
+
+def distinct(features, verdicts, comparisons, swaps) -> int | None:
+    """合格且实质不同的有几个。两案至少在一项关系上确证不同，或主责判定不能互换，才算不同，两两确证可互换的只算一个，说不清的就是未知。
+
+    swaps 是（候选甲，候选乙）→ 各交付方向上的互换判断。
+    """
+    names, novel = [item.candidate for item in verdicts if item.verdict == "qualified"], {item.candidate for item in features if item.discovery}
+    apart, same = set(), {name: {name} for name in names}
+    for item in comparisons:
+        if item.result == "different" and item.level == "confirmed":
+            apart.add(tuple(sorted(item.pair)))
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            pair = tuple(sorted((a, b)))
+            answers = swaps.get(pair, ())
+            if pair in apart or novel & {a, b} or "rejected" in answers:
+                continue
+            if not answers or set(answers) != {"confirmed"}:
+                return None
+            merged = same[a] | same[b]
+            same.update(dict.fromkeys(merged, merged))
+    return len({frozenset(group) for group in same.values()})
+
+
 def snapshot_id(content: dict) -> str:
     return "D-" + digest(content)[:16]

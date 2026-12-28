@@ -81,7 +81,7 @@ def picture(
         change = (
             f"随附第 {len(spec.images) + 1} 张图就是上一张图，照它改画。上面的问题必须全部改正，前后说法不一致的以后面的为准。{older}"
             "没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。")
-    spots = [relation.observe for relation in matrix.relations if view.id in relation.views]
+    spots = [relation.observe for relation in cie.usable(matrix).relations if view.id in relation.views]
     return {
         **given(spec, brief=False), f"candidate:{item.id}": scheme(item),
         f"view:{view.id}": [

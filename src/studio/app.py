@@ -564,7 +564,7 @@ class Studio:
         _, matrix, *_ = self._saved(run_id)
         feature = next((item for item in self._look(run_id)[0].features if item.candidate == candidate), None)
         trait = feature and feature.traits.get(relation)
-        views = next((item.views for item in matrix.relations if item.id == relation), ())
+        views = next((item.views for item in cie.usable(matrix).relations if item.id == relation), ())
         if not trait:
             raise Refused("NOT_FOUND", f"{candidate} 还没有看过图，或没有 {relation} 这项关系可以锁定")
         if trait.effect in (UNKNOWN, ABSENT) or trait.level != "confirmed" or not views:
@@ -839,12 +839,13 @@ class Studio:
         }
         if result.status == "NEEDS":
             return {**report, "needs": self._needs(result), "candidates": list(views.values()), **common}
-        used = [answers[key] for key in result.used]
+        used, comparisons = [answers[key] for key in result.used], cie.compare(seen.features).assessments
         content = {
-            **review.arrange(result.delivery, views, lacking), "comparisons": dump(cie.compare(seen.features).assessments), **common,
+            **review.arrange(result.delivery, views, lacking), "comparisons": dump(comparisons), **common,
             "notices": [
                 *self._known_limits(pool["executors"]), *review.notices(seen.features, used, progress, pictures, gaps),
-                *(review.reassigned(item) for item in changed), *review.owed(account), *([held] if held else [])],
+                *(review.reassigned(item) for item in changed), *review.owed(account), *([held] if held else []),
+                *review.isolated(plan), *review.unlisted(parse(Commission, inputs["commission"]))],
             **({"reassigned": changed} if changed else {}),
             # 问题 ID → 所依据的判断原件。更正之后，旧清单仍能查到当时的判断。
             "judgments": {item.question_id: digest(item) for item in used},
@@ -858,6 +859,14 @@ class Studio:
                 "receipt": Receiver(self.harness, run_id).check(content), "choices": self.choices(run_id, stand_in, ceas),
                 "offers": [{"question_id": q.id, "direction": q.subject.partition(":")[0], "text": q.text, "members": list(q.materials[2:])}
                            for q in result.offers]}
+        swaps: dict[tuple, list[str]] = {}
+        for item in used:
+            if isinstance(item, Interchange):
+                pair = self.harness.recorded(run_id, "question")[item.question_id]["materials"][-2:]
+                swaps.setdefault(tuple(sorted(pair)), []).append(item.answer)
+        report["amounts"] = review.tally(
+            plan, accepted(self.harness.query(run_id))["positions"], pool, run_id,
+            review.distinct(seen.features, seen.verdicts, comparisons, swaps), len(content["list"]))
         return {**report, "delivery": key, **content}
 
     def _known_limits(self, executors) -> tuple[str, ...]:
@@ -1531,17 +1540,26 @@ class Studio:
             saved = dump(self.harness.current_plan(run_id)[0])
             tasks = {task["id"]: task for task in saved["tasks"]}
             brief = ("direction", "operator", "parameters", "opens", "text")
+
+            def shown(key: str) -> dict:
+                """后来才有的两项，任务里有才列。"""
+                return {name: tasks[key][name] for name in (*brief, "start", "states") if name in brief or name in tasks[key]}
             report["plan"] = {
                 "rows": [
                     {"opportunity": row["opportunity"], "task_id": row["task_id"], **{name: row[name] for name in ("replaces", "origin") if name in row},
-                     **{name: tasks[row["task_id"]][name] for name in brief}} for row in saved["rows"]
+                     **shown(row["task_id"])} for row in saved["rows"]
                 ],
                 "unselected": [
-                    {**item, **{name: tasks[item["task_id"]][name] for name in brief}} for item in saved["unselected"]
+                    {**item, **shown(item["task_id"])} for item in saved["unselected"]
                 ],
                 "excluded": saved["excluded"], "unresolved_limits": saved["unresolved_limits"],
                 "truncated": saved["truncated"], "ref": view["records"]["plan/plan"],
+                **({"isolated": saved["isolated"]} if "isolated" in saved else {}),
+                **({"estimate": inputs["spec"]["estimate"]} if "estimate" in inputs["spec"] else {}),
             }
+            report["amounts"] = review.tally(parse(TaskPlan, saved), view["positions"], accepted(self.harness.candidates(run_id, keep)), run_id)
+        if "commission" in inputs and (told := review.unlisted(parse(Commission, inputs["commission"]))):
+            report["requirements"] = told
         if seen:
             report |= account
             if matrix.views:
