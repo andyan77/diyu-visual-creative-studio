@@ -88,6 +88,21 @@ class ManualTest(unittest.TestCase):
             {item.name for item in self.home.iterdir()} - {".local", ".cache", ".config"},
             {PACKAGE.name, PACKAGE.stem, "diyu-demo", "diyu-backup", "diyu-restored"}, "没有在别处留下东西")
 
+    def test_doing_again_what_was_cut_off(self):
+        """断在途中没有结果的，照说明书写的那条命令再做，再执行 resume 就补齐。"""
+        blocks = re.findall(r"```(?:bash|text)\n(.*?)\n```", MANUAL, re.S)
+        setup, run, resume, redo = (next(block for block in blocks if part in block) for part in ("studio()", "--fault", "studio resume", "studio redo"))
+        self.shell(next(block for block in blocks if "zipfile -e" in block))
+        self.shell(run.replace("=crash", "=dead"), setup)
+        code, told, _ = self.shell(resume, setup)
+        self.assertEqual((code, json.loads(told)["complete"]), (1, False))
+        (left,) = (item["next"] for item in json.loads(told)["positions"] if item["state"] != "received")
+        named = re.fullmatch(r"可以 (R-\w+) 为前序再执行（user_request）", left)
+        self.assertTrue(named, left)
+        self.assertEqual(self.shell(redo.replace("R-…", named[1]), setup)[0], 0)
+        code, told, _ = self.shell(resume, setup)
+        self.assertEqual((code, json.loads(told)["complete"]), (0, True))
+
     def test_a_package_from_another_version_is_refused(self):
         """换掉其中一个包，用到它的每个包都在做任何事之前拒绝，写明该换哪个。"""
         manifest = json.loads((BUILD / "manifest.json").read_text(encoding="utf-8"))["packages"]

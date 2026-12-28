@@ -14,6 +14,8 @@ from pathlib import Path
 from support import CASES
 
 from contracts.codec import digest
+from harness import Harness
+from harness.controlled import ControlledExecutor
 
 START = "import json, runpy, sys; sys.path[:0] = json.loads(sys.argv.pop(1)); runpy.run_module('studio', run_name='__main__')"
 
@@ -195,6 +197,32 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual((code, done["complete"], done["balance"]), (0, True, {"calls": 2, "fee": 2}))
         received = [json.loads(p.read_text(encoding="utf-8"))["received"] for p in (self.home / "controlled").glob("R-*.json")]
         self.assertEqual([len(item) for item in received], [1, 1])
+
+    def test_a_run_made_with_harness_alone_is_told_apart(self):
+        """单独用 Harness 做的运行，用到委托和矩阵的命令一律说明原因，不派发也不改动。查看、撤权和只处理一笔的照常。"""
+        harness = Harness(self.home, "local-user", "p", ControlledExecutor(self.home / "controlled"))
+        harness.open_run("h1", "standalone", {
+            "schema": "grant/1", "id": "g", "operator": "local-user", "project": "p", "uses": ["text_task"], "limits": {"calls": 3},
+            "concurrency": 1, "request_timeout_s": 5, "reconcile_s": 60, "valid_s": 3600})
+        request = harness.submit({
+            "schema": "execution-task/1", "run_id": "h1", "project": "p", "operator": "local-user", "grant_id": "g", "use": "text_task",
+            "executor": "controlled", "task_id": "t1", "version": "1", "slot": "s1", "segments": [{"source": "brief", "text": "写标题"}],
+            "visible": ["brief"], "must_carry": ["写标题"], "returns": {"items": 1, "fields": ["title"]}})["request"]["request_id"]
+        grant = self.home.parent / "g.json"
+        grant.write_text(json.dumps({**json.loads((CASES / "two-chances" / "grant.json").read_text(encoding="utf-8")), "project": "p"}), encoding="utf-8")
+        before = self.studio("query", "--run", "h1")
+        self.assertEqual((before[0], before[1]["status"]), (0, "OK"))
+        for options in (["deliver"], ["shelf"], ["trace"], ["desk"], ["resume"], ["lock", "--candidate", "C-0", "--relation", "r"]):
+            with self.subTest(options[0]):
+                code, answer = self.studio(options[0], "--run", "h1", *options[1:])
+                self.assertEqual((code, answer["status"]), (1, "UNSUPPORTED"))
+                self.assertIn("单独用 Harness 做的运行，不是创意搜索", answer["reasons"][0])
+        code, answer = self.studio("extend", "--run", "h2", "--from", "h1", "--grant", str(grant))
+        self.assertEqual((code, answer["status"]), (1, "UNSUPPORTED"))
+        self.assertEqual(self.studio("query", "--run", "h1"), before)
+        self.assertEqual(self.studio("resume", "--run", "h1", "--request", request)[1]["status"], "OK")
+        self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 1)
+        self.assertEqual(self.studio("revoke", "--run", "h1", "--basis", "停")[0], 0)
 
     def test_interrupted_before_the_run_is_registered(self):
         """建库途中或登记运行之前就中断：各命令都按约定返回 JSON，并提示重新执行 run，照做即可完成。"""

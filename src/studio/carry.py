@@ -19,7 +19,7 @@ CHOSEN, LOCKED = ("choice", "rehearsal-choice"), ("lock", "rehearsal-lock")
 def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[str, str]]]:
     """返回新运行的输入（授权除外）和要原样带来的记录。asked 是用户指定的范围，缺什么、续什么都以它为准。"""
     harness = studio.harness
-    inputs, (old, before, plan, _) = harness.recorded(parent, "input"), studio._saved(parent)
+    inputs, (old, before, plan, _) = studio.inputs(parent), studio._saved(parent)
     rules = parse(Matrix, matrix) if matrix is not None else before
     pool, (seen, places, _) = studio._pool(parent), studio._look(parent)
     known = {item["id"]: item for item in pool["candidates"]}

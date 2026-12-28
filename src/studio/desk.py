@@ -29,7 +29,7 @@ class Desk:
         self.studio, self.harness, self.run_id = studio, studio.harness, run_id
         self.rehearsal = studio.rehearsal(run_id)
         self.stand_in = stand_in or self.rehearsal
-        inputs = self.harness.recorded(run_id, "input")
+        inputs = studio.inputs(run_id)
         self.commission, self.matrix = parse(Commission, inputs["commission"]), parse(Matrix, inputs["matrix"])
         if not self.matrix.views:
             raise Refused("UNSUPPORTED", "这次运行的矩阵没有声明视图，没有可以看图选的方案")

@@ -246,6 +246,9 @@ class Studio:
         """
         def work():
             with self.harness.lead(run_id, alone=True):
+                if not request_id:
+                    # 还没有对账和重试之前就拒绝，不留下做了一半的。指明请求号的只处理那一笔，两种运行都行。
+                    self.inputs(run_id)
                 again = request_id and decision is not None and parse(Decision, decision).choice == "reexecute"
                 still, decided = self._again(run_id, request_id) if again else None, self._decided(run_id)
                 refused = accepted(self.harness.resume(run_id, request_id, decision, still, resend=not decided)).get("refused", [])
@@ -404,7 +407,7 @@ class Studio:
     def trace(self, run_id: str) -> dict:
         """这次运行当时实际用的矩阵、策略和程序版本，每项任务、每次发送和每份判断各是哪一版。没有留下的写在 unknown，不用现在的版本补。"""
         def work():
-            inputs, sealed = self.harness.recorded(run_id, "input"), self.harness.recorded(run_id, "plan")
+            inputs, sealed = self.inputs(run_id), self.harness.recorded(run_id, "plan")
             deliveries = self.deliveries(run_id, True)
             return {"status": "OK", **traced(
                 accepted(self.harness.trace(run_id)), inputs, self.harness.current_plan(run_id)[0] if sealed else None, deliveries.__getitem__)}
@@ -414,6 +417,13 @@ class Studio:
         """看过的清单。演练时也能打开正式的，正式的只有正式的。"""
         found = self.harness.recorded(run_id, "delivery")
         return {**found, **self.harness.recorded(run_id, mode("delivery", True))} if stand_in else found
+
+    def inputs(self, run_id: str) -> dict:
+        """创意搜索的运行登记时的全部输入。单独用 Harness 做的运行没有委托、矩阵和规范，用到它们的命令都在这里拒绝。"""
+        found = self.harness.recorded(run_id, "input")
+        if "spec" not in found:
+            raise Refused("UNSUPPORTED", f"{run_id} 是单独用 Harness 做的运行，不是创意搜索，没有方案和计划可用。用 query 查看，接着做请用 Harness 自己的接口")
+        return found
 
     def rehearsal(self, run_id: str) -> bool:
         """这次运行开始时就定为演练。"""
@@ -577,7 +587,7 @@ class Studio:
     def _frozen(self, run_id: str) -> SearchSpec | None:
         """已登记的运行沿用当时冻结的规范，以后改了缺省值也能用原来的输入续跑。输入是否相同由 open_run 核对。"""
         try:
-            return parse(SearchSpec, self.harness.recorded(run_id, "input")["spec"])
+            return parse(SearchSpec, self.inputs(run_id)["spec"])
         except Refused:
             return None
 
@@ -714,7 +724,7 @@ class Studio:
             answers[question.id] = answer
 
     def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict, judge: bool, stand_in: bool) -> dict:
-        inputs = self.harness.recorded(run_id, "input")
+        inputs = self.inputs(run_id)
         if not self.harness.recorded(run_id, "plan") and "continuation" not in inputs:
             raise Refused("CONFLICT", "这次运行还没有计划，请先执行 run")
         spec, matrix, plan, _ = self._saved(run_id)
@@ -1330,7 +1340,7 @@ class Studio:
 
         规范里连同计划封存时的锁定要求，用来读懂带着它们派发的任务。
         """
-        inputs = self.harness.recorded(run_id, "input")
+        inputs = self.inputs(run_id)
         spec, matrix = parse(SearchSpec, inputs["spec"]), parse(Matrix, inputs["matrix"])
         if "continuation" in inputs and not self.harness.recorded(run_id, "plan"):
             # 接续还没有封存计划时，先按带来的方案看。

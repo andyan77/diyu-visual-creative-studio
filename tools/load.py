@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import zlib
@@ -111,7 +112,7 @@ class Case:
 
 class Bench:
     def __init__(self, home: Path):
-        self.home, self.steps = home, []
+        self.home, self.steps, self.kind = home, [], None
 
     def start(self, *options: str, **more) -> subprocess.Popen:
         return subprocess.Popen(
@@ -185,33 +186,53 @@ def normal(bench: Bench, case: Case) -> dict:
 
 def broken(folder: Path, rounds: int, pool: list[Path]) -> dict:
     """每种故障各来几轮：先出故障，再执行一次 resume。每轮用新的数据目录。"""
-    found = {}
+    found, count = {}, threading.Lock()
 
     def attempt(kind: str, number: int, act, expect: str) -> None:
         home = folder / f"fault-{kind}-{number}" / "data"
         home.parent.mkdir()
-        bench, case = Bench(home), Case(home.parent, "case", 4, 4, 1, timeout_s=2 if kind == "迟到结果" else 60, calls=8)
+        # 正好够做完是 8 次。照提示再做的也算次数，所以只有争额度的一种不留余地。
+        bench, case = Bench(home), Case(home.parent, "case", 4, 4, 1, timeout_s=2 if kind == "迟到结果" else 60, calls=8 if kind == "争最后额度" else 16)
         case.draw(pool)
+        bench.kind = kind
         cost, state = act(bench, case)
         times, item = bench.received(), found[kind]
-        item["轮数"] += 1
-        item["符合预期"] += bool(state)
-        item["恢复s"].append(cost)
-        item["请求"] += len(times)
-        item["重复收下"] += sum(count > 1 for count in times)
+        with count:
+            item["轮数"] += 1
+            item["符合预期"] += bool(state)
+            item["恢复s"].append(round(cost, 2))
+            item["请求"] += len(times)
+            item["重复收下"] += sum(many > 1 for many in times)
         shutil.rmtree(home.parent)
 
     def start(bench, case, *fault):
         return bench.run("故障", *case.fake(), *fault, "run", "--run", "r", *case.inputs())
 
-    def resume(bench, case, complete=True):
+    def resume(bench, case):
         done, cost = bench.run("resume", *case.fake(), "resume", "--run", "r")
-        whole = done["complete"] and len([p for p in done["positions"] if p["state"] == "received"]) == 8
-        return cost["s"], whole if complete else done
+        return cost["s"], done
+
+    def whole(done) -> bool:
+        return done["complete"] and [item["state"] for item in done["positions"]] == ["received"] * 8
+
+    def follow(bench, case):
+        """先执行 resume，没有补齐就逐项照 next 写的去做，再执行 resume，直到补齐。返回用时和是不是真的补齐了。"""
+        spent, done = resume(bench, case)
+        for _ in range(4):
+            told = [re.search(r"(R-[0-9a-f]+) 为前序再执行（(\w+)）", item["next"] or "") for item in done["positions"] if item["state"] != "received"]
+            if whole(done) or not told or not all(told):
+                break
+            for one in told:
+                spent += bench.run("redo", *case.fake(), "redo", "--run", "r", "--request", one[1], "--reason", one[2])[1]["s"]
+            again, done = resume(bench, case)
+            spent += again
+        with count:
+            found[bench.kind]["照提示再做"] += any(step["step"] == "redo" for step in bench.steps)
+        return spent, whole(done)
 
     def interrupted(bench, case):
         start(bench, case, "--fault", "第01种做法=crash")
-        return resume(bench, case)
+        return follow(bench, case)
 
     def killed(bench, case):
         """真的强行结束进程，时刻随机。"""
@@ -222,25 +243,21 @@ def broken(folder: Path, rounds: int, pool: list[Path]) -> dict:
         if not (bench.home / "harness.sqlite3").exists() or bench.run("query", "query", "--run", "r")[0].get("status") == "NOT_FOUND":
             # 还没登记就断了，提示要求用原来的输入重新执行 run。
             done, cost = start(bench, case)
-            return cost["s"], done["complete"]
-        cost, done = resume(bench, case, complete=False)
-        spent = cost
-        for gap in done.get("gaps", []):
-            # 出图途中断掉、没有图回来的不自动再出，照提示用 redo。
-            if gap.get("request_id"):
-                spent += bench.run("redo", *case.fake(), "redo", "--run", "r", "--request", gap["request_id"], "--reason", "user_request")[1]["s"]
-        done = bench.run("query", "query", "--run", "r")[0]
-        return spent, done["complete"] or all(item["next"] for item in done["positions"] if item["state"] != "received")
+            return cost["s"], whole(done)
+        return follow(bench, case)
 
     def lost(bench, case):
         start(bench, case, "--fault", "第02种做法=lost")
-        return resume(bench, case)
+        cost, done = resume(bench, case)
+        return cost, whole(done)
 
     def late(bench, case):
-        """超过单次时长仍没有返回：到时请执行端停止，之后不采用。"""
+        """超过单次时长仍没有返回：到时请执行端停止，之后不采用。再照提示做完。"""
         first, cost = start(bench, case, "--fault", "第03种做法=slow")
         held = [item for item in first["positions"] if item["state"] != "received"]
-        return cost["s"], len(held) == 1 and not held[0]["running"] and not held[0]["items"] and "再执行" in held[0]["next"]
+        stopped = len(held) == 1 and not held[0]["running"] and not held[0]["items"]
+        spent, done = follow(bench, case)
+        return cost["s"] + spent, stopped and done
 
     def twice(bench, case):
         """同一次运行同时由三个终端执行，抢着做。"""
@@ -257,10 +274,10 @@ def broken(folder: Path, rounds: int, pool: list[Path]) -> dict:
         return max(cost["s"] for _, cost in done), sum(bench.received()) <= 8
 
     kinds = (
-        ("进程中断", interrupted, "恢复后全部做完"), ("随机强行结束", killed, "做完，或逐项写明下一步"), ("回执丢失", lost, "对账后全部做完"),
-        ("迟到结果", late, "到时停止，只缺这一项，不占并发，写明怎样再做"), ("三处同时执行", twice, "都得到同一结果，每笔只发一次"),
+        ("进程中断", interrupted, "照提示做能全部补齐"), ("随机强行结束", killed, "照提示做能全部补齐"), ("回执丢失", lost, "对账后全部做完"),
+        ("迟到结果", late, "到时停止，只缺这一项，不占并发，照提示做能补齐"), ("三处同时执行", twice, "都得到同一结果，每笔只发一次"),
         ("争最后额度", quota, "发送总数不超过授权"))
-    found |= {kind: {"轮数": 0, "符合预期": 0, "预期": expect, "恢复s": [], "请求": 0, "重复收下": 0} for kind, _, expect in kinds}
+    found |= {kind: {"轮数": 0, "符合预期": 0, "预期": expect, "恢复s": [], "请求": 0, "照提示再做": 0, "重复收下": 0} for kind, _, expect in kinds}
     with ThreadPoolExecutor(3) as crowd:
         for done in [crowd.submit(attempt, kind, number, act, expect) for number in range(rounds) for kind, act, expect in kinds]:
             done.result()
@@ -347,6 +364,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--history", type=int, default=20)
+    parser.add_argument("--faults", action="store_true", help="只量故障，用来多跑几轮")
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
     if not (ROOT / "build" / "manifest.json").exists():
@@ -357,6 +375,10 @@ def main() -> int:
         pool = [folder / f"{n}.png" for n in range(24)]
         for number, path in enumerate(pool):
             picture(path, number)
+        if options.faults:
+            found = broken(folder, options.rounds, pool)
+            print(json.dumps(found, ensure_ascii=False, indent=2))
+            return 0 if all(item["轮数"] == item["符合预期"] and not item["重复收下"] for item in found.values()) else 1
         bench = Bench(folder / "data")
         result = {
             "环境": {"处理器": next((line.split(":")[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name")), "未知"),
