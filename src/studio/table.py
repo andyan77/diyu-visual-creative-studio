@@ -91,10 +91,10 @@ class Fate:
 
 @dataclass(frozen=True)
 class Unused:
-    """打开的条目里，原文列了、这次没有展开的一种可能，和为什么。quote 是原文。"""
+    """打开的条目里，原文列了、这次没有展开的一种可能，和为什么。说得准不准，由没有参与起草的一方拿原文对照。"""
 
     entry: str
-    quote: str
+    what: str
     why: str
 
 
@@ -341,10 +341,7 @@ def _entries(table: Table, inventory: Inventory, material: Material) -> list[str
             wrong.append(f"条目 {name} 写了打开，却没有任何变量以它为依据")
         if item.use in ("none", "unclear") and name in cited:
             wrong.append(f"条目 {name} 写的是{'不适用' if item.use == 'none' else '说不清'}，却有变量以它为依据")
-    quotes = {item.id: item.quote for item in inventory.entries} | {item.item: item.text for item in material.adjustments if item.change == "add"}
-    for item in table.unused:
-        if item.entry not in uses or item.quote not in quotes.get(item.entry, ""):
-            wrong.append(f"unused 里“{item.quote}”不是条目 {item.entry} 的原文，须逐字照抄")
+    wrong += [f"unused 里的条目 {item.entry} 资料里没有" for item in table.unused if item.entry not in wanted]
     for item in table.variables:
         wrong += [
             f"变量 {item.id} 依据的条目 {name} {'这次已停用，不能引用' if name in stopped else '资料里没有'}" for name in item.basis if name not in wanted]
