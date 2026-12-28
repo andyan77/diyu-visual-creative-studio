@@ -90,10 +90,13 @@ class ExecutionTask:
 
 @dataclass(frozen=True)
 class Reexecution:
-    """再执行必须写明前序请求。fill_gap 保留前序的完整项，另两种以新结果为准。"""
+    """再执行必须写明前序请求。fill_gap 保留前序的完整项，其余以新结果为准。
+
+    changed 只用在前序从未被收下、而要发的内容按现在的决定已经变了的时候，不算重发。
+    """
 
     predecessor: str
-    reason: Literal["fill_gap", "packaging_error", "user_request"]
+    reason: Literal["fill_gap", "packaging_error", "user_request", "changed"]
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,8 @@ class Receipt:
     # 已返回的图，和执行端实际收到的图的校验值（按收到的次序，不能核实的留空）。
     images: tuple[ReturnedImage, ...] = added(())
     received_images: tuple[str, ...] | None = added(None)
+    # 执行端实际报告的程序版本、模型等。没有报告就为空，不用请求里的设置代替。
+    host: dict[str, str] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -170,7 +175,10 @@ class Capabilities:
 
 
 class Executor(Protocol):
-    """name 是执行端的固定身份，不同的执行端不得同名。请求只会找任务指定的那一个。"""
+    """name 是执行端的固定身份，不同的执行端不得同名。请求只会找任务指定的那一个。
+
+    可另有 settings，写明请求时采用的设置，例如指定的模型，随版本快照保存。
+    """
 
     name: str
     capabilities: Capabilities

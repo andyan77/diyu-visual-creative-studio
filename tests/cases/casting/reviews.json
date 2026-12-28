@@ -1,0 +1,235 @@
+{
+  "schema": "reviews/1",
+  "viewings": [
+    {
+      "by": "独立观察者",
+      "goods": "棕色手提包，方扣可见",
+      "question_id": "Q-ce31e0b92f2f5238",
+      "seen": {
+        "cast": "画面是 street-face",
+        "scene": "画面是 street-full"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "棕色手提包，方扣可见",
+      "question_id": "Q-25eeddc4504d88d0",
+      "seen": {
+        "cast": "画面是 home-face",
+        "scene": "画面是 home-full"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "棕色手提包，方扣可见",
+      "question_id": "Q-02ac45fee62c469f",
+      "seen": {
+        "cast": "画面是 field-face",
+        "scene": "画面是 field-full"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "棕色手提包，方扣可见",
+      "question_id": "Q-371e4bb016f6af3a",
+      "seen": {
+        "cast": "画面是 stage-face",
+        "scene": "画面是 stage-full"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "独立观察者",
+      "goods": "棕色手提包，方扣可见",
+      "question_id": "Q-390656d915fa88c8",
+      "seen": {
+        "cast": "画面是 studio-face",
+        "scene": "画面是 studio-full"
+      },
+      "stand_in": true
+    }
+  ],
+  "observations": [
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "street"
+      },
+      "question_id": "Q-d01bcdad0fdb4c98",
+      "response": "full",
+      "stand_in": true
+    },
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "home"
+      },
+      "question_id": "Q-037b6da3f3ea0002",
+      "response": "full",
+      "stand_in": true
+    },
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "field"
+      },
+      "question_id": "Q-e7cc772e76fb8a2e",
+      "response": "full",
+      "stand_in": true
+    },
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "stage"
+      },
+      "question_id": "Q-c04ac6a0efd85693",
+      "response": "full",
+      "stand_in": true
+    },
+    {
+      "basis": "看图",
+      "by": "视觉主责",
+      "effects": {
+        "cast": "calm",
+        "scene": "studio"
+      },
+      "question_id": "Q-085aae466e6a4d35",
+      "response": "full",
+      "stand_in": true
+    }
+  ],
+  "appraisals": [
+    {
+      "basis": "看图判断",
+      "by": "视觉主责",
+      "question_id": "Q-085b16e4307dceec",
+      "stand_in": true,
+      "verdict": "qualified"
+    },
+    {
+      "basis": "看图判断",
+      "by": "视觉主责",
+      "question_id": "Q-97d50b08026cf68a",
+      "stand_in": true,
+      "verdict": "qualified"
+    },
+    {
+      "basis": "看图判断",
+      "by": "视觉主责",
+      "question_id": "Q-c855912aa2072163",
+      "stand_in": true,
+      "verdict": "rejected"
+    },
+    {
+      "basis": "看图判断",
+      "by": "视觉主责",
+      "question_id": "Q-0a7aedfec816b2ae",
+      "stand_in": true,
+      "verdict": "qualified"
+    },
+    {
+      "basis": "看图判断",
+      "by": "视觉主责",
+      "question_id": "Q-ef7cbef322fc0716",
+      "stand_in": true,
+      "verdict": "qualified"
+    }
+  ],
+  "rankings": [
+    {
+      "by": "视觉主责",
+      "order": [
+        [
+          "C-e0b2b91db3c997f6"
+        ],
+        [
+          "C-a0da9d0ac73d6aea"
+        ]
+      ],
+      "question_id": "Q-d970a8c577efd48a",
+      "reasons": {
+        "C-a0da9d0ac73d6aea": "看图比较",
+        "C-e0b2b91db3c997f6": "看图比较"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "视觉主责",
+      "order": [
+        [
+          "C-e0b2b91db3c997f6"
+        ],
+        [
+          "C-a0da9d0ac73d6aea"
+        ]
+      ],
+      "question_id": "Q-7682a42d9b60a293",
+      "reasons": {
+        "C-a0da9d0ac73d6aea": "看图比较",
+        "C-e0b2b91db3c997f6": "看图比较"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "视觉主责",
+      "order": [
+        [
+          "C-e0b2b91db3c997f6"
+        ],
+        [
+          "C-a0da9d0ac73d6aea"
+        ],
+        [
+          "C-f29fb657ba0e4ad7"
+        ],
+        [
+          "C-1243c7f3d99af152"
+        ]
+      ],
+      "question_id": "Q-5201bc7ee1438558",
+      "reasons": {
+        "C-1243c7f3d99af152": "看图比较",
+        "C-a0da9d0ac73d6aea": "看图比较",
+        "C-e0b2b91db3c997f6": "看图比较",
+        "C-f29fb657ba0e4ad7": "看图比较"
+      },
+      "stand_in": true
+    },
+    {
+      "by": "视觉主责",
+      "order": [
+        [
+          "C-e0b2b91db3c997f6"
+        ],
+        [
+          "C-a0da9d0ac73d6aea"
+        ],
+        [
+          "C-f29fb657ba0e4ad7"
+        ],
+        [
+          "C-1243c7f3d99af152"
+        ]
+      ],
+      "question_id": "Q-7268b59df960a079",
+      "reasons": {
+        "C-1243c7f3d99af152": "看图比较",
+        "C-a0da9d0ac73d6aea": "看图比较",
+        "C-e0b2b91db3c997f6": "看图比较",
+        "C-f29fb657ba0e4ad7": "看图比较"
+      },
+      "stand_in": true
+    }
+  ]
+}

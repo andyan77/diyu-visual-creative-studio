@@ -160,7 +160,7 @@ function draw() {
     ...[data.rehearse && h("div", {class: "note"}, "演练模式：这里的确认和选定都记为替代数据，不算你的决定。")].filter(Boolean),
     controls());
   const groups = data.status === "OK" ? data.groups.map(group) : [pending()];
-  $("page").replaceChildren(...[notices(), picked(), reassign(), data.offers.map(offer), groups, rest()].flat().filter(Boolean));
+  $("page").replaceChildren(...[notices(), due(), picked(), locked(), reassign(), data.offers.map(offer), groups, rest()].flat().filter(Boolean));
 }
 
 function controls() {
@@ -204,24 +204,38 @@ function picked() {
         item.recheck && h("span", {class: "tag warn"}, "依据有变，需复核"), item.stand_in && h("span", {class: "tag warn"}, "演练"));
     })));
 }
+// 约定要几个、还缺几个。清单组织好之后，由清单自己的说明写明。
+function due() {
+  const short = data.status === "OK" ? [] : data.due.filter(item => item.short);
+  return short.length ? h("div", {class: "note"}, list(short.map(item => `约定要 ${item.count} 个“${item.text}”，还缺 ${item.short} 个`))) : null;
+}
+function locked() {
+  if (!data.locks.length) return null;
+  return h("section", {}, h("div", {class: "head"}, h("h2", {}, "已锁定的局部"), h("span", {class: "soft"}, "之后改出的新版，图里都要看得见。锁定不等于选定整个方案")),
+    h("div", {class: "picked"}, data.locks.map(item => h("span", {}, `${data.relations[item.relation]}：${item.text}（${data.cards[item.candidate]?.name || "来自没有带来的方案"}）`,
+      item.recheck && h("span", {class: "tag warn"}, `需复核：${item.why}`), " ", data.lockable && h("button", {onclick: () => hold(item.candidate, item.relation, false)}, "解除")))));
+}
+const hold = (candidate, relation, on, after) => act("lock", {candidate, relation, locked: on}, after);
 function offer(item) {
   return choice(item, ["可以合并", "保持分开", "跳过，不再问"]);
 }
-// 并排看图后回答一件事。labels 依次是同意、不同意和跳过。
+// 并排看图后回答一件事。labels 依次是同意、不同意和跳过。answer 是现在的回答，没有答过就为空。
+const answers = ["confirmed", "rejected", "skipped"];
 function choice(item, labels) {
   const say = answer => act("confirm", {question: item.question_id, answer});
   let text = item.text;
   for (const name of item.members) text = text.replaceAll(name, data.cards[name]?.name || name);
   return h("div", {class: "offer"}, h("p", {}, text),
+    item.answer && h("p", {class: "soft"}, `你现在的回答是“${labels[answers.indexOf(item.answer)]}”。执行端收下之前可以改口${item.answer === "confirmed" ? "，改选另外两项就是撤回同意" : ""}`),
     h("div", {class: "side"}, item.members.map(name => h("div", {}, shot(name, item.direction, item.view), h("p", {}, data.cards[name].name)))),
-    h("div", {class: "chips"}, ["confirmed", "rejected", "skipped"].map((answer, n) => h("button", {onclick: () => say(answer)}, labels[n]))));
+    h("div", {class: "chips"}, answers.map((answer, n) => h("button", {"aria-pressed": item.answer ? String(item.answer === answer) : null, onclick: () => say(answer)}, labels[n]))));
 }
-// 留作反馈改派的机会。只在依据齐全、需要用户决定时才请他看图。
+// 留作反馈改派的机会。依据齐全、需要用户决定时才请他看图，答过的在派发之前一直列着，可以改口。
 function reassign() {
   const found = data.feedback;
   if (!found) return null;
-  if (found.offers.length) return found.offers.map(item => choice(item, ["确实如此，同意改派", "不是，按原计划", "跳过，按原计划"]));
-  return h("p", {class: "soft"}, found.next);
+  return [h("p", {class: "soft"}, found.next),
+    ...found.offers.map(item => choice(item, ["确实如此，同意改派", "不是，按原计划", "跳过，按原计划"]))];
 }
 function group(item) {
   const cards = item.shown.map(id => [id, data.cards[id].placements.find(place => place.direction === item.direction)]);
@@ -282,6 +296,11 @@ async function view(id, showing) {
         effects.length ? block("画面里实际看到", list(effects.map(([key, item]) =>
           `${data.relations[key]}：${item.text || {unknown: "看不清", not_applicable: "不涉及"}[item.effect]}（${item.level === "confirmed" ? "有图为证" : "只有文字，没有图证"}）`)),
           h("p", {class: "soft"}, RESPONSES[cea.observed.response], "。", cea.observed.basis), who(cea.observed)) : null,
+        data.lockable && effects.some(([, item]) => item.level === "confirmed" && item.text) ? block("锁定局部，只换别的", h("div", {class: "chips"},
+          effects.filter(([, item]) => item.level === "confirmed" && item.text).map(([key]) => {
+            const on = data.locks.some(item => item.candidate === id && item.relation === key);
+            return h("button", {"aria-pressed": String(on), onclick: () => hold(id, key, !on, () => view(id, now?.ref))}, (on ? "已锁定：" : "锁定：") + data.relations[key]);
+          }))) : null,
         cea.observed?.discovery && block("已列关系之外的新发现", h("p", {}, `${cea.observed.discovery.relation}。作用于${cea.observed.discovery.subject}，${cea.observed.discovery.effect}。在${cea.observed.discovery.where}看到`),
           h("p", {class: "soft"}, cea.observed.discovery.level === "confirmed" ? "有图为证" : "只有文字，没有图证")),
         cea.verdict && block("是否合格", h("p", {}, ANSWERS[cea.verdict.verdict], "。", cea.verdict.basis), cea.verdict.develop && h("p", {class: "soft"}, "还可深化：", cea.verdict.develop), who(cea.verdict)),

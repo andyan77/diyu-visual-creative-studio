@@ -13,7 +13,7 @@ from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Event, Gap, Progress, SearchStart, SearchState,
+    ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Due, Event, Gap, Progress, SearchStart, SearchState,
 )
 from contracts.search import OPEN, Want
 
@@ -39,23 +39,31 @@ def advance(state, event) -> AdvanceResult:
     else:
         state = _update(parse(SearchState, state), event)
     responses = respond(state)
-    cells, aligned = _cells(state), align(state, responses)
+    cells, aligned, promised = _cells(state), align(state, responses), owing(state, state.promised)
     return AdvanceResult(
         "OK", state, _coverage(state, responses, cells), cells, aligned["confirmed"],
         tuple(sorted(_actions(state, responses, cells, aligned), key=lambda a: (ORDER.index(a.kind), a.target, a.reason))),
+        due=owing(state), promised=promised, complete=_complete(state, promised),
     )
+
+
+def _complete(state: SearchState, promised: tuple[Due, ...]) -> bool:
+    """答应的是不是都做到了。各入口说的“完成”都从这里取。"""
+    return not (state.unplanned or state.gaps or state.doubts or any(item.short for item in promised)) and all(
+        place.state == "returned" for place in state.progress.values())
 
 
 def _start(start: SearchStart) -> SearchState:
     known = {task.id: task for task in start.plan.tasks}
-    tasks = {row.task_id: known[row.task_id] for row in start.plan.rows}
-    progress = {}
+    tasks = {row.task_id: known[row.task_id] for row in (*start.plan.rows, *start.plan.carried)}
+    progress = {row.position: Progress(row.position, row.task_id, "unsent") for row in start.plan.carried}
     for row in start.plan.rows:
         for number in range(1, known[row.task_id].outputs + 1):
             position = f"{row.batch}/{row.opportunity}/s{number}"
             progress[position] = Progress(position, row.task_id, "unsent")
     effects = {key: relation.effects for key, relation in frozen(start.matrix, start.plan.matrix_ref).key_relations.items()}
-    return SearchState(tasks, effects, progress, mode=start.plan.mode, held=start.plan.held, wanted=start.plan.wanted)
+    return SearchState(tasks, effects, progress, mode=start.plan.mode, held=start.plan.held, wanted=start.plan.wanted,
+        promised=start.plan.promised, unplanned=start.plan.unplanned)
 
 
 def _update(state: SearchState, event: Event) -> SearchState:
@@ -70,8 +78,9 @@ def _update(state: SearchState, event: Event) -> SearchState:
             state, progress=progress, features={k: v for k, v in state.features.items() if k in current},
             verdicts={k: v for k, v in state.verdicts.items() if k in current},
             gaps={k: v for k, v in state.gaps.items() if v.candidate in current},
+            doubts={k: v for k, v in state.doubts.items() if k in current},
         )
-    item = event.feature or event.verdict or event.gap
+    item = event.feature or event.verdict or event.gap or event.doubt
     if not any(item.candidate in place.candidates for place in state.progress.values()):
         raise ContractError(f"候选 {item.candidate} 没有对应的返回")
     if event.gap:
@@ -79,8 +88,12 @@ def _update(state: SearchState, event: Event) -> SearchState:
         return replace(
             state, gaps={**state.gaps, f"{item.candidate}/{item.view}": item},
             verdicts={k: v for k, v in state.verdicts.items() if k != item.candidate})
+    if event.doubt:
+        # 要守住的锁定待复核时，按它作的合格判断不再采用。
+        return replace(
+            state, doubts={**state.doubts, item.candidate: item}, verdicts={k: v for k, v in state.verdicts.items() if k != item.candidate})
     if event.verdict:
-        waiting = any(gap.candidate == item.candidate for gap in state.gaps.values())
+        waiting = item.candidate in state.doubts or any(gap.candidate == item.candidate for gap in state.gaps.values())
         if waiting or not fits(item, state.features.get(item.candidate)):
             return state
         return replace(state, verdicts={**state.verdicts, item.candidate: item})
@@ -148,6 +161,32 @@ def short(state: SearchState, want: Want) -> int:
     return max(want.count - met, 0)
 
 
+def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Due, ...]:
+    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。一个方案只抵一项，按能抵上的最多项数分配，与次序无关。"""
+    wanted = state.wanted if wanted is None else wanted
+
+    def fits(name: str, want: Want) -> bool:
+        trait = state.features[name].traits[want.relation]
+        return (trait.effect, trait.level) == (want.effect, "confirmed")
+    names = [name for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"]
+    slots = [want for want in wanted for _ in range(want.count)]
+    given: dict[str, int] = {}
+
+    def place(slot: int, seen: set[str]) -> bool:
+        for name in names:
+            if name not in seen and fits(name, slots[slot]):
+                seen.add(name)
+                if name not in given or place(given[name], seen):
+                    given[name] = slot
+                    return True
+        return False
+    for slot in range(len(slots)):
+        place(slot, set())
+    return tuple(
+        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
+        for want in wanted)
+
+
 def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
     """不同任务都要改变某项关系、都有响应，结果却是同一类作用。同一任务的多份返回不算。
 
@@ -200,6 +239,12 @@ def _actions(state: SearchState, responses, cells, aligned):
     for key, item in sorted(state.gaps.items()):
         finished = False
         yield _fill(key, item)
+    for name, item in sorted(state.doubts.items()):
+        finished = False
+        yield Action("pause", name, item.reason, "evidence", (name,))
+    for name in dict.fromkeys(state.unplanned):
+        finished = False
+        yield Action("pause", name, "答应了还没有排进计划。余量够、锁定没有待复核的，执行 resume 才会排进去并派发", "unsent")
     placed = {name for place in state.progress.values() for name in place.candidates}
     for name in sorted(placed):
         item, verdict = state.features.get(name), state.verdicts.get(name)
@@ -240,8 +285,8 @@ def _actions(state: SearchState, responses, cells, aligned):
             rest = f"已声明但还没有合格选择的作用：{'、'.join(missing)}" if missing else "已声明的作用都有合格选择"
             if any(cell.qualified and cell.level == "claimed" for cell in cells):
                 rest += "，其中有的只有文字主张，没有都确证"
-        if lacking := [f"{want.relation}={want.effect}" for want in state.wanted if short(state, want)]:
-            promise = f"约定需要的作用还缺：{'、'.join(lacking)}"
+        if lacking := [f"{item.relation}={item.effect}" for item in (*owing(state), *owing(state, state.promised)) if item.short]:
+            promise = f"约定需要的作用还缺：{'、'.join(dict.fromkeys(lacking))}"
         else:
             promise = "约定需要的作用都已有合格选择" if state.wanted else "没有预先约定所需作用，不据此报充分"
         yield Action("stop", "plan", f"计划内的机会已处理完，不自行加跑。{rest}。{promise}")
@@ -253,16 +298,18 @@ def _clause(text: str) -> str:
 
 
 def _fill(key: str, item: Gap) -> Action:
-    """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。"""
+    """补一张必要的图。在那之前方案保留待核，不凭文字淘汰。怎样接着做由提出缺口的一方给出（next），这里只转述，没有给出才写接续哪一笔。"""
     before = f"以{f' {item.request_id} ' if item.request_id else '原请求'}为前序"
     issue = item.flaw and f"图有问题：{_clause(item.flaw)}"
     if item.unseen:
-        return Action("keep", key, f"{issue}。这个问题还没有复验，先看现在的这组图，仍有问题再{before}重出", "evidence", (item.candidate,))
+        return Action("keep", key, f"{issue}。这个问题还没有复验，先看现在的这组图，仍有问题再{f"重出：{item.next}" if item.next else f"{before}重出"}", "evidence", (item.candidate,))
     fact = "。".join(filter(None, [item.lost and "图的原件打不开，保留待核", issue])) or "缺必要的图，保留待核，不凭文字淘汰"
     if item.barred:
         return Action("pause", key, f"{fact}。执行保障现在不放行，先不出图。{item.barred}", "evidence", (item.candidate,))
     if item.lost:
-        advice = f"不会自动重画。先恢复原件，或{before}重出这一张"
+        advice = f"不会自动重画。先恢复原件，或{f'重出：{item.next}' if item.next else f'{before}重出这一张'}"
+    elif item.next:
+        advice = item.next
     elif item.flaw:
         advice = f"{before}重出这一张，并复验原来的问题"
     else:

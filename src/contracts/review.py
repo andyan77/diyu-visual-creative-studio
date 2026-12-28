@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import Verbatim, added
-from contracts.search import Effect, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
+from contracts.search import Effect, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
@@ -179,6 +179,21 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Locking:
+    """用户锁定或解除一项局部决定。images 是当时确证它的图。同一项关系只有一项锁定有效。
+
+    meaning 是当时矩阵里这项关系和这类作用的含义，写成校验值。
+    """
+
+    lock: Lock
+    images: dict[str, str]
+    locked: bool
+    by: str
+    stand_in: bool
+    meaning: str | None = None
+
+
+@dataclass(frozen=True)
 class Ranking:
     """order 从最推荐开始，同一档并列。没有列入的即不推荐。reasons 为每个合格候选写明理由。"""
 
@@ -223,6 +238,43 @@ class Reviews:
     findings: tuple[Finding, ...] = added(())
 
 
+# ---- 接续 ----
+
+
+@dataclass(frozen=True)
+class Brought:
+    """接续时原样带来的一版方案：它在父运行的位置、当时派发的任务、原返来自哪次运行的哪笔请求，和现在用的预览图。
+
+    held 是它因为改自锁定的那一版而要守住的锁定（编号），那一版没有一起带来时也要守。随任务带着的写在任务里，不在这里。
+    """
+
+    candidate: str
+    position: str
+    task: TaskSpec
+    run: str
+    request_id: str
+    executor: str
+    visible: bool
+    previews: tuple[Preview, ...] = ()
+    held: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Continuation:
+    """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
+
+    views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
+    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。
+    """
+
+    schema: Literal["continuation/1"]
+    parent: str
+    candidates: tuple[Brought, ...]
+    resumed: tuple[str, ...] = ()
+    views: tuple[str, ...] | None = None
+    unsure: dict[str, str] = field(default_factory=dict)
+
+
 # ---- C05、C06：特征与比较 ----
 
 
@@ -247,7 +299,7 @@ class Gap:
     """方案的一张必要的图还不能用：没有图，原件打不开（lost），或有问题没有复验（flaw）。
 
     unseen 表示这组图还没有看过，先看图再决定要不要重出。request_id 是再出这一张时要接续的请求。
-    barred 是执行保障现在不放行出图的原因。
+    barred 是执行保障现在不放行出图的原因。next 是这张图现在怎样接着做，与查询该位置得到的是同一句，为空就是接续 request_id 那一笔。
     """
 
     candidate: str
@@ -257,6 +309,15 @@ class Gap:
     lost: bool = added(False)
     unseen: bool = added(False)
     request_id: str | None = added(None)
+    next: Verbatim | None = added(None)
+
+
+@dataclass(frozen=True)
+class Doubt:
+    """方案要守住的锁定待复核。用户重新锁定或解除之前，不判它合格。"""
+
+    candidate: str
+    reason: Verbatim
 
 
 @dataclass(frozen=True)
@@ -308,7 +369,10 @@ class Verdict:
 
 @dataclass(frozen=True)
 class ObserveResult:
-    """used 列出实际依据了哪些问题的判断。gaps 里的方案要先有合格的图，在那之前不问是否合格。"""
+    """used 列出实际依据了哪些问题的判断。gaps 里的方案要先有合格的图，doubts 里的要先复核锁定，在那之前不问是否合格。
+
+    locks 是据以判断的锁定，待复核的写明原因。held 是各版要守住其中哪几项（编号），没有的不列。
+    """
 
     status: Status
     features: tuple[Feature, ...] = ()
@@ -317,6 +381,9 @@ class ObserveResult:
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()
     gaps: tuple[Gap, ...] = ()
+    doubts: tuple[Doubt, ...] = ()
+    locks: tuple[Lock, ...] = ()
+    held: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -373,6 +440,7 @@ class Event:
     feature: Feature | None = None
     verdict: Verdict | None = None
     gap: Gap | None = None
+    doubt: Doubt | None = None
 
 
 @dataclass(frozen=True)
@@ -386,6 +454,9 @@ class SearchState:
     mode: Mode = "PREPLAN"
     held: tuple[str, ...] = ()
     wanted: tuple[Want, ...] = ()
+    promised: tuple[Want, ...] = ()
+    unplanned: tuple[str, ...] = ()
+    doubts: dict[str, Doubt] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -439,7 +510,26 @@ class Action:
 
 
 @dataclass(frozen=True)
+class Due:
+    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案，一个方案只抵一项，不因兼有几种作用重复计数。"""
+
+    relation: str
+    effect: str
+    count: int
+    candidates: tuple[str, ...]
+
+    @property
+    def short(self) -> int:
+        return self.count - len(self.candidates)
+
+
+@dataclass(frozen=True)
 class AdvanceResult:
+    """due 是委托约定的各类作用还缺几个，promised 是这次接续答应补的还缺几个。
+
+    complete 是答应的都做到了：都排进了计划，每个位置都收齐，必要的图都合格，锁定没有待复核的，获准补的缺项都补上了。
+    """
+
     status: Status
     state: SearchState | None = None
     coverage: Coverage | None = None
@@ -447,6 +537,9 @@ class AdvanceResult:
     convergence: tuple[Convergence, ...] = ()
     actions: tuple[Action, ...] = ()
     reasons: tuple[str, ...] = ()
+    due: tuple[Due, ...] = ()
+    promised: tuple[Due, ...] = ()
+    complete: bool = False
 
 
 # ---- C08：反馈改派 ----
@@ -496,10 +589,21 @@ class Ablation:
 
 
 @dataclass(frozen=True)
+class Decided:
+    """用户对一个现行问题已经作出的回答，连同当时要看的几版方案和要比的那项关系。"""
+
+    question: Question
+    answer: str
+    members: tuple[str, ...]
+    relation: str
+
+
+@dataclass(frozen=True)
 class ReassignResult:
     """change 为空时，waiting 列出还在等什么。两者都空即已有结论：沿用原计划，原因见 reasons。
 
     needs 问主责，offers 请用户看图确认，members 是要看的几版方案，relation 是要比的那项关系。
+    decided 是用户已经答过、现在仍算数的，派发之前可以改口。
     """
 
     status: Status
@@ -509,6 +613,7 @@ class ReassignResult:
     offers: tuple[Question, ...] = ()
     members: tuple[str, ...] = ()
     relation: str | None = None
+    decided: tuple[Decided, ...] = ()
     ablations: tuple[Ablation, ...] = ()
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()

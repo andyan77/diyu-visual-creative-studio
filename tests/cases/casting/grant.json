@@ -1,0 +1,19 @@
+{
+  "schema": "grant/1",
+  "id": "casting-1",
+  "operator": "local-user",
+  "project": "demo",
+  "uses": [
+    "ideation",
+    "preview",
+    "review"
+  ],
+  "limits": {
+    "calls": 40,
+    "images": 12
+  },
+  "concurrency": 3,
+  "request_timeout_s": 10,
+  "reconcile_s": 60,
+  "valid_s": 86400
+}

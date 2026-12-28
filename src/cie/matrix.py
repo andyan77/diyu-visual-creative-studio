@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
-from contracts.search import OPEN, DeliveryDirection, Direction, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
+from contracts.search import LOCK, OPEN, DeliveryDirection, Direction, FixedItem, Lock, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
 # 本版支持的操作和参数，以及写进任务要求时的说法。
@@ -40,9 +40,32 @@ class CanonicalMatrix:
         """声明了作用类的关系，候选之间只比较这些。"""
         return {key: item for key, item in self.relations.items() if item.effects}
 
-    def needed(self, task: TaskSpec) -> tuple[str, ...]:
-        """看清这项任务的结果所必需的视图。开放发现事先不知道该看哪里，要看全。"""
+    def own(self, task: TaskSpec) -> tuple[str, ...]:
+        """任务自己要看的视图，不算锁定。开放发现事先不知道该看哪里，要看全。"""
         return self.views_of(self.key_relations if task.direction == OPEN else (task.relation, *task.links))
+
+    def needed(self, task: TaskSpec) -> tuple[str, ...]:
+        """派发这项任务时，看清结果所必需的视图。带着锁定派发的，锁定的关系也要看得见。"""
+        held = [key for key in self.key_relations if any(item.startswith(f"{LOCK}{key}:") for item in task.constraints)]
+        return tuple(view for view in self.views if view in {*self.own(task), *self.views_of(held)})
+
+    def holding(self, lock: Lock) -> FixedItem:
+        """一项锁定写成交给新任务照做的固定项。"""
+        relation = self.relations[self.names[lock.relation]]
+        return FixedItem(lock.id, f"{relation.label or relation.observe}已由用户锁定为“{lock.text}”，不能改变")
+
+    def touched(self, task: TaskSpec, locks) -> tuple[Lock, ...]:
+        """这项任务会改动哪几项锁定的关系。改得动就不能接着做，要先解除。"""
+        return tuple(lock for lock in locks if self.names.get(lock.relation) in {task.relation, *task.links})
+
+    def sights(self) -> dict[str, list]:
+        """每项关键关系要看哪些视图，各按什么要求看。显示名称不算。"""
+        return {key: [[view, self.views[view].text] for view in item.views] for key, item in self.key_relations.items()}
+
+    def meaning(self, relation: str, effect: str) -> str | None:
+        """一项关系上的一类作用是什么意思：看什么、作用怎样定义、在哪些视图里按什么要求看。没有这项关键关系就为空。"""
+        found = self.key_relations.get(self.names.get(relation))
+        return found and digest([found.observe, {item.id: item.text for item in found.effects}.get(effect), self.sights()[found.id]])
 
     def brief(self, task: TaskSpec) -> tuple[str, ...]:
         """这项任务要求做什么。创作方和判断响应的主责拿到的是同样几句，没有指定的参数不写。最后一句是在哪里观察。"""

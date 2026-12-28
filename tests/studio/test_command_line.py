@@ -34,6 +34,47 @@ class CommandLineTest(unittest.TestCase):
     def inputs(self, case):
         return [item for name in ("commission", "matrix", "grant") for item in (f"--{name}", str(CASES / case / f"{name}.json"))]
 
+    def test_continue_look_back_and_trace(self):
+        """I3.4：从只规划过的运行接续，找回没有派发的，查当时的版本。每条命令都是新进程。"""
+        case, grant = "four-pick-three", str(CASES / "four-pick-three" / "grant.json")
+        judged = ["--judgments", str(CASES / case / "judgments.json")]
+        self.studio("plan", "--run", "f1", *self.inputs(case), *judged)
+        code, kept = self.studio("shelf", "--run", "f1")
+        waiting = [item["opportunity"] for item in kept["not_sent"] if item["kind"] == "planned"]
+        self.assertEqual((code, waiting), (0, ["b1/o1", "b1/o2", "b1/o3"]))
+        code, planned = self.studio("extend", "--run", "f2", "--from", "f1", "--grant", grant, "--resume", "b1/o2", "--plan-only")
+        self.assertEqual((code, [row["origin"] for row in planned["plan"]["rows"]]), (0, ["f1/b1/o2"]))
+        code, done = self.studio("resume", "--run", "f2")
+        self.assertEqual((code, done["complete"], len(done["positions"])), (0, True, 1))
+        code, rest = self.studio("resume", "--run", "f1")
+        self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 3, "两次运行合起来每项只发一次")
+        code, found = self.studio("trace", "--run", "f2")
+        self.assertEqual((code, found["parent"], found["unknown"], len(found["runtimes"])), (0, "f1", [], 1))
+        code, refused = self.studio("extend", "--run", "f3", "--from", "f1", "--grant", grant, "--resume", "b1/o1")
+        self.assertEqual((code, refused["status"]), (1, "CONFLICT"))
+        self.assertEqual(self.studio("lock", "--run", "f2", "--candidate", "C-0", "--relation", "r")[0], 1)
+        self.assertEqual(self.studio("extend", "--run", "f4", "--from", "没有", "--grant", grant)[1]["status"], "NOT_FOUND")
+
+    def test_the_walk_through_in_the_readme(self):
+        """照 README 走一遍 I3.4：做出两个场景，锁定人物，补三个，有一个不合格，清单仍报缺一个。"""
+        folder, drawn = CASES / "casting", self.home.parent / "drawn"
+        subprocess.run([sys.executable, "-B", str(folder / "draw.py"), str(drawn)], check=True, capture_output=True, timeout=30)
+        fake = ["--replies", str(folder / "replies.json"), "--pictures", str(drawn / "pictures.json")]
+        grant, reviews = str(folder / "grant.json"), ["--reviews", str(folder / "reviews.json")]
+        code, _ = self.studio(*fake, "run", "--run", "demo-7", "--commission", str(drawn / "commission.json"), "--matrix", str(folder / "matrix.json"), "--grant", grant, "--rehearse")
+        self.assertEqual(code, 0)
+        code, first = self.studio("deliver", "--run", "demo-7", *reviews)
+        self.assertEqual((code, first["status"], sum(item["short"] for item in first["due"])), (0, "OK", 3))
+        home = next(item["id"] for item in first["list"] if "窗边" in item["proposal"])
+        self.assertIn(home, (Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8"), "README 写的方案编号须与样例一致")
+        self.assertEqual(self.studio("lock", "--run", "demo-7", "--candidate", home, "--relation", "cast")[0], 0)
+        fill = [part for name in ("studio", "stage", "field") for part in ("--fill", f"scene={name}")]
+        code, done = self.studio(*fake, "extend", "--run", "demo-8", "--from", "demo-7", "--grant", grant, *fill)
+        self.assertEqual((code, done["status"], len(done["plan"]["rows"]), done["gaps"]), (1, "OK", 3, []))
+        code, listed = self.studio("deliver", "--run", "demo-8", *reviews)
+        self.assertEqual((code, listed["status"], [item["effect"] for item in listed["due"] if item["short"]]), (1, "OK", ["field"]))
+        self.assertEqual((len(listed["list"]), len(listed["not_listed"]), listed["receipt"]["short"], listed["locks"][0]["candidate"]), (3, 2, [], home))
+
     def test_plan_judge_run_query(self):
         case = "four-pick-three"
         code, first = self.studio("plan", "--run", "f1", *self.inputs(case))

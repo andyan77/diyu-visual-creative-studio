@@ -230,6 +230,21 @@ class ConditionTest(unittest.TestCase):
         board.follow = lambda places=None: type("Now", (), {"state": later})
         self.assertEqual(board.weigh()[0].change, first.change)
 
+    def test_tasks_that_differ_only_in_a_parameter_are_told_apart(self):
+        """两项已做的、留下的和替代的，文字都相同，只差变化幅度：主责和用户的问句里都分得清，参数改了就是新问题。"""
+        def asked(second="突破"):
+            given = rules(fill={**FILL, "op": "Vary", "text": "调整分界", "parameters": {"radicality": ["显著"]}})
+            for item, how in zip(given["search_directions"], ("轻微", second, "中等")):
+                own = item["operators"][0]
+                own |= {"text": "调整分界", "parameters": {"radicality": [how]}}
+            return Board(given=given).weigh()[1]
+        lead, user = asked()
+        for how in ("轻微", "突破", "显著"):
+            self.assertIn(f"变化幅度：{how}", lead.text)
+        self.assertIn("改为尝试“调整分界”（操作：变化；作用范围：整身；变化幅度：显著）", user.text)
+        self.assertIn("原来的“调整分界”（操作：变化；作用范围：袖口；变化幅度：中等）", user.text)
+        self.assertNotEqual(lead.id, asked("极端")[0].id)
+
     def test_changed_evidence_needs_new_answers(self):
         """图或作用变了就是新问题，旧的核对和确认都不再算数。只改依据文字的照旧。"""
         ids = [[item.id for item in Board(given=given).weigh()[1]] for given in (rules(), rules(fill={**FILL, "text": "换一种说法"}))]

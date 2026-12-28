@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cie.matrix import CanonicalMatrix
 from cie.questions import Answers, question
 from contracts.codec import canonical, digest
 from contracts.codec import ContractError
-from contracts.search import OPEN, UNSPECIFIED, Excluded, OperatorUse, Question, SearchSpec, SharedDefault, TaskSpec
+from contracts.search import (
+    LOCK, OPEN, UNSPECIFIED, Aim, Excluded, OperatorUse, Question, Resumed, SearchSpec, SharedDefault, TaskSpec, Want,
+)
 
 SOURCES = {
     "commission": "用户明确要求",
@@ -105,7 +107,7 @@ def propose(
                     outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=direction.priority, fills=use.fills,
                 )
                 # 备选超出上限时，先留必保和能解除限制的行，再让各方向轮流进入。
-                must = any(task_matches(task, item) for item in spec.required)
+                must = any(satisfies(task, item) for item in (*spec.required, *spec.fill))
                 rank = (not must, not use.opens, limit or 0, direction.priority, index, direction_order.index(direction.id), key)
                 found[key] = (rank, task)
     ordered = [task for _, task in sorted(found.values(), key=lambda pair: pair[0])]
@@ -131,5 +133,25 @@ def discover(spec: SearchSpec, matrix: CanonicalMatrix) -> tuple[TaskSpec, ...]:
     return tuple(found.values())[:spec.discovery]
 
 
-def task_matches(task: TaskSpec, required) -> bool:
-    return task.direction == required.direction and required.operator in (None, task.operator)
+def rebound(task: TaskSpec, held) -> TaskSpec:
+    """同一项任务换上现在有效的锁定：解除的去掉，新增的加上。要求变了就是另一项任务，编号随之重算。"""
+    constraints = tuple(sorted({*(item for item in task.constraints if not item.startswith(LOCK)), *held}))
+    if constraints == task.constraints:
+        return task
+    task = replace(task, constraints=constraints)
+    meaning = {name: getattr(task, name) for name in ("relation", "operator", "parameters", "scope", "constraints", "keeps", "opens", "links")}
+    return replace(task, id="T-" + digest([meaning, task.text] if task.direction == OPEN else meaning)[:12])
+
+
+def aims(task: TaskSpec, want: Want | Aim) -> bool:
+    """专业方认为这项任务适合尝试这一类作用。"""
+    return any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)
+
+
+def satisfies(task: TaskSpec, item) -> bool:
+    """这项任务能否算作 item 要求的那一项：必保任务、获准补的缺项，或指定续做的任务。"""
+    if isinstance(item, Aim):
+        return aims(task, item)
+    if isinstance(item, Resumed):
+        return task.id == item.task.id
+    return task.direction == item.direction and item.operator in (None, task.operator)

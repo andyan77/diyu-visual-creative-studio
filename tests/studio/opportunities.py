@@ -25,6 +25,11 @@ class Combination(FeedbackCase):
         cls.addClassCleanup(folder.cleanup)
         cls.ready = Path(folder.name)
 
+    def setUp(self):
+        """各格从同一份现场副本开始，慢机器上走到后面已过去几分钟。对账时限写长，只有“到时”才越过它。"""
+        super().setUp()
+        self.grant["reconcile_s"] = 1800
+
     def prepare(self, state):
         """走到某个状态。每种状态只跑一次，各格从它的副本开始。"""
         saved = self.ready / state

@@ -1,0 +1,69 @@
+{
+  "schema": "commission/1",
+  "id": "casting",
+  "version": "1",
+  "project": "demo",
+  "lead": "视觉主责",
+  "text": "为同一只手提包给出五个场景各一版画面，人物与场景分开决定。",
+  "facts": [
+    {
+      "id": "bag",
+      "text": "手提包为棕色，正面有一枚方扣"
+    }
+  ],
+  "fixed": [
+    {
+      "id": "goods",
+      "text": "手提包的款式、颜色和方扣不变"
+    }
+  ],
+  "open": [
+    "人物",
+    "场景"
+  ],
+  "required": [
+    {
+      "direction": "scene_play",
+      "operator": "Vary"
+    },
+    {
+      "direction": "scene_play",
+      "operator": "Invert"
+    }
+  ],
+  "opportunities": 2,
+  "discovery": 0,
+  "wanted": [
+    {
+      "relation": "scene",
+      "effect": "home"
+    },
+    {
+      "relation": "scene",
+      "effect": "street"
+    },
+    {
+      "relation": "scene",
+      "effect": "studio"
+    },
+    {
+      "relation": "scene",
+      "effect": "stage"
+    },
+    {
+      "relation": "scene",
+      "effect": "field"
+    }
+  ],
+  "images": [
+    {
+      "source": "商品:手提包",
+      "version": "1",
+      "role": "product",
+      "path": "product.png"
+    }
+  ],
+  "shown": [
+    "商品:手提包"
+  ]
+}

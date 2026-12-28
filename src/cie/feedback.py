@@ -17,7 +17,7 @@ from cie.state import TRIED, align, respond, short
 from cie.tasks import SOURCES, firm, propose
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Feature, Finding, Preview, ProbeResult, ReassignResult, SearchState,
+    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Decided, Feature, Finding, Preview, ProbeResult, ReassignResult, SearchState,
 )
 from contracts.search import OPEN, SearchSpec, TaskPlan, TaskSpec, Want
 
@@ -55,6 +55,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
     shown = {item.question_id: item for item in parse(tuple[ProbeResult, ...], probes, "对照图")}
     seen = {(item.candidate, item.view) for item in parse(tuple[Preview, ...], previews, "预览图") if not item.lost}
     ablations: dict[str, Ablation] = {}
+    decided: list[Decided] = []
 
     def result(early: bool = False, **found) -> ReassignResult:
         for item in findings:
@@ -63,7 +64,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
                     ("unknown", "依据后来变了，这次对照不再采用") if item.question_id in shown else
                     ("waiting", "先等其他机会的结果") if early else ("needless", "它的结论不影响现在的决定，不执行")))
         return ReassignResult(
-            "NEEDS" if found.get("needs") else "OK", ablations=tuple(ablations.values()), used=(*asked.used, *agreed.used), **found)
+            "NEEDS" if found.get("needs") else "OK", decided=tuple(decided), ablations=tuple(ablations.values()), used=(*asked.used, *agreed.used), **found)
 
     if plan.mode != "FEEDBACK_REASSIGN":
         return result(reasons=("预先规划模式不改派",))
@@ -110,6 +111,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
         given = agreed.get(second)
         if not given:
             return result(offers=(second,), members=ground.candidates, relation=ground.want.relation, waiting=("等用户看图确认",))
+        decided.append(Decided(second, given.answer, ground.candidates, ground.want.relation))
         if given.answer != "confirmed":
             reasons.append("用户看图后没有同意改派")
             continue
@@ -250,8 +252,14 @@ def _said(rules: CanonicalMatrix, relation: str, effect: str) -> str:
     return next((item.text for item in rules.relations[relation].effects if item.id == effect), effect)
 
 
-def _names(state: SearchState, tasks) -> str:
-    return "、".join(f"“{state.tasks[key].text}”" for key in tasks)
+def _name(rules: CanonicalMatrix, task: TaskSpec) -> str:
+    """任务的叫法：文字之后写明操作、范围、参数等要求，写法与创作方拿到的一致。文字相同、只差参数的几项也分得清。"""
+    _, *lines, _ = rules.brief(task)
+    return f"“{task.text}”（{'；'.join(lines)}）"
+
+
+def _names(rules: CanonicalMatrix, state: SearchState, tasks) -> str:
+    return "、".join(_name(rules, state.tasks[key]) for key in tasks)
 
 
 def _to_lead(rules: CanonicalMatrix, state: SearchState, ground: Ground) -> str:
@@ -259,13 +267,13 @@ def _to_lead(rules: CanonicalMatrix, state: SearchState, ground: Ground) -> str:
     lacking = f"委托还缺“{_said(rules, want.relation, want.effect)}”"
     if ground.kind == "converged":
         fact = (
-            f"任务 {_names(state, ground.tasks)} 确证同向：{relation.observe} 都是“{_said(rules, want.relation, ground.effect)}”。{lacking}。"
-            f"是否三件事都成立：这几项任务的探索意图确有区别，这项关系本来允许变化，改做“{ground.task.text}”适合补这个缺口？")
+            f"任务 {_names(rules, state, ground.tasks)} 确证同向：{relation.observe} 都是“{_said(rules, want.relation, ground.effect)}”。{lacking}。"
+            f"是否三件事都成立：这几项任务的探索意图确有区别，这项关系本来允许变化，改做{_name(rules, ground.task)}适合补这个缺口？")
     else:
         default = rules.defaults[ground.limit]
         fact = (
-            f"任务 {_names(state, ground.tasks)} 都沿用“{default.text}”，它来自{SOURCES[default.source]}。{lacking}。"
-            f"看过原件，它是否并非必要，确实挡住了这个缺口，而且改做“{ground.task.text}”适合补上？")
+            f"任务 {_names(rules, state, ground.tasks)} 都沿用“{default.text}”，它来自{SOURCES[default.source]}。{lacking}。"
+            f"看过原件，它是否并非必要，确实挡住了这个缺口，而且改做{_name(rules, ground.task)}适合补上？")
     return f"{fact}都成立答 confirmed，有一件不成立答 rejected。现有的图分不清答 unknown，要对照就在 probe 写明只改哪一处"
 
 
@@ -276,5 +284,5 @@ def _to_user(rules: CanonicalMatrix, state: SearchState, plan: TaskPlan, place: 
     else:
         fact = f"{names} 是否确实都受“{rules.defaults[ground.limit].text}”限制"
     return (
-        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2].lstrip('o')} 改为尝试“{ground.task.text}”，"
-        f"不再执行原来的“{_planned(plan, place).text}”。不回答就按原计划执行。这不表示它们可以互相替代")
+        f"看过这几张图，{fact}？同意的话，还没有派发的机会 {place.rpartition('/')[2].lstrip('o')} 改为尝试{_name(rules, ground.task)}，"
+        f"不再执行原来的{_name(rules, _planned(plan, place))}。不回答就按原计划执行。这不表示它们可以互相替代")
