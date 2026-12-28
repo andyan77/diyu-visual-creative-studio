@@ -17,7 +17,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 | `src/contracts/` | 共用数据契约，只放当前增量用到的字段 |
 | `src/cie/` | 创意搜索，纯计算，入口 `plan`、`observe`、`compare`、`advance`、`deliver`、`reassign` |
 | `src/harness/` | 执行保障，入口 `submit`、`query`、`resume`、`revoke`，候选入档 `candidates`，图片入口 `admit_image`、`open_image`，预览、改版和增额 `previews`、`revise`、`raise_limits`，现行计划 `current_plan`、`assign`，执行端有可控的模拟端和 Codex 适配端 |
-| `src/studio/` | 应用入口与轻量专业适配，指挥循环。`desk.py` 与 `page.html` 是本机选稿网页，`judge.py` 请模型作看图判断 |
+| `src/studio/` | 应用入口与轻量专业适配，指挥循环。`desk.py` 与 `page.html` 是本机选稿网页，`judge.py` 请模型作看图判断，`adapt.py` 与 `table.py` 从委托和资料写出矩阵，`experts.py` 是各位专家的展示规范 |
 | `tests/cases/` | 可直接运行的委托、矩阵、授权和判断样例，运行方法见 [README](README.md) |
 
 ## 当前进度
@@ -33,6 +33,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 - I5（固定首个稳定版）由用户批准合入 `main`，定为稳定版 1.0.0，PR 9，标签 `v1.0.0`。四个包、交付包和使用说明固定下来，在本机干净的主目录里验过领取、运行、故障恢复、备份、移除和重装，逐项结论见实施方案 3.3 节。没有加功能。审核线程和 Codex 都审过，指出的问题都已处理；最后一处（`fdb3e75`，备份目录名改用世界统一时间）由审核线程核过，没有经 Codex 再看。稳定版的包没有再调用真实模型，沿用 I4 的真实证据，不得据此声称 CIE 有增益。
 - 改 `使用说明.md`、`README.md`、`tests/cases` 或 `src`，交付包的校验值就会变，等于新的一版。
 - I6（1.1.0，判断可信与速度）在分支 `i6` 做完，PR 10。比较时每张图写明是哪一版，看图判断同时做，重出附上一张图照它改，构思的说明另写一栏，逐件核对商品，原件读不到时让出占用。Codex 审了三轮，前两轮未过，第三轮通过（`85bf551`），审核线程独立复核过。逐项结果和没有验证的见实施方案 3.4 节。真实样本只有一件大衣，没有证据说明创意有增益。
+- I7 第一、二步（1.2.0，变量真正撑开探索、从委托和资料直接到矩阵、搭配专家的展示规范）在分支 `claude/i7-build-cb0626` 做完，停在停点一，等审核线程复核和 Codex 审。第三步（1.3.0）和文字对照都没有做。逐项结果和没有验证的见实施方案 3.5 节“施工结果”。没有出图，没有证据说明创意有增益。
 - 接续：锁定人物时要不要保住同一张脸，等用户决定，现在只保住写明的那句作用。以后可以做：计划还没有封存、锁定依据又取不到时，提示仍写“重新锁定或解除”，其中重新锁定会返回 `NOT_FOUND`，解除能走通，提示应只写走得通的；同一项目超过 25 次旧运行后变慢，查慢在哪里。
 - 真实出图从 I3.1 起累计实收 16 张，I4 另有 1 张中断没有收到、占用照计。I6 施工另实收 9 张，含试验用的错图 4 张；I6 之前的大衣试用也另计，见实施方案 3.4 节。I3.2 里普通模型直接出的三张对照图没有作过评价，不得据此声称 CIE 有增益。
 
@@ -56,6 +57,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 
 **旧数据**
 
+- I7 合入前（1.1.0 及更早）的运行：可以用 1.2.0 直接接着做，计划和判断不重算、不重问，已经同意的改派照旧派出获准的那一项。没有展示规范的旧图带进有规范的新运行，图要重看一遍。换过来之后不要再用旧版接着做同一份数据。
 - I6 合入前（1.0.0 及更早）的运行：可以用 1.1.0 直接接着做，存下的判断、选定和锁定继续有效。已登记、还没有得到可用回答的请求，照登记时的正文和返回约定做完。提示多了一句，再执行 `deliver` 可能另存一份编号不同的清单，旧清单照留。换过来之后不要再用旧版接着做同一份数据。
 - I5 合入前（`066f253` 及更早）的运行：提示文字变了，有缺图或没有收齐的再执行 `deliver`，会另存一份编号不同的清单，旧清单照留。
 - I3.4 合入前的开发版（`895ba85` 及更早）做出、带锁定的运行不兼容，没有合入过 `main`。
@@ -73,6 +75,9 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 - 重出附的那张图只在头一次登记时选，由 `src/studio/app.py` 的 `_base` 给出。重复原来的命令取回实际发出的那一笔，由 `_redraw` 给出，因锁定变化另起的也算。用例在 `tests/studio/test_redraw.py`。
 - 恢复相关的五条不变量，改动前先读 `src/harness/core.py` 开头：同一运行只由一个会话推进；交给执行端之前先登记开始送达，没有这条才算从未受理；执行端收下请求的写事务里再核授权、撤权、单次截止、现行任务和提出方的决定；要求停止过的身份不再重试；没有核实停止就一直占并发。
 - 任务要求的写法只由 `src/cie/matrix.py` 的 `brief` 给出，创作端和主责共用。它算进观察问题的编号，改一个字，已有的观察就要整份重答。
+- 矩阵里哪些部分这次用不了，只由 `src/cie/matrix.py` 的 `set_aside` 决定。要不要整份停下，只由 `src/cie/planning.py` 按委托的 `separate` 决定。
+- 约定交齐没有（`fulfilled`）只由 `src/studio/review.py` 的 `fulfilled` 给出，`complete` 的含义不能动。
+- `prepare` 的提问文字和返回栏在 `src/studio/adapt.py`，核对在 `src/studio/table.py`。提问里不提任何专业。改了提问要用真实模型重跑一次。专家的展示规范只在 `src/studio/experts.py`，与候选契约逐字相同，由 `tests/studio/test_display.py` 核对。
 - 图位状态只由 `src/studio/review.py` 的 `Places` 给出，口径见实施方案 I3.2 第 8 条。先改这一处和 `tests/studio/test_places.py`，不在入口另加判断。
 - 一个机会现在是哪项任务，只由 `src/harness/core.py` 的 `current_plan` 给出，口径见实施方案 I3.3 第 1 至 3 条。先改这一处和 `tests/studio/opportunities.py`。留下的机会该做什么，只由 `src/studio/app.py` 的 `_settle` 决定，生效时由 `_still` 重算，不在别的入口另加核对。
 - 锁定现在有没有效，只由 `src/studio/app.py` 的 `_standing` 决定。没有派发的机会怎样接着做，只由 `src/studio/shelf.py` 的 `onward` 给出，写出的每一步都要照做走得通，用例在 `tests/studio/test_onward.py`。口径见实施方案 I3.4。

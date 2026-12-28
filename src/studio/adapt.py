@@ -196,7 +196,7 @@ class Adapter:
         usage = {
             "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "material": dump(self.material),
             "table": dump(made), "doubts": doubts, "inventory": dump(inventory)}
-        self.harness.record(self.run_id, "usage", "usage", usage)
+        self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
         return self._finished(made, checked, inventory, usage, unsure, unread)
 
     def _inventory(self):
