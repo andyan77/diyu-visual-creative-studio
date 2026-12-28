@@ -315,6 +315,19 @@ class GoodsTest(TogetherCase):
                 self.assertEqual(sum(kind == "observation" and INVERT in text for kind, text, _ in self.model.seen), 2)
                 self.assertEqual(len(self.now.harness.recorded("r1", "observation")), 2)
 
+    def test_the_check_comes_last_and_the_rest_reads_as_before(self):
+        """逐件核对排在最后，前面几栏与没有核对时逐字相同。只有带着上一次问题的图，才多一句已改正的写在哪里。"""
+        self.ask_about(result_1_full="不符：扣子少两粒")
+        asked = lambda: [text.split("每个都要写：\n")[1].split("\n") for kind, text, _ in self.model.seen if kind == "observation" and INVERT in text][-1]
+        again, first = "。原来的问题已经改正的写进 basis，不写在这里", asked()
+        names = [line.split("：")[0] for line in first if line]
+        self.assertEqual(names[-2:], ["goods_1", "result_1_full"])
+        self.assertEqual(names[-4:-2], ["flaw_full", "basis"])
+        self.assertIn("flaw_full：全身图的问题，没有就写无", first)
+        self.redrawn(INVERT, "full")
+        self.now.deliver("r1", judge=True)
+        self.assertEqual(asked(), [line + again if line.startswith("flaw_full：") else line for line in first])
+
     def test_only_products_are_checked(self):
         """参考图不核。没有商品图就没有这几栏。"""
         self.commission["images"] = [{**self.commission["images"][0], "role": "reference"}]

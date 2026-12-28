@@ -130,15 +130,15 @@ class ModelJudge:
         for key, item in self.relations.items():
             fields[f"effect_{key}"] = (
                 "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
-        goods = self._goods(pictures)
-        only = "。商品的问题已经写在 result 栏，不用重复" if goods else ""
         fields |= {
-            f"flaw_{item.view}": f"{self.views[item.view]}图现在还有的问题，没有就只写{NONE}。原来的问题已经改正的写进 basis，不写在这里{only}"
+            f"flaw_{item.view}": f"{self.views[item.view]}图的问题，没有就写{NONE}" + (
+                "。原来的问题已经改正的写进 basis，不写在这里" if item.flaw or item.issue else "")
             for item in pictures}
-        # 先逐件核对，再写图的问题，次序就是返回字段的次序。
-        fields = {**goods, **fields, "basis": "依据，写明在图里哪个位置看到"}
+        fields["basis"] = "依据，写明在图里哪个位置看到"
         new = NEW if question.subject in self.open else {}
         fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
+        # 逐件核对放在最后。先核对再问图的问题，模型会接着去挑与任务无关的细节，好图也要重出。次序就是返回字段的次序。
+        fields |= self._goods(pictures)
 
         def read(answer, q):
             checked, wrong = self._checked(answer, pictures)
