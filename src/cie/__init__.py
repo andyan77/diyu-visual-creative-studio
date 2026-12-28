@@ -6,7 +6,7 @@ needed 列出看清一项任务的结果要哪些视图，brief 列出一项任�
 holding 把一项锁定写成任务要守的要求，meaning 给出一类作用在一份矩阵里的含义，供核对锁定是否还是原来的意思。
 touched 列出一项任务会改动哪几项锁定，规划时的拒绝和给用户的提示都取它。
 usable 给出去掉已隔离部分的矩阵，供展示和表达用。wished 按状态数估算要几次机会。
-isolated 列出隔离了哪些部分、为什么，satisfies 核对一项任务算不算某条要求要的那一项，两样供派发前对账。
+isolated 列出隔离了哪些部分、为什么，satisfies 核对一项任务算不算某条要求要的那一项，met 核对各项必保任务是不是都有了。
 """
 
 from importlib import import_module
@@ -22,8 +22,8 @@ from cie.delivery import deliver, merging
 from cie.feedback import reassign
 from cie.matrix import usable
 from cie.observing import compare, observe
-from cie.planning import brief, holding, inherit, isolated, meaning, needed, plan, touched, wished
+from cie.planning import brief, holding, inherit, isolated, meaning, met, needed, plan, touched, wished
 from cie.state import advance
 from cie.tasks import satisfies
 
-__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "isolated", "meaning", "merging", "needed", "observe", "plan", "reassign", "satisfies", "touched", "usable", "wished"]
+__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "isolated", "meaning", "merging", "met", "needed", "observe", "plan", "reassign", "satisfies", "touched", "usable", "wished"]

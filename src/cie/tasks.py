@@ -39,6 +39,7 @@ class Candidates:
     carriers: dict[Held, tuple[TaskSpec, ...]] = field(default_factory=dict)
     combinations: int = 0
     counted: bool = True
+    pairs: frozenset = frozenset()
 
 
 def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
@@ -71,21 +72,29 @@ def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
     return None
 
 
+def axes(matrix: CanonicalMatrix, use: OperatorUse) -> dict:
+    """一项操作可以变的各个轴。本次已经定下的变量不再变化。"""
+    settled = dict(matrix.rules.settled)
+    return {
+        **{("p", name): values for name, values in use.parameters.items()},
+        **{("s", name): [settled[name]] if name in settled else matrix.variables[name].states for name in use.varies}}
+
+
+def named(required, direction, use: OperatorUse) -> list[tuple[Held, ...]]:
+    """必保任务在这项操作上点名的各组状态。"""
+    return [
+        tuple((item.dimension, item.state) for item in want.states) for want in required
+        if want.states and want.direction == direction.id and want.operator in (None, use.op)]
+
+
 def _rows(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, first: bool) -> Spread:
     """一项操作的各种取法。first 表示照旧版的办法，只按字典序取前几行，那时还没有专业变量。"""
     if first:
         names, values = sorted(use.parameters), [sorted(set(use.parameters[name])) for name in sorted(use.parameters)]
         taken = itertools.islice(itertools.product(*values), spec.max_candidates)
         return Spread(tuple(tuple((("p", name), value) for name, value in zip(names, made)) for made in taken), math.prod(map(len, values)), True, frozenset(), {})
-    settled = dict(matrix.rules.settled)
-    axes = {
-        **{("p", name): values for name, values in use.parameters.items()},
-        # 本次已经定下的变量不再变化。
-        **{("s", name): [settled[name]] if name in settled else matrix.variables[name].states for name in use.varies}}
-    named = [
-        tuple((item.dimension, item.state) for item in want.states) for want in spec.required
-        if want.states and want.direction == direction.id and want.operator in (None, use.op)]
-    return spread(axes, matrix.rules, min(spec.opportunities, spec.max_candidates), spec.max_candidates, spec.seed, named)
+    return spread(
+        axes(matrix, use), matrix.rules, min(spec.opportunities, spec.max_candidates), spec.max_candidates, spec.seed, named(spec.required, direction, use))
 
 
 def propose(
@@ -99,7 +108,7 @@ def propose(
     ranks: dict[str, tuple] = {}
     excluded: list[Excluded] = []
     carriers: dict[Held, list[TaskSpec]] = {}
-    beyond, combinations, counted = 0, 0, True
+    beyond, combinations, counted, pairs = 0, 0, True, set()
     constraints = tuple(sorted(item.id for item in spec.fixed))
     for direction in matrix.directions:
         shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
@@ -114,6 +123,7 @@ def propose(
             excluded += [
                 Excluded(direction.id, use.op, reason + (f"。含它的 {number} 种组合不进备选" if made.counted else "")) for reason, number in sorted(made.blocked.items())]
             beyond, combinations, counted = beyond + made.total - len(made.rows), combinations + made.total, counted and made.counted
+            pairs |= made.pairs
             for index, row in enumerate(made.rows):
                 states = tuple(Chosen(*item) for item in sorted(held(row)))
                 meaning = {
@@ -150,7 +160,7 @@ def propose(
         ordered.sort(key=lambda key: key not in kept)
     tasks = sorted((found[key] for key in ordered[: spec.max_candidates]), key=lambda task: (task.direction, task.operator, task.id))
     return Candidates(
-        tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted)
+        tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
 
 
 def _added(states, start) -> dict:

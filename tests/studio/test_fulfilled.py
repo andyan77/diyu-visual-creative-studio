@@ -1,0 +1,114 @@
+"""做没做完（complete）和约定交齐没有（fulfilled）是两回事。资料受损时，能分开交的先交，缺的一直算缺。"""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from casting import WANTED, CastingCase
+from visual import VisualCase
+
+from studio.desk import Desk
+
+
+class AgreedTest(CastingCase):
+    def lines(self, done):
+        return [(item["kind"], item["short"], item["next"].partition(" 补，")[0]) for item in done["lacking"]]
+
+    def test_two_sent_five_promised_is_done_but_not_delivered(self):
+        """两项必保、五项约定作用、两次机会。派完就算做完，还缺的三项如实报，补齐才算交齐。"""
+        done = self.begin()
+        self.assertEqual((done["complete"], done["fulfilled"]), (True, False))
+        self.assertEqual(self.lines(done), [("wanted", 1, f"用 extend --fill scene={name}") for name in ("studio", "stage", "field")])
+        self.assertEqual({(name, self.now.query("r1")[name]) for name in ("complete", "fulfilled")}, {("complete", True), ("fulfilled", False)})
+        self.assertEqual(self.now.resume("r1")["lacking"], done["lacking"])
+        page = Desk(self.now, "r1", stand_in=True).state({})
+        self.assertEqual((page["complete"], page["fulfilled"], page["lacking"]), (True, False, done["lacking"]))
+        self.assertEqual(self.extend(fill=WANTED)["status"], "OK")
+        filled = self.now.deliver("r2")
+        self.assertEqual((filled["complete"], filled["fulfilled"], "lacking" in filled), (True, True, False))
+        self.assertEqual(self.got(use="idea"), 5, "一共只做五份构思，没有多派")
+
+    def test_everything_done_yet_all_of_one_kind(self):
+        """计划都执行完，成果却落在同一种用途上：不能报交齐。"""
+        self.studio()
+        lead = self.lead
+        self.now.ask = lambda question: {**lead(question), "effects": {"scene": "home", "cast": "calm"}} if question.kind == "observation" else lead(question)
+        self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True))
+        done = self.now.deliver("r1")
+        self.assertEqual((done["complete"], done["fulfilled"]), (True, False))
+        self.assertEqual([item["what"].partition("（scene=")[2].rstrip("）") for item in done["lacking"]], ["street", "studio", "stage", "field"])
+        self.assertIn("现在合格的有 0 个", done["lacking"][0]["why"])
+        short = self.extend(grant=self.another("little", calls=1, images=1), fill=[{"relation": "scene", "effect": "street"}])
+        self.assertEqual(short["status"], "GAP")
+        self.assertIn("需要", " ".join(short["reasons"]))
+
+    def test_nothing_agreed_is_not_called_delivered(self):
+        self.commission = {name: value for name, value in self.commission.items() if name not in ("required", "wanted")}
+        done = self.begin()
+        self.assertEqual((done["complete"], done["fulfilled"], "lacking" in done), (True, "没有约定", False))
+
+
+class ApartTest(VisualCase):
+    """整身与袖口都必保，袖口关系停用、引用留着不删。"""
+
+    both = [{"direction": "layer_roles"}, {"direction": "cuff_rhythm"}]
+
+    def setUp(self):
+        super().setUp()
+        self.matrix["relations"] = [item for item in self.matrix["relations"] if item["id"] != "cuff_exposure"]
+        lead = self.lead
+        self.answered = lambda question: (lambda given: {**given, "effects": {"layer_boundary": given["effects"]["layer_boundary"]}} if "effects" in given else {
+            **given, "seen": {name: text for name, text in given["seen"].items() if name == "layer_boundary"}} if "seen" in given else given)(lead(question))
+
+    def go(self, **changes):
+        self.commission = {**self.commission, **changes}
+        studio = self.studio(ask=self.answered)
+        return studio, self.start(studio)
+
+    def test_what_is_not_required_goes_on_around_the_break(self):
+        studio, ran = self.go()
+        self.assertEqual((ran["status"], ran["complete"], ran["fulfilled"]), ("OK", True, "没有约定"))
+        done = studio.deliver("r1")
+        self.assertEqual([item["direction"] for item in done["directions"]], ["form"])
+        self.assertTrue(done["list"] and done["receipt"]["delivered"] == done["receipt"]["listed"])
+        told = " ".join(done["notices"])
+        for part in ("搜索方向 cuff_rhythm 这次用不了", "交付方向 detail 这次用不了"):
+            self.assertIn(part, told)
+
+    def test_apart_delivers_the_good_half_and_keeps_the_gap(self):
+        studio, ran = self.go(required=self.both, separate=True)
+        self.assertEqual((ran["status"], ran["complete"], ran["fulfilled"]), ("OK", True, False))
+        (lack,) = ran["lacking"]
+        self.assertEqual((lack["kind"], lack["what"]), ("required", "必保任务 cuff_rhythm"))
+        self.assertIn("cuff_exposure", lack["why"])
+        sent = len(self.texts())
+        for _ in range(3):
+            again = studio.resume("r1")
+            self.assertEqual((again["complete"], again["fulfilled"], len(self.texts())), (True, False, sent), "再执行也不会重复派发")
+        done = studio.deliver("r1", {"directions": ["form", "detail"]})
+        self.assertEqual((done["status"], done["fulfilled"], [item["direction"] for item in done["directions"]]), ("OK", False, ["form"]))
+        self.assertEqual(done["receipt"]["delivered"], len(done["list"]))
+        self.assertGreater(len(done["list"]), 0)
+        self.assertIn("交付方向 detail 这次用不了", " ".join(done["notices"]))
+
+    def test_together_or_unsaid_stops_the_whole(self):
+        for separate, told in ((False, "须一起成立"), (None, "没有写明各项能不能分开交")):
+            with self.subTest(separate):
+                studio, ran = self.go(required=self.both, separate=separate)
+                self.assertEqual(ran["status"], "INVALID_INPUT")
+                self.assertIn("cuff_exposure", ran["reasons"][0])
+                self.assertIn(told, ran["reasons"][0])
+                self.assertEqual(self.texts(), [])
+                self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_a_promised_effect_lost_with_the_relation_is_told(self):
+        studio, ran = self.go(wanted=[{"relation": "layer_boundary", "effect": "hem_line"}, {"relation": "cuff_exposure", "effect": "uneven"}])
+        self.assertEqual((ran["status"], ran["complete"]), ("OK", True))
+        done = studio.deliver("r1")
+        self.assertEqual((done["complete"], done["fulfilled"]), (True, False))
+        (lack,) = done["lacking"]
+        self.assertEqual((lack["kind"], lack["short"], lack["next"]), ("wanted", 1, "先修好资料，再补这一项"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,7 +27,7 @@ Row = tuple[tuple[tuple[str, str], str], ...]
 class Spread:
     """rows 是挑出的各行，最分散的一批在前。total 是可行组合数，counted 为假时没有逐一核，是上界。
 
-    reach 是至少有一个可行组合用得到的状态。blocked 是做不成的原因 → 有几种组合，没有逐一核的只写原因。
+    reach 是至少有一个可行组合用得到的状态，pairs 是同样做得成的两两搭配。blocked 是做不成的原因 → 有几种组合，没有逐一核的只写原因。
     """
 
     rows: tuple[Row, ...]
@@ -35,6 +35,7 @@ class Spread:
     counted: bool
     reach: frozenset[Held]
     blocked: dict[str, int]
+    pairs: frozenset[tuple[Held, Held]] = frozenset()
 
 
 def held(row: Row) -> set[Held]:
@@ -60,7 +61,19 @@ def spread(values: dict, rules: Rules, count: int, keep: int, seed: int, named=(
         for state in sorted({(name, value) for (kind, name), found in axes.items() if kind == "s" for value in found} - {item for row in pool for item in held(row)}):
             blocked[rules.broken([state]) or f"{state[0]}={state[1]} 没有找到能和其他变量同时成立的组合"] += 1
     reach = frozenset(item for row in pool for item in held(row))
-    return Spread(tuple(_choose(pool, count, keep, seed, named)), total, size <= MOST_LISTED, reach, dict(blocked))
+    pairs = frozenset(pair for row in pool for pair in itertools.combinations(sorted(held(row)), 2))
+    return Spread(tuple(_choose(pool, count, keep, seed, named)), total, size <= MOST_LISTED, reach, dict(blocked), pairs)
+
+
+def enough(values: dict, rules: Rules, seed: int, named, most: int) -> int:
+    """要几行才能把做得成的状态都轮到，点名的各项也都有自己的一行。用真正的挑法试，不超过 most。"""
+    count = max(1, len(named), *(len(set(found)) for (kind, _), found in values.items() if kind == "s"))
+    while count < most:
+        found = spread(values, rules, count, count, seed, named)
+        if found.reach <= {item for row in found.rows for item in held(row)} or len(found.rows) < count:
+            break
+        count += 1
+    return min(count, most)
 
 
 def _sample(axes: dict, rules: Rules, seed: int, named) -> list[Row]:

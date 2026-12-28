@@ -252,23 +252,21 @@ def _variables(matrix: Matrix) -> tuple[dict[str, Variable], dict[Held, Held], d
 
 
 def _ladder(matrix: Matrix) -> dict[str, DeliveryDirection]:
-    """交付方向的层级和上下级。上级不存在就判断不了影响到哪里，整份不收。"""
+    """交付方向的层级和上下级。上级不存在的由 set_aside 隔离。"""
     found = _index(matrix.delivery_directions, "交付方向")
     for item in found.values():
         where = f"交付方向 {item.id}"
         if len(item.level) != 2 or item.level[0] != "L" or not item.level[1].isdigit():
             raise ContractError(f"{where} 的层级应写作 L1、L2 等，实际是 {item.level}")
-        if item.parent:
-            _known([item.parent], found, where)
-            if found[item.parent].level >= item.level:
-                raise ContractError(f"{where} 的层级应比上级 {item.parent} 更细")
+        if item.parent in found and found[item.parent].level >= item.level:
+            raise ContractError(f"{where} 的层级应比上级 {item.parent} 更细")
     return found
 
 
 def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
-    """按影响范围隔离：只去掉用到坏处的操作、方向和引用。标识重复、上级不存在这类判断不了影响范围的，整份不收。
+    """按影响范围隔离：只去掉用到坏处的操作、方向和引用。标识重复这类判断不了影响范围的，整份不收。
 
-    交付方向里只有一部分关系用不了的，留下其余关系。一项都不剩才去掉它，下级自己的关系都在的，改挂到更上一级。
+    交付方向里只有一部分关系用不了的，留下其余关系。一项都不剩，或上级不存在的，连同它的下级一起去掉。
     什么方向都不剩，或者原来有交付方向、现在一个也不剩，也整份不收。
     """
     dimensions, relations = _index(matrix.dimensions, "维度"), _index(matrix.relations, "关系")
@@ -350,6 +348,9 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
             if name not in relations or name in aside.relations:
                 lost[name] = aside.relations.get(name) or absent(where, [name])
         rest = tuple(name for name in item.relations if name not in lost)
+        if item.parent and item.parent not in delivery:
+            put(aside.delivery, item.id, where, absent(where, [item.parent]))
+            continue
         supported = any(name not in relations or f"关系 {name}" not in aside.unsupported for name in lost)
         if lost and not rest:
             put(aside.delivery, item.id, where, "；".join(dict.fromkeys(lost.values())), supported)
@@ -357,13 +358,14 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
             left[item.id] = replace(item, relations=rest)
             if lost:
                 put({}, item.id, f"{where} 里的 {'、'.join(sorted(lost))}", f"{'；'.join(dict.fromkeys(lost.values()))}。{where} 只按其余关系组织", supported)
-    for key, item in left.items():
-        parent = item.parent
-        while parent and parent not in left:
-            parent = delivery[parent].parent
-        if parent != item.parent:
-            left[key] = replace(item, parent=parent)
-            aside.parts[f"交付方向 {key} 的上级"] = f"上级 {item.parent} 用不了，{f'改挂在 {parent} 下面' if parent else '单独列出'}"
+    while under := [item for item in left.values() if item.parent in aside.delivery]:
+        for item in under:
+            put(aside.delivery, item.id, f"交付方向 {item.id}", f"上级 {item.parent} 用不了：{aside.delivery[item.parent]}", f"交付方向 {item.parent}" not in aside.unsupported)
+            del left[item.id]
+    # 关系整个被停用、引用还留着的，也算受损，不当成委托写错了名字。
+    cited = {name for item in directions.values() for name in (item.relation, *(link for use in item.operators for link in use.links))}
+    for name in sorted((cited | {name for item in delivery.values() for name in item.relations}) - set(relations)):
+        aside.relations[name] = f"关系 {name} 已不在矩阵里，还有地方引用它"
     if directions and not kept or delivery and not left:
         raise aside.error("；".join(dict.fromkeys(aside.parts.values())), *aside.parts)
     aside.parts |= notes

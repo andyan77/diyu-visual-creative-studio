@@ -61,7 +61,7 @@ class SearchTest(unittest.TestCase):
         found = solve(given)
         self.assertEqual((chosen(found), list(told(found))), ({("a", "Vary"), ("a", "Invert"), ("b", "Vary")}, ["搜索方向 a 的 Dream"]))
         refused = solve(given, required=[{"direction": "a", "operator": "Dream"}])
-        self.assertIn("必保任务 a Dream 做不了：搜索方向 a 的 Dream 不是本版支持的操作", refused.reasons[0])
+        self.assertIn("必保任务 a 的 Dream 做不了：搜索方向 a 的 Dream 不是本版支持的操作", refused.reasons[0])
         self.assertEqual(solve(given, required=[{"direction": "a"}]).status, "OK", "没有点名操作的，用别的也算")
 
     def test_a_default_shared_with_a_broken_direction_still_applies(self):
@@ -130,17 +130,13 @@ class DeliveryTest(unittest.TestCase):
         reason = next(item.reason for item in planned.isolated if item.part == "交付方向 全部 里的 rb")
         self.assertIn("只按其余关系组织", reason)
 
-    def test_a_child_survives_its_broken_parent(self):
-        """上级自己的关系断了，下级的关系都在：下级照常交稿，不再挂在它下面。"""
-        given = self.given(("总", "L1", ["ra"], None), ("袖", "L2", ["rb"], "总"), ("腰", "L3", ["ra"], "袖"), ("口", "L3", ["rb"], "袖"))
-        for level in ("L2", "L3"):
-            seen, planned = self.listed(given, level=level)
-            self.assertEqual(seen, {"总": ("甲",)} if level == "L2" else {"腰": ("甲",)})
+    def test_children_go_with_their_broken_parent(self):
+        """上级用不了的，下级一起隔离，写明真实原因。不挂在它下面的照常。"""
+        given = self.given(("总", "L1", ["ra"], None), ("袖", "L2", ["rb"], "总"), ("腰", "L3", ["ra"], "袖"), ("领", "L2", ["ra"], None), ("口", "L3", ["ra"], "领"))
+        seen, planned = self.listed(given, level="L3")
+        self.assertEqual(set(seen), {"总", "口"})
         parts = {item.part: item.reason for item in planned.isolated}
-        self.assertEqual(parts["交付方向 腰 的上级"], "上级 袖 用不了，改挂在 总 下面")
-        self.assertIn("交付方向 口", parts)
-        alone, planned = self.listed(self.given(("袖", "L2", ["rb"], None), ("腰", "L3", ["ra"], "袖")), level="L3")
-        self.assertEqual((alone, "单独列出" in " ".join(item.reason for item in planned.isolated)), ({"腰": ("甲",)}, True))
+        self.assertEqual(parts["交付方向 腰"], "上级 袖 用不了：交付方向 袖 引用了不存在的 rb")
 
     def test_a_level_whose_directions_are_all_broken_falls_back_to_the_one_above(self):
         """缺省按 L2 看。这一层的方向都断了，就看没有更细划分的上级，不报没有这一层。"""
@@ -153,18 +149,42 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual((found.status, found.plan), ("INVALID_INPUT", None))
         self.assertIn("交付方向 袖 引用了不存在的 rb", found.reasons[0])
 
-    def test_a_missing_parent_is_still_refused(self):
-        """上级整个不存在，说不清挂在哪里，影响范围判断不了。"""
-        given = self.given(("整", "L2", ["ra"], None), ("腰", "L3", ["ra"], "没有"))
-        self.assertIn("交付方向 腰 引用了不存在的 没有", solve(given).reasons[0])
+    def test_a_missing_parent_takes_only_its_own_branch(self):
+        """上级不存在，它和它的下级隔离，独立的方向照常。一个也不剩才整份不收。"""
+        given = self.given(("整", "L2", ["ra"], None), ("腰", "L2", ["ra"], "没有"), ("口", "L3", ["ra"], "腰"))
+        seen, planned = self.listed(given)
+        self.assertEqual(seen, {"整": ("甲",)})
+        self.assertLessEqual({"交付方向 腰", "交付方向 口"}, {item.part for item in planned.isolated})
+        found = solve(self.given(("腰", "L2", ["ra"], "没有"), ("口", "L3", ["ra"], "腰")))
+        self.assertEqual((found.status, "交付方向 腰 引用了不存在的 没有" in found.reasons[0]), ("INVALID_INPUT", True))
+
+    def test_asking_for_a_broken_direction_still_opens_the_others(self):
+        given = self.given(("整", "L2", ["ra"], None), ("袖", "L2", ["rb"], None))
+        self.assertEqual(self.listed(given, directions=["整", "袖"])[0], {"整": ("甲",)})
 
     def test_required_work_on_the_broken_side_stops(self):
         given = self.given(("整", "L2", ["ra"], None), ("袖", "L2", ["rb"], None))
         found = solve(given, required=[{"direction": "ra"}, {"direction": "rb"}])
         self.assertEqual((found.status, found.plan), ("INVALID_INPUT", None))
         self.assertIn("必保任务 rb 做不了：搜索方向 rb 引用了不存在的 rb", found.reasons[0])
-        wanted = solve(given, wanted=[{"relation": "rb", "effect": "e1"}])
-        self.assertIsNone(wanted.plan)
+        self.assertIn("没有写明各项能不能分开交", found.reasons[0])
+        together = solve(given, required=[{"direction": "ra"}, {"direction": "rb"}], separate=False)
+        self.assertEqual((together.status, "须一起成立" in together.reasons[0]), ("INVALID_INPUT", True))
+
+    def test_what_can_be_delivered_apart_goes_on(self):
+        """委托写明可以分开交：其余照常，缺的仍是必保缺口，不会变成可选。"""
+        given = self.given(("整", "L2", ["ra"], None), ("袖", "L2", ["rb"], None))
+        found = solve(given, required=[{"direction": "ra"}, {"direction": "rb"}], separate=True)
+        self.assertEqual(found.status, "OK", found.reasons)
+        self.assertEqual({task.direction for task in found.plan.tasks}, {"ra"})
+        self.assertEqual(found.plan.unplanned, ("必保任务 rb 做不了：搜索方向 rb 引用了不存在的 rb",))
+        self.assertEqual(solve(given, required=[{"direction": "ra"}, {"direction": "没有"}], separate=True).status, "INVALID_INPUT")
+
+    def test_a_promised_effect_on_the_broken_side_stays_owed(self):
+        """受损的是约定作用：其余照常，这一项一直记为还缺。"""
+        given = self.given(("整", "L2", ["ra"], None), ("袖", "L2", ["rb"], None))
+        desk = Desk(self.works, given, required=[{"direction": "ra", "operator": "Vary"}], wanted=[{"relation": "ra", "effect": "e1"}, {"relation": "rb", "effect": "e1"}])
+        self.assertEqual([(item.relation, item.short) for item in desk.follow().due], [("ra", 0), ("rb", 1)])
 
     def test_unsupported_types_reach_delivery_the_same_way(self):
         given = review_rules()

@@ -11,7 +11,8 @@ from fractions import Fraction
 from cie.matrix import Unsupported, check_effect, frozen, normalize
 from cie.questions import Answers
 from cie.state import owing
-from cie.tasks import aims, discover, propose, rebound, reserve, satisfies
+from cie.spread import enough
+from cie.tasks import aims, axes, discover, named, propose, rebound, reserve, satisfies
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
 from contracts.search import (
@@ -23,6 +24,8 @@ from contracts.search import (
 FIRST = "exhaustive/1+sha256-rank/1"
 ALGORITHM = "spread/1+even/1+exhaustive/1+sha256-rank/1"
 MOST_CANDIDATES = 16
+# 没轮到的两两搭配最多逐条列出几条。
+MOST_TOLD = 30
 
 
 def by_row(task: TaskSpec) -> tuple[str, str, str]:
@@ -42,7 +45,10 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
         judgments = parse(tuple[Judgment, ...], judgments, "判断")
         rules = frozen(matrix, spec.matrix_ref)
         wanted, ref = _check(spec, rules, state), digest(spec)
-        spec, answers = replace(spec, required=_named(spec, rules)), Answers(spec.lead, judgments)
+        lost = _harmed(spec, rules)
+        if lost and not spec.separate:
+            raise rules.aside.error("；".join((*lost.values(), APART[spec.separate])), *(f"搜索方向 {_place(item)}" for item in lost))
+        spec, answers = replace(spec, required=_named(tuple(item for item in spec.required if item not in lost), rules)), Answers(spec.lead, judgments)
         if spec.round > 1:
             return _extend(
                 spec, rules, wanted, parse(SearchState, state), resources, answers, parse(tuple[Lock, ...], locks, "锁定"),
@@ -59,6 +65,11 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
     candidates = propose(spec, rules, answers, order)
     if answers.needs:
         return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+    if spec.separate and (odd := _hopeless(spec, rules, candidates)):
+        # 点名的状态不能同时成立，也是做不了。准许分开交的，其余先做。
+        lost |= odd
+        spec = replace(spec, required=tuple(item for item in spec.required if item not in odd))
+        candidates = propose(spec, rules, answers, order)
     # 开放发现先占住原有的机会、份数和资源，其余任务在剩下的里面选。
     given = {**resources, "机会": spec.opportunities, "方案份数": spec.max_outputs}
     for opens in (opens, ()) if spec.discovery_spare else (opens,):
@@ -76,6 +87,8 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
             reasons.append(f"其中已为开放发现预留 {len(opens)} 次")
         reasons += [f"{item.direction} 的 {item.operator}：{item.reason}" for item in candidates.excluded]
         reasons += [f"已隔离：{item.reason}" for item in rules.isolated]
+        if odd := _hopeless(spec, rules, candidates):
+            reasons += [*odd.values(), APART[spec.separate]]
         if candidates.truncated:
             reasons.append(f"另有 {candidates.truncated} 行备选超出上限未比较，只能说明所列备选内无解")
         return PlanResult("GAP", used=answers.used, reasons=tuple(reasons))
@@ -96,8 +109,49 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
         excluded=candidates.excluded, unresolved_limits=tuple(unresolved),
         truncated=candidates.truncated, resources=resources, mode=spec.mode, wanted=wanted,
         held=tuple(f"{row.batch}/{row.opportunity}" for row in rows if spare and row.task_id == spare.id),
-        isolated=rules.isolated, amounts=_amounts(rules, candidates, chosen, room, left, len(rows), spec),
+        isolated=rules.isolated, unplanned=tuple(lost.values()), amounts=_amounts(rules, candidates, chosen, room, left, len(rows), spec),
     ), used=answers.used)
+
+
+# 必保的一项做不了，又不能先做其余的，为什么整份先停。
+APART = {
+    None: "委托没有写明各项能不能分开交，先整份停下。能分开交的，请在委托写 separate 为 true，其余各项就先做，这一项仍记为必保缺口",
+    False: "委托写明各项须一起成立，所以整份先停", True: ""}
+
+
+def _place(item: RequiredTask) -> str:
+    return f"{item.direction} 的 {item.operator}" if item.operator else item.direction
+
+
+def _harmed(spec, rules) -> dict[RequiredTask, str]:
+    """必保任务里落在已隔离部分上的，和隔离的真实原因。引用了从来就没有的方向，是委托写错了，不算受损。"""
+    known, found = {direction.id: {use.op for use in direction.operators} for direction in rules.directions}, {}
+    for item in spec.required:
+        told = f"必保任务 {_place(item)} 做不了："
+        if reason := rules.aside.directions.get(item.direction):
+            found[item] = told + reason
+        elif item.direction not in known:
+            raise ContractError(f"必保任务引用了不存在的方向 {item.direction}")
+        elif item.operator not in known[item.direction] and (reason := rules.aside.operators.get((item.direction, item.operator))):
+            found[item] = told + reason
+        elif gone := [c for c in item.states if (c.dimension, c.state) not in rules.states]:
+            parts = [rules.aside.parts.get(f"状态 {c.dimension}={c.state}") for c in gone]
+            if not all(parts):
+                raise ContractError(f"必保任务 {_place(item)} 点名了不存在的状态 {'、'.join(f'{c.dimension}={c.state}' for c in gone)}")
+            found[item] = told + "；".join(parts)
+    return found
+
+
+def _hopeless(spec, rules, candidates) -> dict[RequiredTask, str]:
+    """没有任何一行能算数的必保任务，和为什么做不成。机会或备选不够的不算。"""
+    found = {}
+    for item in spec.required:
+        if any(satisfies(task, item) for task in candidates.tasks):
+            continue
+        why = rules.rules.broken([(c.dimension, c.state) for c in item.states]) if item.states else None
+        told = [row.reason for row in candidates.excluded if row.direction == item.direction and item.operator in (None, row.operator)]
+        found[item] = f"必保任务 {_place(item)} 做不了：{why or '；'.join(dict.fromkeys(told)) or '矩阵里没有一项操作符合它点名的内容'}"
+    return found
 
 
 def _amounts(rules, candidates, chosen, room, left, arranged: int, spec) -> Amounts:
@@ -109,34 +163,38 @@ def _amounts(rules, candidates, chosen, room, left, arranged: int, spec) -> Amou
         for state in rules.variables[name].states:
             if (name, state) in tried:
                 continue
-            blocked = [
-                [label for label, available, amount in limits if sum(map(amount, chosen)) + amount(task) > available]
-                for task in candidates.carriers.get((name, state), ())]
-            if not blocked:
-                why = rules.rules.broken([(name, state)]) or "没有能和它同时成立、又可以派发的组合"
-            elif short := min(blocked, key=len):
-                why = f"{'、'.join(short)}已经用完"
+            inside = [task for task in candidates.tasks if Chosen(name, state) in task.states]
+            blocked = [[label for label, available, amount in limits if sum(map(amount, chosen)) + amount(task) > available] for task in inside]
+            if (name, state) not in candidates.carriers:
+                seen[name, state] = "infeasible", rules.rules.broken([(name, state)]) or "没有能和它同时成立、又可以派发的组合"
+            elif not inside:
+                seen[name, state] = "unsampled", f"备选最多 {spec.max_candidates} 行，没有抽到"
+            elif short := min(blocked, key=lambda short: (bool(set(short) - {"机会", "方案份数"}), len(short))):
+                scarce = [label for label in short if label not in ("机会", "方案份数")]
+                seen[name, state] = "resources" if scarce else "chances", f"{'、'.join(short)}已经用完"
             else:
-                why = f"备选最多 {spec.max_candidates} 行，没有纳入"
-            seen[name, state] = why
+                seen[name, state] = "chances", "进了备选，按优先级和均衡比较后没有轮到"
+    pairs = {pair for pair in candidates.pairs if {name for name, _ in pair} <= set(varied)}
+    met = {pair for task in chosen for pair in itertools.combinations(sorted((item.dimension, item.state) for item in task.states), 2)} & pairs
     return Amounts(
         len(varied), sum(name in varied for name, _ in candidates.carriers), candidates.combinations, candidates.counted, spec.opportunities, arranged,
-        tuple(Untried(*item, why) for item, why in seen.items()))
+        tuple(Untried(*item, *why) for item, why in seen.items()), len(pairs), len(met),
+        tuple(f"{a}={one} 与 {b}={two}" for (a, one), (b, two) in sorted(pairs - met)[:MOST_TOLD]))
 
 
-def wished(matrix, required: int = 0) -> tuple[int, str] | None:
-    """按状态数估算要几次机会，和怎样算出来的：各项操作里状态最多的那个变量有几个状态，相加，再给开放发现留一次。
+def wished(matrix, required=(), discovery: int = 1, seed: int = 0, most: int = MOST_CANDIDATES) -> tuple[int, str] | None:
+    """要几次机会，和怎样算出来的：各项操作用真正的选行办法试排，到做得成的状态都轮到为止，相加，再加开放发现的预留。
 
-    必保任务更多时按必保任务算。矩阵有问题的返回空，由规划去说明。
+    互斥和前置条件都已算在内。必保任务更多时按必保任务算。没轮到的两两搭配不为它加次数。矩阵有问题的返回空，由规划去说明。
     """
     try:
         rules = normalize(parse(Matrix, matrix))
+        known = _named(tuple(item for item in required if all((c.dimension, c.state) in rules.states for c in item.states)), rules)
     except (ContractError, Unsupported):
         return None
-    settled = {name for name, _ in rules.rules.settled}
-    rows = sum(max((len(rules.variables[name].states) for name in use.varies if name not in settled), default=1) for item in rules.directions for use in item.operators)
-    told = f"各项操作的状态数合计 {rows}" if rows >= required else f"必保任务 {required} 项"
-    return max(rows, required) + 1, f"{told}，加开放发现 1 次"
+    rows = sum(enough(axes(rules, use), rules.rules, seed, named(known, item, use), most) for item in rules.directions for use in item.operators)
+    told = f"各项操作试排到做得成的状态都轮到，合计 {rows} 次" if rows >= len(required) else f"必保任务 {len(required)} 项"
+    return max(rows, len(required)) + discovery, told + (f"，加开放发现 {discovery} 次" if discovery else "")
 
 
 def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
@@ -184,11 +242,11 @@ def _continued(spec, wanted, rows, tasks, resources, carried, **found) -> TaskPl
         "tasks": tuple({task.id: task for task in tasks}.values()), "resources": resources, "wanted": wanted, "carried": carried})
 
 
-def _named(spec, rules) -> tuple[RequiredTask, ...]:
+def _named(required, rules) -> tuple[RequiredTask, ...]:
     """必保任务点名的状态换成规范名。本次已经定下的本来就成立，不用再点。"""
     return tuple(
         replace(item, states=tuple(Chosen(*state) for state in rules.held(item.states) if state not in rules.rules.settled)) if item.states else item
-        for item in spec.required)
+        for item in required)
 
 
 def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, beside) -> PlanResult:
@@ -304,20 +362,15 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
         raise ContractError("机会数和最多方案份数至少为 1")
     if not 1 <= spec.max_candidates <= MOST_CANDIDATES:
         raise ContractError(f"备选行数上限应在 1 到 {MOST_CANDIDATES} 之间")
-    known = {direction.id: {use.op for use in direction.operators} for direction in rules.directions}
-    for item in spec.required:
-        # 落在被隔离的部分上，写隔离的真实原因。
-        if reason := rules.aside.directions.get(item.direction):
-            raise rules.aside.error(f"必保任务 {item.direction} 做不了：{reason}", f"搜索方向 {item.direction}")
-        if item.direction not in known:
-            raise ContractError(f"必保任务引用了不存在的方向 {item.direction}")
-        if item.operator not in known[item.direction] and (reason := rules.aside.operators.get((item.direction, item.operator))):
-            raise rules.aside.error(f"必保任务 {item.direction} {item.operator} 做不了：{reason}", f"搜索方向 {item.direction} 的 {item.operator}")
     for item in spec.fixed:
         if set(item.locks) - set(rules.defaults):
             raise ContractError(f"固定项 {item.id} 锁定了不存在的共同默认")
     found = []
     for item in spec.wanted:
+        if item.relation in rules.aside.relations:
+            # 要用的关系已隔离：其余照常，这一项一直记为还缺。
+            found.append(item)
+            continue
         if item.relation not in rules.names:
             raise ContractError(f"wanted {_missing(rules, item.relation)}")
         if not item.count:
@@ -347,6 +400,15 @@ def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
 def isolated(matrix) -> tuple[Isolated, ...]:
     """矩阵里这次用不了、已经隔离的各处和原因。还没有计划时也能问。"""
     return normalize(parse(Matrix, matrix)).isolated
+
+
+def met(matrix, required, tasks) -> tuple[bool, ...]:
+    """各项必保任务，在这些任务里有没有各占一项算数的。点名的状态已经用不了的，就是没有。"""
+    rules, required = normalize(parse(Matrix, matrix)), parse(tuple[RequiredTask, ...], required, "必保任务")
+    able = [i for i, item in enumerate(required) if all((c.dimension, c.state) in rules.states for c in item.states)]
+    named = _named(tuple(required[i] for i in able), rules)
+    found = {able[n] for n in reserve(tasks, named).values()}
+    return tuple(i in found for i in range(len(required)))
 
 
 def brief(matrix, task: TaskSpec) -> tuple[str, ...]:

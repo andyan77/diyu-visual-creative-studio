@@ -17,10 +17,8 @@ from contracts.search import (
     Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Material, Matrix, OperatorUse, Prepared,
     Relation, RequiredTask, Requirement, SharedDefault, State, View,
 )
-from studio.intake import freeze
+from studio.intake import AMPLE, freeze
 
-# 试排只看排不排得下、断不断链，资源按足量给，不派发也不占额度。
-AMPLE = 10**6
 
 
 @dataclass(frozen=True)

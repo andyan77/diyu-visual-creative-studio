@@ -580,13 +580,18 @@ class Studio:
         """各类作用要几个、现在交得出哪几个、还缺几个。"""
         texts = {(item.id, effect.id): effect.text for item in matrix.relations for effect in item.effects}
         return [
-            {"relation": item.relation, "effect": item.effect, "text": texts[item.relation, item.effect], "count": item.count,
+            {"relation": item.relation, "effect": item.effect, "text": texts.get((item.relation, item.effect), item.effect), "count": item.count,
              "have": list(item.candidates), "short": item.short} for item in due]
 
-    def _account(self, matrix: Matrix, found) -> dict:
-        """due 是委托约定的，promised 是这次接续答应补的，complete 是答应的都做到了没有。都由 CIE 一处算出，各入口只照写。"""
+    def _account(self, run_id: str, matrix: Matrix, plan: TaskPlan, found) -> dict:
+        """两个独立的判断，各入口只照写：complete 是这次派出去的收齐了没有，由 CIE 算出，含义不变。fulfilled 是用户约定要的交得出来没有。
+
+        due 是委托约定的，promised 是这次接续答应补的。
+        """
         due, promised = self._owing(matrix, found.due), self._owing(matrix, found.promised)
-        return {"complete": found.complete, **({"due": due} if due else {}), **({"promised": promised} if promised else {})}
+        account = {"complete": found.complete, **({"due": due} if due else {}), **({"promised": promised} if promised else {})}
+        given = self.harness.recorded(run_id, "input").get("commission")
+        return {**account, **review.fulfilled(given and parse(Commission, given), matrix, plan, found, account)}
 
     def _frozen(self, run_id: str) -> SearchSpec | None:
         """已登记的运行沿用当时冻结的规范，以后改了缺省值也能用原来的输入续跑。输入是否相同由 open_run 核对。"""
@@ -638,9 +643,9 @@ class Studio:
         """计划没有封存：缺判断、放不下，或锁定待复核。接续的连同现在还缺什么一起说明。"""
         told = {}
         if carried:
-            _, matrix, *_ = self._saved(run_id)
+            _, matrix, plan, _ = self._saved(run_id)
             seen, view = self._look(run_id)[0], accepted(self.harness.query(run_id))
-            told = {**self._account(matrix, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
+            told = {**self._account(run_id, matrix, plan, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
                     "project_images": view["project_images"], **({"locks": held} if (held := self.locks(run_id, seen)) else {}), "refused": refused}
         reasons = [
             f"已锁定的“{lock.text}”（{lock.candidate} 的 {lock.relation}）待复核：{lock.recheck}。先不规划也不派发，请重新锁定或解除，再执行 resume"
@@ -832,7 +837,7 @@ class Studio:
             "coverage": dump(found.coverage), "cells": dump(found.cells), "convergence": dump(found.convergence),
             "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"],
         }
-        account, locks = self._account(matrix, found), self.locks(run_id, seen)
+        account, locks = self._account(run_id, matrix, plan, found), self.locks(run_id, seen)
         report = {
             "status": result.status, "run_id": run_id, **account, **({"locks": locks} if locks else {}),
             "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
@@ -1530,10 +1535,10 @@ class Studio:
         report = {"status": "OK", "run_id": run_id, **({"rehearsal": True} if self.rehearsal(run_id) else {}), "complete": False, "plan": None}
         if self.harness.recorded(run_id, "plan") or "continuation" in inputs:
             # 不看图、又没有约定要补什么的，完成与否只看有没有收齐，不必认特征，也不存候选。
-            spec, matrix, *_ = self._saved(run_id)
+            spec, matrix, plan, _ = self._saved(run_id)
             keep = bool(matrix.views or spec.wanted or "continuation" in inputs)
             seen = self._look(run_id)[0] if keep else ObserveResult("OK")
-            account = self._account(matrix, self._followed(run_id, seen, keep))
+            account = self._account(run_id, matrix, plan, self._followed(run_id, seen, keep))
         view = accepted(self.harness.query(run_id))
         positions = self._told(run_id, view["positions"])
         if "plan/plan" in view["records"]:

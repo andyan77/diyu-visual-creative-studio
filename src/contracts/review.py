@@ -457,6 +457,8 @@ class SearchState:
     promised: tuple[Want, ...] = ()
     unplanned: tuple[str, ...] = ()
     doubts: dict[str, Doubt] = field(default_factory=dict)
+    # 首次规划时就因资料受损做不了的必保任务。只影响约定有没有交齐，不影响这次运行做没做完。
+    lost: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

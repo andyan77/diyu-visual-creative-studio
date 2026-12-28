@@ -84,13 +84,19 @@ class ObserveTest(unittest.TestCase):
             "须声明作用类": lambda r: r["relations"][0].pop("effects"),
             "应写作 L1": lambda r: r["delivery_directions"][0].update(level="二级"),
             "应比上级": lambda r: r["delivery_directions"][0].update(parent="看rb"),
-            "引用了不存在的": lambda r: r["delivery_directions"][0].update(parent="没有"),
+            # 上级不存在的只隔离它自己。一个交付方向也不剩，才整份不收。
+            "引用了不存在的": lambda r: r.update(delivery_directions=[{**r["delivery_directions"][0], "parent": "没有"}]),
         }
         for reason, change in cases.items():
             with self.subTest(reason):
                 rules = review_rules()
                 change(rules)
                 self.assertIn(reason, plan(spec(rules), rules, {}, {"calls": 9}).reasons[0])
+        rules = review_rules()
+        rules["delivery_directions"][0].update(parent="没有")
+        found = plan(spec(rules), rules, {}, {"calls": 9})
+        self.assertEqual(found.status, "OK", found.reasons)
+        self.assertEqual([(item.part, "引用了不存在的 没有" in item.reason) for item in found.plan.isolated], [("交付方向 看ra", True)])
 
 
 class AppraisalTest(unittest.TestCase):

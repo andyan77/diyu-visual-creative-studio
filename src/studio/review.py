@@ -259,6 +259,48 @@ def reassigned(item: dict) -> str:
     return line
 
 
+NOTHING_AGREED, UNKNOWN_AGREED = "没有约定", "未知"
+
+
+def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
+    """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
+
+    约定只有两种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案。两种都没有就是没有约定，不写成已交齐。
+    found 是现在的搜索状态。lacking 逐条写明缺什么、为什么、怎样补。
+    """
+    if commission is None:
+        return {"fulfilled": UNKNOWN_AGREED, "lacking": [{"what": "没有留下当时的委托，说不清约定了什么"}]}
+    state, done, lacking = found.state, account["complete"], []
+    whole = {place.task_id for place in state.progress.values()} - {place.task_id for place in state.progress.values() if place.state != "returned"}
+    for item, ok in zip(commission.required, cie.met(matrix, commission.required, [task for name, task in state.tasks.items() if name in whole])):
+        if ok:
+            continue
+        name = item.direction + (f" 的 {item.operator}" if item.operator else "") + "".join(f"，{c.dimension}={c.state}" for c in item.states)
+        lost = next((line for line in plan.unplanned if line.startswith(f"必保任务 {item.direction}" + (f" 的 {item.operator}" if item.operator else "") + " 做不了")), None)
+        lacking.append({
+            "kind": "required", "what": f"必保任务 {name}", "short": 1, "why": lost or ("还没有完整方案" if not done else "这次没有它的方案"),
+            "next": "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "执行 resume 接着做" if not done else "另开运行补它"})
+    gone = {item.part.removeprefix("关系 "): item.reason for item in plan.isolated}
+    known, seen = {item.id for item in cie.usable(matrix).relations}, set()
+    for item in (*account.get("due", ()), *account.get("promised", ())):
+        key = item["relation"], item["effect"]
+        if not item["short"] or key in seen:
+            continue
+        seen.add(key)
+        usable = item["relation"] in known
+        lacking.append({
+            "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
+            "why": f"现在合格的有 {len(item['have'])} 个" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
+            "next": f"用 extend --fill {item['relation']}={item['effect']} 补，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
+    if state.unplanned:
+        lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
+    if not (commission.required or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
+        return {"fulfilled": NOTHING_AGREED}
+    if not done and not lacking:
+        lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
+    return {"fulfilled": bool(done) and not lacking, **({"lacking": lacking} if lacking else {})}
+
+
 def unlisted(commission) -> list[str]:
     """生效委托里的要求有没有列全，由人说了算。没有确认过，或确认只是演练的，写明。没有安排的要求也写明原因。"""
     found = commission.prepared

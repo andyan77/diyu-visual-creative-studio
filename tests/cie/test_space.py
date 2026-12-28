@@ -14,7 +14,7 @@ from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose
 from contracts.codec import digest, dump, parse
-from contracts.search import Matrix, TaskPlan
+from contracts.search import Matrix, RequiredTask, TaskPlan
 
 
 def variables(count, states, mark=""):
@@ -165,7 +165,7 @@ class RequiredTest(unittest.TestCase):
 
     def test_naming_what_does_not_exist_says_so(self):
         given = rules({"甲": variables(2, 2), "乙": variables(1, 2, "b")})
-        for asked, told in ((must("甲", 变量0="没有"), "不存在或已隔离的状态 变量0=没有"), (must("甲", b变量0="b值00"), "必保任务 甲 b变量0=b值00 没有可用备选")):
+        for asked, told in ((must("甲", 变量0="没有"), "点名了不存在的状态 变量0=没有"), (must("甲", b变量0="b值00"), "必保任务 甲 b变量0=b值00 没有可用备选")):
             found = solve(given, 2, required=[asked])
             self.assertIn(told, found.reasons[0])
             self.assertIsNone(found.plan)
@@ -255,8 +255,67 @@ class AmountsTest(unittest.TestCase):
     def test_estimate_follows_states_not_combinations(self):
         given = rules({"甲": variables(3, 4), "乙": {"b": ["一", "二"]}, "丙": {}})
         self.assertEqual(wished(given)[0], 4 + 2 + 1 + 1)
-        self.assertEqual(wished(given, required=12)[0], 13)
+        self.assertEqual(wished(given, (RequiredTask("丙"),) * 12, 0)[0], 12)
         self.assertIsNone(wished({**given, "search_directions": []}))
+
+
+class EnoughTest(unittest.TestCase):
+    """自动定几次机会：按做得成的状态试排，不按状态个数粗估。"""
+
+    pairs = ("AW", "AX", "AY", "BZ", "CZ", "DZ")
+
+    def four_by_four(self):
+        """两个变量各四个状态，十六种组合里只有六种做得成。"""
+        return rules({"甲": {"前": list("ABCD"), "后": list("WXYZ")}}, conflicts=[
+            {"states": [pick("前", a), pick("后", b)], "reason": "合不到一起"} for a in "ABCD" for b in "WXYZ" if a + b not in self.pairs])
+
+    def test_eight_states_in_six_workable_pairs_need_six(self):
+        given = self.four_by_four()
+        self.assertEqual(wished(given, (), 0)[0], 6)
+        for chances in (6, 5, 4):
+            with self.subTest(chances):
+                best = max(len(set("".join(some))) for some in itertools.combinations(self.pairs, chances))
+                self.assertEqual(best, {6: 8, 5: 7, 4: 6}[chances], "独立穷举")
+                found = solve(given, chances)
+                self.assertEqual((len(rows(found)), covered(found)[0]), (chances, best))
+                left = found.plan.amounts.untried
+                self.assertEqual((len(left), {item.kind for item in left}), (8 - best, {"chances"} if best < 8 else set()))
+
+    def test_no_more_chances_when_the_rest_cannot_be_done(self):
+        given = rules({"甲": {"a": ["一", "二", "三"]}}, conflicts=[{"states": [pick("a", "三")], "reason": "本次不许"}])
+        self.assertEqual(wished(given, (), 0)[0], 3)
+        (left,) = solve(given, 6).plan.amounts.untried
+        self.assertEqual((left.state, left.kind, "本次不许" in left.reason), ("三", "infeasible", True))
+
+    def test_each_reason_a_state_was_missed_is_counted_apart(self):
+        """四类各造一例，数目与独立清点一致。"""
+        def kinds(result):
+            told = result.plan.amounts.untried
+            every = {(name, state["id"]) for item in result_rules["dimensions"] for name, state in ((item["id"], state) for state in item.get("states", ()))}
+            self.assertEqual({(item.dimension, item.state) for item in told}, every - {pair for row in picked(result) for pair in row})
+            return Counter(item.kind for item in told)
+        result_rules = rules({"甲": {"a": [f"{i:02}" for i in range(20)]}}, conflicts=[{"states": [pick("a", "19")], "reason": "本次不许"}])
+        self.assertEqual(kinds(solve(result_rules, 4)), {"infeasible": 1, "unsampled": 19 - 12, "chances": 12 - 4})
+        result_rules = rules({"甲": {"a": ["一", "二", "三"]}})
+        result_rules["search_directions"][0]["operators"][0]["cost"] = {"打样": 1}
+        self.assertEqual(kinds(plan(spec(result_rules, opportunities=3), result_rules, {}, {"calls": 9, "打样": 2})), {"resources": 1})
+
+    def test_three_things_that_must_meet_are_asked_for_by_name(self):
+        """两两搭配满分也会漏掉点名的三项组合。写成必保后每组都排到，两两搭配不下降。"""
+        missed = 0
+        for turn in range(20):
+            space = variables(3, 3, f"组{turn}")
+            asked = {name: states[1] for name, states in space.items()}
+            wanted = tuple(sorted(asked.items()))
+            plain, named = solve(rules({"甲": space}), 9), solve(rules({"甲": space}), 9, required=[must("甲", **asked)])
+            missed += wanted not in picked(plain)
+            self.assertIn(wanted, picked(named))
+            self.assertEqual((covered(plain), covered(named)), ((9, 27), (9, 27)))
+        self.assertGreater(missed, 0)
+
+    def test_pairs_left_out_are_told(self):
+        told = solve(rules({"甲": variables(2, 3)}), 4).plan.amounts
+        self.assertEqual((told.pairs, told.paired, len(told.unpaired)), (9, 4, 5))
 
 
 class WordsTest(unittest.TestCase):
@@ -284,7 +343,9 @@ class WordsTest(unittest.TestCase):
     def test_inverting_reads_differently_from_varying(self):
         vary_, invert = self.given(), self.given(op="Invert")
         one, two = brief(vary_, self.task(vary_)), brief(invert, self.task(invert))
-        self.assertEqual([(a, b) for a, b in zip(one, two) if a != b], [("操作：变化", "操作：反转")])
+        self.assertEqual([(a, b) for a, b in zip(one, two) if a != b], [
+            ("操作：变化", "操作：反转"),
+            ("这种操作要做到：改变取值、程度或配置，主次和因果的方向不变", "这种操作要做到：把原来的主次、因果假设或方向对调过来，只换程度不算")])
         self.assertNotEqual(self.task(vary_).id, self.task(invert).id)
         moved = self.given()
         moved["search_directions"][0]["operators"][0]["start"] = "完全放开"

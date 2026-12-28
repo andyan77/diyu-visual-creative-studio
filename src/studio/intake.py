@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import cie
@@ -16,16 +17,46 @@ MOST_OPPORTUNITIES = 16
 MAX_CANDIDATES = 12
 # 反馈改派最多等多久。够一个人看完图再决定，又不至于忘了确认就拖过一天。
 WAIT_S = 4 * 3600
+# 试排只看排不排得下，资源按足量给，不派发也不占额度。
+AMPLE = 10**6
 
 
 def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
     def default(value, fallback):
         return fallback if value is None else value
 
-    opportunities, estimate = _chances(commission, matrix)
-    # 自动估算机会的，份数按每行最大份数留够，免得一行要几份时把机会挤掉。
-    each = max((use.outputs for item in matrix.search_directions for use in item.operators), default=1) if estimate else 1
-    max_outputs = default(commission.max_outputs, opportunities * max(each, 1))
+    # 自动定次数的，份数按每行最大份数留够，免得一行要几份时把机会挤掉。
+    each = max((use.outputs for item in matrix.search_directions for use in item.operators), default=1)
+
+    def fixed(opportunities: int, estimate: str | None = None) -> SearchSpec:
+        return _spec(commission, matrix, default, opportunities, estimate, default(commission.max_outputs, opportunities * max(each if estimate else 1, 1)))
+    if commission.opportunity_limit is None:
+        return fixed(default(commission.opportunities, OPPORTUNITIES))
+    if commission.opportunities is not None:
+        raise ContractError("机会上限（opportunity_limit）和确定的机会数（opportunities）只能写一个")
+    if not commission.opportunity_limit:
+        raise ContractError("机会上限至少为 1")
+    most = min(commission.opportunity_limit, MOST_OPPORTUNITIES)
+    found = cie.wished(matrix, commission.required, default(commission.discovery, 1), commission.seed)
+    if not found:
+        return fixed(min(OPPORTUNITIES, most))
+    amount = start = min(max(found[0], OPPORTUNITIES), most)
+    # 各项操作放在一起再试排一次：还有做得成的状态没轮到，就加一次。
+    while amount < most and _left(replace(fixed(amount, "试排"), max_outputs=amount * max(each, 1)), matrix):
+        amount += 1
+    return fixed(amount, (
+        f"{found[1]}{f'，合在一起试排再加 {amount - start} 次' if amount > start else ''}。最少 {OPPORTUNITIES} 次，"
+        f"委托的上限 {commission.opportunity_limit} 次，规划一次最多 {MOST_OPPORTUNITIES} 次，定为 {amount} 次"))
+
+
+def _left(spec: SearchSpec, matrix: Matrix) -> bool:
+    """资源给足时按这些机会试排，还有没有做得成的状态没轮到。缺判断、排不出的，由规划去说明。"""
+    costs = {name for item in matrix.search_directions for use in item.operators for name in use.cost}
+    result = cie.plan(spec, matrix, None, dict.fromkeys({"calls", "images", *costs}, AMPLE))
+    return bool(result.plan) and any(item.kind != "infeasible" for item in result.plan.amounts.untried)
+
+
+def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, estimate: str | None, max_outputs: int) -> SearchSpec:
     return SearchSpec(
         schema="search-spec/1",
         commission_ref=digest(commission),
@@ -49,21 +80,8 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         wanted=commission.wanted,
         wait_s=commission.wait_s if commission.mode == "PREPLAN" else default(commission.wait_s, WAIT_S),
         estimate=estimate,
+        separate=commission.separate,
     )
-
-
-def _chances(commission: Commission, matrix: Matrix) -> tuple[int, str | None]:
-    """几次机会，和怎样估算的。写明的照办，写了机会上限的按状态数估算，都没有就是 4 次。状态变多不会自动多花钱。"""
-    limit = commission.opportunity_limit
-    if commission.opportunities is not None or limit is None:
-        return OPPORTUNITIES if commission.opportunities is None else commission.opportunities, None
-    if not limit:
-        raise ContractError("机会上限至少为 1")
-    found = cie.wished(matrix, len(commission.required))
-    if not found:
-        return min(OPPORTUNITIES, limit), None
-    amount = min(max(found[0], OPPORTUNITIES), limit, MOST_OPPORTUNITIES)
-    return amount, f"{found[1]}，共 {found[0]} 次。最少 {OPPORTUNITIES} 次，委托的上限 {limit} 次，规划一次最多 {MOST_OPPORTUNITIES} 次，定为 {amount} 次"
 
 
 def attach(commission: dict, folder: Path) -> tuple[dict, dict[str, Path]]:

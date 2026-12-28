@@ -65,9 +65,10 @@ class Want:
 
 @dataclass(frozen=True)
 class Requirement:
-    """从委托文字里列出的一条要求和它的去向：成为固定条件（fixed 是编号）、必保任务、开放项，或写明这次为什么不安排。
+    """从委托文字里列出的一条要求和它的去向：成为固定条件（fixed 是编号）、必保任务、约定作用、开放项，或写明这次为什么不安排。
 
     quote 是委托里的原话。alone 表示两次互不相见的列举里只有一次列出它。
+    required 管哪些任务必须派出去，派发前核。wanted 管成果里哪类作用至少要几个合格的，成果判过之后核。
     """
 
     id: str
@@ -76,6 +77,7 @@ class Requirement:
     alone: bool = False
     fixed: str | None = None
     required: tuple[RequiredTask, ...] = ()
+    wanted: tuple[Want, ...] = ()
     open: str | None = None
     why: str | None = None
 
@@ -91,11 +93,15 @@ class Confirmed:
 
 @dataclass(frozen=True)
 class Prepared:
-    """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。"""
+    """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。
+
+    separate 是委托里说各项能不能分开交的那句原话，委托没有说就为空。
+    """
 
     commission_ref: str
     requirements: tuple[Requirement, ...]
     confirmed: Confirmed | None = None
+    separate: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,7 +109,8 @@ class Commission:
     """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。
 
     反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
-    opportunity_limit 是机会上限：没有写明 opportunities 时，按状态数估算机会，不超过它。
+    opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
+    separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
     """
 
     schema: Literal["commission/1"]
@@ -128,6 +135,7 @@ class Commission:
     wanted: tuple[Want, ...] = added(())
     wait_s: int | None = added(None)
     opportunity_limit: int | None = added(None)
+    separate: bool | None = added(None)
     prepared: Prepared | None = added(None)
 
 
@@ -223,8 +231,9 @@ class SearchSpec:
     resumed: tuple[Resumed, ...] = added(())
     tried: tuple[str, ...] = added(())
     past: tuple[FixedItem, ...] = added(())
-    # 机会是按状态数估算的，写明怎样算出来。
+    # 机会是试排定下的，写明怎样算出来。
     estimate: str | None = added(None)
+    separate: bool | None = added(None)
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
@@ -498,16 +507,23 @@ class Isolated:
 
 @dataclass(frozen=True)
 class Untried:
-    """有效但这次没有轮到的状态，和被什么挡住。"""
+    """这次没有轮到的状态，和被什么挡住。
+
+    kind：infeasible 不可行，unsampled 备选里没有抽到，chances 进了备选但机会或份数不够，resources 资源不够。
+    """
 
     dimension: str
     state: str
+    kind: Literal["infeasible", "unsampled", "chances", "resources"]
     reason: str
 
 
 @dataclass(frozen=True)
 class Amounts:
-    """探索空间有多大，这次安排了多少。counted 为假时组合太多，没有逐一核，combinations 是上界。"""
+    """探索空间有多大，这次安排了多少。counted 为假时组合太多，没有逐一核，combinations 是上界。
+
+    pairs 是做得成的两两搭配数，paired 是这次轮到的。unpaired 列出没轮到的，太多时只列前面一些。
+    """
 
     variables: int
     states: int
@@ -516,6 +532,9 @@ class Amounts:
     opportunities: int
     arranged: int
     untried: tuple[Untried, ...] = ()
+    pairs: int = 0
+    paired: int = 0
+    unpaired: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -523,7 +542,8 @@ class TaskPlan:
     """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。
 
     locks 是封存时有效的锁定，新任务都带着它们。promised 是获准补的缺项各要做到几个合格的，按封存时已有的加上要补的算。
-    unplanned 是答应了、还没有排进计划的，只出现在接续封存计划之前。
+    unplanned 是答应了、还没有排进计划的。接续封存计划之前，执行 resume 会把它们排进去。
+    首次规划里的，是因资料受损做不了、委托又准许其余先做的必保任务，写明原因，再执行 resume 也补不回来。
     """
 
     schema: Literal["task-plan/1"]
