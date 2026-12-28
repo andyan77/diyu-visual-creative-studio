@@ -167,6 +167,16 @@ class CheckedTest(PackingCase):
         self.assertEqual((done["status"], done["files"]), ("GAP", {}))
         self.assertIn("引文与资料原文不一致", str(done["reasons"]))
 
+    def test_only_the_columns_that_change_come_back(self):
+        """改一处不必整张重抄：写照旧的栏沿用上一次的。上一次就错在那一栏的，照旧也过不了。"""
+        wrong = self.changed("usage", lambda found: found["entries"].pop(2))
+        fixed = {name: "照旧" for name in self.good["usage"]} | {"entries": self.good["usage"]["entries"]}
+        Scribe.script["usage"] = [wrong, fixed]
+        self.assertEqual(self.made()["files"]["usage"]["table"]["variables"][0]["id"], "opening")
+        Scribe.script["usage"] = [wrong, dict.fromkeys(self.good["usage"], "照旧。")]
+        done = self.adapt(run_id="a2")
+        self.assertIn("条目 K3 没有交代这次怎么用", str(done["reasons"]))
+
     def test_twice_wrong_goes_to_a_person_and_writes_nothing(self):
         Scribe.script["usage"] = [self.changed("usage", lambda found: found["entries"].pop(2))]
         studio = self.studio()
@@ -209,7 +219,7 @@ class SpaceTest(PackingCase):
         def narrow(found):
             found["variables"][2]["states"].pop()
             found["conditions"] = []
-        better = {**self.good["usage"], "answers": [
+        better = {**dict.fromkeys(self.good["usage"], "照旧"), **{name: self.good["usage"][name] for name in ("variables", "conditions")}, "answers": [
             {"doubt": "D1", "changed": True, "why": "补了按时间排"}, {"doubt": "D2", "changed": True, "why": "写进了条件"}, {"doubt": "D3", "changed": False, "why": "只作判断标准"}]}
         Scribe.script |= {"usage": [self.changed("usage", narrow), better], "space": [{"doubts": self.doubts}], "again": [{"left": [{"doubt": "D3", "why": "判断标准也要写全"}]}]}
         done = self.made()

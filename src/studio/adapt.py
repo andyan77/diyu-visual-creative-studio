@@ -25,7 +25,10 @@ from studio.review import UNCONFIRMED
 from studio.table import Asked, Checked, Inventory, Item, Said, Table
 
 USE = "text_task"
-AGAIN = "上一次的回答没有通过核对。照下面的问题逐条改正，没有提到的照旧，仍按要求交回完整的一份："
+AGAIN = "上一次的回答没有通过核对，照下面的问题逐条改正："
+# 改的时候，没有动的栏不必重抄，程序沿用上一次的那一栏。
+KEEP = "照旧"
+KEPT = f"只交回要改的栏，每栏写完整。不用改的栏整栏只写“{KEEP}”两个字，程序沿用上一次的。"
 PLACE = {"open": "打开", "fixed": "固定", "limited": "受限", "none": "不适用", "unclear": "说不清"}
 
 
@@ -178,8 +181,9 @@ class Adapter:
                 return (*got, replied), wrong, []
             later, wrong = self._ask("usage-again", {
                 **wanted, "table": ["现在的使用表：", *_shown(made)], "doubts": [
-                    "没有参与起草的一方拿原文对照，提出下面的疑点。逐条处理：说得对就改表，这次确实不用的写明为什么。没有提到的照旧，交回完整的一张表：", *listed]},
-                {**FIELDS, "answers": '对每条疑点的答复。[{"doubt":"D1","changed":true,"why":"改了哪里，或这次为什么不用"}]，每条恰好一次'}, reread, self.commission.images)
+                    "没有参与起草的一方拿原文对照，提出下面的疑点。逐条处理：说得对就改表，这次确实不用的写明为什么。没有提到的不动。" + KEPT, *listed]},
+                {**FIELDS, "answers": '对每条疑点的答复。[{"doubt":"D1","changed":true,"why":"改了哪里，或这次为什么不用"}]，每条恰好一次'}, reread, self.commission.images,
+                {name: json.dumps(dump(getattr(made, name)), ensure_ascii=False) for name in table.KINDS})
             if not wrong:
                 made, checked, replies = later
                 left, more = self._left({**wanted, "table": _shown(made)}, named, listed, replies)
@@ -294,19 +298,22 @@ class Adapter:
 
     # ---- 发问 ----
 
-    def _ask(self, name: str, wanted: dict, fields: dict, read, images=()):
+    def _ask(self, name: str, wanted: dict, fields: dict, read, images=(), base: dict | None = None):
         """问一次，不过就带着原因再问一次。read 返回（读到的，哪里不对，隔离了什么）。
 
         隔离的部分也请它改一次，再不改就照隔离处理，不拦。返回（读到的，还是不对的地方）。
+        base 是要它改的那一份，写了照旧的栏从这里取。
         """
         first, answer = self._answer(self._task(name, "a1", wanted, fields, images))
+        answer = _kept(answer, base)
         value, wrong, aside = read(answer) if answer else (None, first, [])
         if not (wrong or aside):
             return value, []
-        kept = value if not wrong else None
+        kept, before = value if not wrong else None, answer
         second, answer = self._answer(self._task(name, "a2", {
             **wanted, "again": [AGAIN, *(f"- {line}" for line in (*wrong, *(f"{line}。这一处会被整个隔离掉" for line in aside))),
-                                *(["上一次的回答：", json.dumps(answer, ensure_ascii=False)] if answer else [])]}, fields, images))
+                                *([KEPT, "上一次的回答：", json.dumps(answer, ensure_ascii=False)] if answer else [])]}, fields, images))
+        answer = _kept(answer, before)
         value, wrong, _ = read(answer) if answer else (None, second, [])
         # 第一次只是有隔离、本身没有错的，第二次反而写错了，就用第一次的。
         return (kept, []) if wrong and kept is not None else (value, wrong)
@@ -433,6 +440,12 @@ def confirm(harness: Harness, run_id: str, by: str, basis: str, stand_in: bool) 
 def _settled(request: dict) -> bool:
     """这一笔的回答能不能采用。不能证明送达了全部文字和图的不用。"""
     return request["state"] in ("received", "partial") and request["visibility"] == "confirmed"
+
+
+def _kept(answer: dict | None, before: dict | None) -> dict | None:
+    """没有改的栏沿用上一次的。上一次没有这一栏的照原样留着，由核对指出来。"""
+    return answer and before and {
+        name: before[name] if value.strip().strip("“”\"。") == KEEP and name in before else value for name, value in answer.items()} or answer
 
 
 def _all(steps) -> list:
