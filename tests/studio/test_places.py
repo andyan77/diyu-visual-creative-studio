@@ -218,7 +218,8 @@ class PlaceTest(VisualCase):
         for wish in (WISH, OTHER):
             self.assertEqual(self.now.redo("r1", self.picture(mine)["request_id"], "user_request", wish)["status"], "OK")
         text = self.now.query("r1", self.picture(mine)["request_id"])["request"]["sent_text"]
-        self.assertIn(f"上一张图有问题：{WISH}；{OTHER}\n这一张必须改正上面的问题，前后说法不一致的以后面的为准", text)
+        self.assertIn(f"上一张图有问题：{WISH}；{OTHER}\n", text)
+        self.assertIn("上面的问题必须全部改正，前后说法不一致的以后面的为准", text)
 
     def test_reused_picture_is_not_redrawn_under_another_reason(self):
         """沿用的图没有问题也没有写要求时，换成补缺或修正组包的理由同样不出图。"""

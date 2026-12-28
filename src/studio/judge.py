@@ -2,6 +2,7 @@
 
 每个问题经 Harness 单独发一次，与创作和其他问题互不可见。请求身份由问题决定，重复询问不会重复发送。
 独立观察只收到图和要看的地方，不知道方案、任务和委托。模型的回答一律写明 model，未经校准，不代表专业质量。
+几版一起比较时，只给各版认出的作用和图，不给单看一版时写下的依据：那里提到的图不在这一次的次序里。
 """
 
 from __future__ import annotations
@@ -18,10 +19,18 @@ NONE = "无"
 NEW = {
     "relation": "靠已列关系之外的什么新关系成立，只是换了名字的不算", "subject": "新关系作用于什么",
     "effect": "相对已列的关系新在哪里", "where": "在图里哪个位置看到"}
+# 逐件核对商品的结论。后两种不能证明作用，必须同时写进对应视图的问题。
+SAME, HIDDEN, WRONG, UNSURE = "相符", "未入画", "不符", "待核"
+GOODS = (
+    "第 {n} 张图那件商品（{source}），只核它在预览图里露出来的部位。每个部位先写预览图里实际的形状、朝向、数目或颜色，"
+    "再写商品原图里同一部位的，再比对，角度、长短、宽窄明显不同也算不同。被遮住、没有入画的部位和尺寸数字、成分不核，也不用写。整件没有露出来就写未入画")
+RESULT = (
+    "只写一个：相符、不符、待核、未入画。露出来的部位都看清且相同写相符，有不同写不符，露出来了却分辨不清是否相同写待核，整件没有露出来写未入画。"
+    "写了不符或待核的，{where}写明是哪件商品的哪个部位、应该是什么样")
 
 
 class ModelJudge:
-    """known 是目前的特征和合格判断，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
+    """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
 
     def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
         self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
@@ -34,10 +43,14 @@ class ModelJudge:
             for name in self.candidates}
         free = {task.id for task in tasks if task.direction == OPEN}
         self.open = {name for name, item in self.candidates.items() if item.task_id in free}
-        self.features, self.verdicts = {}, {}
+        self.features = {}
+        self.grant = parse(Grant, harness.recorded(run_id, "input")["grant"]).id
 
     def __call__(self, question: Question):
-        """返回对应的判断。回答不合要求时再问一次，仍不合或结果不明就返回 None，留给人回答。"""
+        """返回对应的判断。回答不合要求时再问一次，仍不合或结果不明就返回 None，留给人回答。可以几个问题同时问。
+
+        这次运行已经问过的，照登记时的正文和返回约定接着做，不按现在的写法另写，所以换了版本也接得上，收下过的不会再发。
+        """
         parts, pictures, fields, read = getattr(self, f"_{question.kind}")(question)
         shown = [] if question.kind == "viewing" else list(self.spec.images)
         images = [*shown, *(ImageInput(item.source, item.version, "reference", item.media_type, item.ref) for item in pictures)]
@@ -46,23 +59,31 @@ class ModelJudge:
             return None
         if question.kind != "viewing":
             parts = {**given(self.spec), **parts}
-        if shown:
-            parts["pictures"] = [
-                f"随附第 {n} 张图：{item.candidate} 的{self.views[item.view]}预览图" for n, item in enumerate(pictures, len(shown) + 1)]
+            if pictures:
+                parts["pictures"] = [
+                    *(f"随附第 {n} 张图：候选 {item.candidate} 的{self.views[item.view]}预览图" for n, item in enumerate(pictures, len(shown) + 1)),
+                    "回答里提到预览图时写候选编号加视图名，提到商品图时写商品名，不写第几张。"]
         parts["question"] = [question.text]
         parts["returns"] = ["返回一个 JSON 列表，共 1 项，字段如下，每个都要写：", *(f"{name}：{text}" for name, text in fields.items())]
-        again = None
-        for _ in range(2):
-            request, answer = self._send(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields), again)
+        task, asked, again = self._task(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields)), 1, None
+        if known := self._known(question):
+            last, asked = known[-1], len(known)
+            task = parse(ExecutionTask, self.harness.query(self.run_id, last["request_id"])["request"]["task"])
+            again = {"predecessor": last["predecessor"], "reason": last["reason"]} if last["predecessor"] else None
+        while True:
+            request, answer = self._send(task, again)
             try:
                 if answer:
-                    return read({name: _plain(answer[name]) for name in fields}, question)
+                    return read({name: _plain(answer[name]) for name in task.returns.fields}, question)
             except ContractError:
                 pass
-            if request["state"] not in ("received", "partial", "failed"):
+            if asked > 1 or request["state"] not in ("received", "partial", "failed"):
                 return None
-            again = {"predecessor": request["request_id"], "reason": "user_request" if answer else self._reason(request)}
-        return None
+            asked, again = asked + 1, {"predecessor": request["request_id"], "reason": "user_request" if answer else self._reason(request)}
+
+    def _known(self, question: Question) -> list[dict]:
+        """这个问题在这次运行里登记过的各笔，按先后。"""
+        return next((place["requests"] for place in self.harness.query(self.run_id)["positions"] if place["position"] == f"{question.id}/a1"), [])
 
     @staticmethod
     def _reason(request: dict) -> str:
@@ -70,15 +91,16 @@ class ModelJudge:
             return "packaging_error"
         return "fill_gap" if request["state"] == "partial" else "user_request"
 
-    def _send(self, question: Question, parts: dict, images: list, fields: tuple[str, ...], again) -> tuple[dict, dict | None]:
-        """问一次。上次没有被受理的，现在仍要问，就沿用原身份再发。"""
-        grant = parse(Grant, self.harness.recorded(self.run_id, "input")["grant"])
-        done = self.harness.submit(ExecutionTask(
+    def _task(self, question: Question, parts: dict, images: list, fields: tuple[str, ...]) -> ExecutionTask:
+        return ExecutionTask(
             schema="execution-task/1", run_id=self.run_id, project=self.spec.project, operator=self.harness.operator,
-            grant_id=grant.id, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),
+            grant_id=self.grant, use="review", executor=self.harness.executor.name, task_id=question.id, version=digest(question),
             slot="a1", segments=segments(parts), visible=tuple(dict.fromkeys([*parts, *(image.source for image in images)])),
-            must_carry=tuple(line for lines in parts.values() for line in lines), returns=ReturnContract(1, fields),
-            images=tuple(images)), again, self.leave, resend=True)
+            must_carry=tuple(line for lines in parts.values() for line in lines), returns=ReturnContract(1, fields), images=tuple(images))
+
+    def _send(self, task: ExecutionTask, again) -> tuple[dict, dict | None]:
+        """问一次。上次没有被受理的，现在仍要问，就沿用原身份再发。"""
+        done = self.harness.submit(task, again, self.leave, resend=True)
         if done["status"] != "OK":
             room = "，要先给计划里还没做完的任务留够次数" if self.leave.get("calls") else ""
             raise Refused(done["status"], f"看图判断没有发出{room}：{done['reason']}")
@@ -109,11 +131,14 @@ class ModelJudge:
             fields[f"effect_{key}"] = (
                 "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
         fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图的问题，没有就写{NONE}" for item in pictures}
-        fields["basis"] = "依据，写明在图里哪个位置看到"
+        goods = self._goods(pictures)
+        # 先逐件核对，再写图的问题，次序就是返回字段的次序。
+        fields = {**goods, **fields, "basis": "依据，写明在图里哪个位置看到"}
         new = NEW if question.subject in self.open else {}
         fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
 
         def read(answer, q):
+            checked = self._checked({name: answer[name] for name in goods if name in answer}, answer, pictures)
             effects, temporary = {}, []
             for key, item in self.relations.items():
                 name = answer[f"effect_{key}"]
@@ -129,8 +154,33 @@ class ModelJudge:
                 raise ContractError("新关系的四项须一起写明")
             return parse(Observation, {
                 "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
-                "basis": answer["basis"], "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
+                "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
         return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+
+    def _goods(self, pictures) -> dict[str, str]:
+        """每件商品两栏：先写露出来的部位各是什么样，再写结论。几个视图时，结论后面写明是哪个视图。"""
+        if not pictures:
+            return {}
+        where = f"同时在 {f'flaw_{pictures[0].view}' if len(pictures) == 1 else '对应视图的 flaw 栏'} "
+        only = "" if len(pictures) == 1 else f"。不符和待核后面用冒号接视图标识，如 {WRONG}:{pictures[0].view}"
+        return {
+            name: text for n, image in enumerate(self.spec.images, 1) if image.role == "product" for name, text in (
+                (f"goods_{n}", GOODS.format(n=n, source=image.source)), (f"result_{n}", RESULT.format(where=where) + only))}
+
+    def _checked(self, found: dict[str, str], answer: dict, pictures) -> list[str]:
+        """逐件核对的结论，写进依据。不符和待核没有同时写进那张图的问题，就是两处对不上，回答不用。"""
+        lines, views = [], [item.view for item in pictures]
+        for n, image in enumerate(self.spec.images, 1):
+            if f"result_{n}" not in found:
+                continue
+            result, _, view = found[f"result_{n}"].rstrip("。").replace("：", ":").partition(":")
+            view = view.strip() or (views[0] if len(views) == 1 else "")
+            if result not in (SAME, HIDDEN, WRONG, UNSURE) or result in (WRONG, UNSURE) and view not in views:
+                raise ContractError(f"没有写明 {image.source} 的核对结论")
+            if result in (WRONG, UNSURE) and answer[f"flaw_{view}"] == NONE:
+                raise ContractError(f"{image.source} {result}，{self.views[view]}图的问题里却没有写")
+            lines.append(f"{image.source} {result}")
+        return [f"商品逐件核对，只核露出来的部位：{'，'.join(lines)}"] if lines else []
 
     def _response(self, question: Question):
         """只重核响应。不带已认出的响应和依据，免得照抄。"""
@@ -148,7 +198,7 @@ class ModelJudge:
         def read(answer, q):
             develop = None if answer["develop"] == NONE else answer["develop"]
             return parse(Appraisal, {"verdict": answer["verdict"], "basis": answer["basis"], "develop": develop, **self._signed(q)})
-        return {**self._scheme(name), **self._seen(self.pictures[name]), **self._found(name)}, self.pictures[name], fields, read
+        return {**self._scheme(name), **self._seen(self.pictures[name]), **self._found(name, True)}, self.pictures[name], fields, read
 
     def _interchange(self, question: Question):
         pair = question.materials[-2:]
@@ -187,14 +237,14 @@ class ModelJudge:
                 return {"viewing": [f"独立观察·商品：{item['goods']}", *(f"独立观察·{k}：{text}" for k, text in item["seen"].items())]}
         return {}
 
-    def _found(self, name: str) -> dict[str, list[str]]:
-        feature, verdict = self.features[name], self.verdicts.get(name)
+    def _found(self, name: str, alone: bool = False) -> dict[str, list[str]]:
+        """这一版认出的响应、作用和新关系。alone 表示只看这一版，看的就是当初那组图，才连同观察的依据一起给。"""
+        feature = self.features[name]
         lines = [f"已认出·对任务的响应：{feature.response}"]
         lines += [f"已认出·{key}：{trait.text or trait.effect}" for key, trait in feature.traits.items()]
         if feature.discovery:
             lines.append(f"已认出·已列关系之外：{feature.discovery.relation}，{feature.discovery.effect}")
-        lines += [f"已认出·依据：{feature.basis}"] + ([f"合格依据：{verdict.basis}"] if verdict else [])
-        return {f"found:{name}": lines}
+        return {f"found:{name}": [*lines, *([f"已认出·依据：{feature.basis}"] if alone else [])]}
 
     def _several(self, names) -> tuple[dict, list]:
         parts = {}

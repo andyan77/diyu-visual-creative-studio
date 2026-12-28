@@ -201,7 +201,7 @@ class PartsTest(EffectCase):
 
     def found(self, key):
         """执行端查得到这一笔的完整结果。"""
-        raw = json.dumps([{"proposal": "一直垂到胯下，下摆收尾", "key_relations": ["分界落在下摆"], "conditions": []}], ensure_ascii=False)
+        raw = json.dumps([{"proposal": "一直垂到胯下，下摆收尾", "key_relations": ["分界落在下摆"], "conditions": [], "note": "无"}], ensure_ascii=False)
         sent = self.now.harness.query("r1", key)["request"]["sent_ref"]
         self.now.harness.executor.lookup = lambda name: Receipt("completed", raw, received_digest=sent) if name == key else None
 

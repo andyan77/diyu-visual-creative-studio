@@ -56,8 +56,8 @@ class _Stopped(Exception):
 class CodexExecutor:
     name = "codex"
     # 长边 6000、一万个 32×32 小块以内才原样提交，再大会被缩小。面积上限按边缘不足一块的情形留了余量。
-    # 要出图时按生图工具的参考图上限计。
-    capabilities = Capabilities(idempotent=False, lookup=True, cancel=True, images=ImageLimits(20, 5, 6000, 9_800_000))
+    # 要出图时最多 6 张：生图工具一次调用最多带 5 张参考图，由模型从中挑，6 张实测可行。
+    capabilities = Capabilities(idempotent=False, lookup=True, cancel=True, images=ImageLimits(20, 6, 6000, 9_800_000))
 
     def __init__(self, folder: str | Path, codex_home: str | Path, model: str | None = None, command: tuple[str, ...] = ("codex",)):
         """folder 存放各请求的运行目录。codex_home 是专供本执行端使用、已由本人登录的 CODEX_HOME。都须在代码仓库外。"""
@@ -347,7 +347,8 @@ def instructions(request: Outbound) -> str:
     if request.returns.images:
         # 与真实实测时用的说明逐字相同，改动后须重新实测。
         lines += [
-            f"每项用生图工具出 1 张图，一次调用出一张，合计 {items} 张，不多出。需要参考图时，传入用户消息里给出的本地路径。",
+            f"每项用生图工具出 1 张图，一次调用出一张，合计 {items} 张，不多出。需要参考图时，传入用户消息里给出的本地路径。"
+            "一次调用最多带 5 张参考图，照着改的那张必带。",
             "每项的 images 写它自己那几张图的文件名，取自生图工具返回的保存路径（output_hint）。某张没有出成就不写，不重试，也不用别的图代替。",
         ]
     else:

@@ -77,7 +77,7 @@ class TwoBranchesTest(ReviewCase):
                          [("衬衫作为", [("form", 1), ("detail", 2)]), ("毛衣照常", [("detail", 1), ("form", 2)])])
         for item in done["list"]:
             original = self.original(studio, item)
-            self.assertEqual({key: item[key] for key in original}, original)
+            self.assertEqual({key: item.get(key) for key in original}, {**original, "note": None}, "说明一栏只留在原返里")
         texts = [text for _, text in self.texts()]
         self.assertEqual([sum(fragment in text for text in texts) for fragment in (SWAP, CUFF)], [1, 1])
         self.assertFalse(any(SWAP in text and CUFF in text for text in texts))

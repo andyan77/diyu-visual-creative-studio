@@ -10,13 +10,13 @@ import copy
 import functools
 import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 
 import cie
 from cie.observing import FLAWS
 from cie.planning import ALGORITHM
-from contracts.codec import ContractError, digest, dump, parse
+from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import Decision, ExecutionTask, Grant, ImageInput, ReturnContract, SearchSource
 from contracts.review import (
     ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Confirmation, Continuation, DeliveryPolicy, Finding, Interchange, Locking,
@@ -25,9 +25,10 @@ from contracts.review import (
 from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResult, SearchSpec, TaskPlan
 from contracts.versions import loaded
 from harness import Harness, Moved, Refused
+from harness.core import DRAWN
 from studio import review
 from studio.carry import prepare, uses
-from studio.express import FIELDS, ISSUE, contrast, express, picture, segments, statements
+from studio.express import FIELDS, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
 from studio.intake import freeze
 from studio.judge import ModelJudge
 from studio.receive import CEA, Receiver, cea_id, dossier
@@ -262,6 +263,7 @@ class Studio:
 
         重出预览图须接续这一版这个视图的最后一笔。还没有复验的问题自动带上，issue 是另外要改的。
         接续的图和全部要求都相同才算重复提交，取回原来那一笔，其余的拒绝并写明现在应接续哪一笔。
+        上一张图随请求附上，照它改。返回的 base 写明附的是哪一笔的图，没有附的写明原因。
         这张图还被改版沿用时，须用 candidate 写明要改哪一版。改的是沿用的一方，就在它自己的位置上出图，上一版不动。
         """
         def work():
@@ -269,15 +271,17 @@ class Studio:
                 return send(self._again(run_id, request_id, True))
 
         def send(still):
-            task, again = self.harness.follow_up(run_id, request_id, reason), {"predecessor": request_id, "reason": reason}
+            task, again, told = self.harness.follow_up(run_id, request_id, reason), {"predecessor": request_id, "reason": reason}, {}
             if task.use == "preview":
-                task, again = self._redraw(run_id, task, again, issue, candidate)
+                task, again, told = self._redraw(run_id, task, again, issue, candidate)
+                if not task:
+                    return {**self._report(run_id, []), **told}
             elif task.use == "ideation" and reason == "packaging_error":
                 spec, matrix, plan, plan_ref = self._saved(run_id)
                 row = next(r for r in plan.rows if r.opportunity == task.source.opportunity)
-                task = self._task(run_id, spec, matrix, plan, plan_ref, row, task.slot)
+                task = self._task(run_id, spec, matrix, plan, plan_ref, row, task.slot, task.returns)
             accepted(self.harness.submit(task, again, still=still))
-            return self._report(run_id, [])
+            return {**self._report(run_id, []), **told}
         return self._guard(run_id, work)
 
     def revoke(self, run_id: str, by: str, basis: str, request_id: str | None = None) -> dict:
@@ -683,17 +687,23 @@ class Studio:
         ]
 
     def _resolve(self, run_id: str, kinds: dict, compute, supplied: dict, judge=None) -> tuple:
-        """反复计算，缺判断时取得一个再算，返回最后的结果和手上的判断。kinds 是可用的记录种类和类型。
+        """反复计算，缺判断时取得了再算，返回最后的结果和手上的判断。kinds 是可用的记录种类和类型。
 
-        judge 的请求身份由问题决定，重复询问不会重发，所以不限于首次登记的一方。
-
-        本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案。只有首次登记问题的一方可以询问，
+        本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案。只有首次登记问题的一方可以询问，问人的一次一个。
+        judge 是请模型作判断，当前还缺的一起问（_judged）。它的请求身份由问题决定，重复询问不会重发，所以不限于首次登记的一方。
         “未知”照常作为答案。只保存计算实际用到并接受的判断，有误的和没用到的都不会留下。
         """
         saved = {}
         for name, cls in kinds.items():
             saved.update({key: parse(cls, body) for key, body in self.harness.recorded(run_id, name).items()})
-        answers, tried = {**saved, **{key: item for key, item in supplied.items() if key in saved}}, set()
+        answers, tried, failure = {**saved, **{key: item for key, item in supplied.items() if key in saved}}, set(), None
+
+        def take(question, answer) -> None:
+            cls = ANSWERS[question.kind][1]
+            if not isinstance(answer, cls) or answer.question_id != question.id or answer.by != question.answer_by:
+                raise Refused("INVALID_INPUT", f"判断 {question.id} 须由 {question.answer_by} 针对该问题作出")
+            answers[question.id] = answer
+        left = []
         while True:
             result = compute(tuple(answers.values()))
             if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
@@ -704,24 +714,55 @@ class Studio:
                     # 计划封存前的判断决定了派发什么，不能更正。
                     self.harness.record(run_id, KIND_OF[type(item)], key, item, revise=not isinstance(item, Judgment))
                     saved[key] = item
-            question = next((item for item in result.needs if item.id not in tried), None)
-            if question is None:
-                return result, answers
-            tried.add(question.id)
-            name, cls = ANSWERS[question.kind]
-            known = self.harness.recall(name, question.id)
-            # 同一问题的说明文字会带上目前已知的问题，以最近一次为准。
-            first = self.harness.record(run_id, "question", question.id, question, revise=True)
-            answer = supplied.get(question.id) or (known and parse(cls, known))
-            if answer is None and first and self.ask:
-                answer = parse(cls, self.ask(question))
-            if answer is None and judge:
-                answer = judge(question)
-            if answer is None:
-                continue
-            if not isinstance(answer, cls) or answer.question_id != question.id or answer.by != question.answer_by:
-                raise Refused("INVALID_INPUT", f"判断 {question.id} 须由 {question.answer_by} 针对该问题作出")
-            answers[question.id] = answer
+            if failure:
+                # 有一笔没有发出。同时做完的已经在上面存下，再说明原因。
+                raise failure
+            for question in (item for item in result.needs if item.id not in tried):
+                tried.add(question.id)
+                name, cls = ANSWERS[question.kind]
+                known = self.harness.recall(name, question.id)
+                # 同一问题的说明文字会带上目前已知的问题，以最近一次为准。
+                first = self.harness.record(run_id, "question", question.id, question, revise=True)
+                answer = supplied.get(question.id) or (known and parse(cls, known))
+                if answer is None and first and self.ask:
+                    answer = parse(cls, self.ask(question))
+                if answer is not None:
+                    take(question, answer)
+                    break
+                left.append(question.id)
+            else:
+                asked, left = [item for item in result.needs if item.id in left] if judge else [], []
+                if not asked:
+                    return result, answers
+                found, failure = self._judged(run_id, judge, asked)
+                for question, answer in found:
+                    take(question, answer)
+                if not found and not failure:
+                    return result, answers
+
+    def _judged(self, run_id: str, judge, questions: list) -> tuple[list[tuple], Exception | None]:
+        """把当前缺的判断一起交给模型，最多同时做授权准许的笔数。返回取得的判断，按提问的先后，和没能发出的原因。
+
+        能不能发只由 Harness 决定。名额被别的请求占着时，用剩下的名额接着做，一笔也没有在做还发不出去的，才算发不出去。
+        发不出去就不再发新的，已经在做的等它做完。
+        """
+        room, waiting, going, found, failed = self.harness.recorded(run_id, "input")["grant"]["concurrency"], list(questions), {}, {}, {}
+        with ThreadPoolExecutor(max_workers=room) as pool:
+            while going or waiting and not failed:
+                while waiting and len(going) < room and not failed:
+                    question = waiting.pop(0)
+                    going[pool.submit(judge, question)] = question
+                for done in wait(going, return_when=FIRST_COMPLETED).done:
+                    question, error = going.pop(done), done.exception()
+                    if isinstance(error, Refused) and error.status == "LIMIT" and going:
+                        room = len(going)
+                        waiting.insert(0, question)
+                    elif error:
+                        failed[question.id] = error
+                    elif done.result() is not None:
+                        found[question.id] = done.result()
+        return ([(item, found[item.id]) for item in questions if item.id in found],
+                next((failed[item.id] for item in questions if item.id in failed), None))
 
     def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict, judge: bool, stand_in: bool) -> dict:
         inputs = self.inputs(run_id)
@@ -745,7 +786,6 @@ class Studio:
             seen = observe(answers)
             if model:
                 model.features = {item.candidate: item for item in seen.features}
-                model.verdicts = {item.candidate: item for item in seen.verdicts}
             if seen.status in ("OK", "NEEDS"):
                 # 先记图上的问题，再由 _resolve 保存判断。中途中断也不会只剩判断而丢了问题。
                 for key, look in places.looks.items():
@@ -1239,9 +1279,9 @@ class Studio:
         return others + self._submit(run_id, tasks, how)
 
     def _redone(self, run_id: str, request: dict) -> dict:
-        """同一张图按现在的锁定写出来是什么样。要改正的问题照旧。"""
-        spec, matrix, *_ = self._saved(run_id)
-        return dump(self._preview(run_id, spec, matrix, request["task"]["task_id"], request["task"]["slot"], self._issue(request["task"])))
+        """同一张图按现在的锁定写出来是什么样。要改正的问题和照着改的那张图照旧。"""
+        (spec, matrix, *_), task = self._saved(run_id), request["task"]
+        return dump(self._preview(run_id, spec, matrix, task["task_id"], task["slot"], self._issue(task), self._attached(spec, task)))
 
     def _retry(self, run_id: str, request_id: str | None = None) -> list[dict]:
         """有过锁定的运行里，再发从未被收下的：指名的那一笔，不指名就是全部预览图。
@@ -1294,20 +1334,48 @@ class Studio:
             raise Refused("CONFLICT", doubt.reason)
         return review.binding(spec, matrix, item, task, seen)
 
-    def _preview(self, run_id: str, spec, matrix, candidate: str, view: str, issue: str | None = None) -> ExecutionTask:
-        """按候选版本和视图确定位置，换行列或名次都不会变成另一张图。"""
+    @staticmethod
+    def _attached(spec: SearchSpec, task: dict) -> ImageInput | None:
+        """登记这一笔重出时附的上一张图，排在委托的图片之后。没有附就为空。"""
+        return next((parse(ImageInput, image) for image in task.get("images", ())[len(spec.images):]), None)
+
+    def _base(self, run_id: str, spec: SearchSpec, places: review.Places, owner: str, view: str, request_id: str) -> tuple[ImageInput | None, str]:
+        """接续这一笔重出时照哪张图改：它自己，或它之前最近得到的那一张。那一张用不了就不附，不改用更早的，免得把后来改对的又改回去。"""
+        position, row = places.last(owner, view, request_id) or (None, None)
+        if not row:
+            return None, "前面没有得到过图"
+        image = next(item for item in row["result"]["images"] if item["ref"] == row["result"]["complete"][0]["images"][0])
+        found = ImageInput(f"{DRAWN}{position}", image["ref"][:16], "reference", image["media_type"], image["ref"])
+        limits = self.harness.executor.capabilities.images
+        most = limits.references if limits else 0
+        if not self.harness.recall("image", canonical([found.source, found.version])) or not self.harness.intact(found.ref):
+            return None, f"{row['request_id']} 的图打不开"
+        if len(spec.images) + 1 > most:
+            return None, f"加上它会超过执行端一次最多 {most} 张图"
+        return found, row["request_id"]
+
+    def _preview(
+        self, run_id: str, spec, matrix, candidate: str, view: str, issue: str | None = None, base: ImageInput | None = None,
+    ) -> ExecutionTask:
+        """按候选版本和视图确定位置，换行列或名次都不会变成另一张图。base 是重出时照着改的上一张图。"""
         item = parse(CandidateVersion, self.harness.recorded(run_id, "candidate")[candidate])
-        wanted = picture(self._bound(run_id, spec, matrix, item), matrix, item, next(known for known in matrix.views if known.id == view), issue)
+        wanted = picture(
+            self._bound(run_id, spec, matrix, item), matrix, item, next(known for known in matrix.views if known.id == view), issue,
+            base and base.source.removeprefix(DRAWN).partition("/")[0])
+        images = (*spec.images, *([base] if base else ()))
         return ExecutionTask(
             schema="execution-task/1", run_id=run_id, project=spec.project, operator=self.harness.operator,
             grant_id=self.harness.recorded(run_id, "input")["grant"]["id"], use="preview", executor=self.harness.executor.name,
             task_id=candidate, version=candidate, slot=view, segments=segments(wanted),
-            visible=(*wanted, *(image.source for image in spec.images)),
+            visible=(*wanted, *(image.source for image in images)),
             must_carry=tuple(line for lines in wanted.values() for line in lines),
-            returns=ReturnContract(1, ("caption",), 1), cost={"images": 1}, images=spec.images)
+            returns=ReturnContract(1, ("caption",), 1), cost={"images": 1}, images=images)
 
     def _redraw(self, run_id: str, task: ExecutionTask, again: dict, issue: str | None, candidate: str | None) -> tuple:
-        """返回重出的任务和它接续的前序。沿用上一版图的改版，在自己的位置上头一次出图，没有前序。"""
+        """返回重出的任务、它接续的前序，和附没附上一张图。沿用上一版图的改版，在自己的位置上头一次出图，没有前序。
+
+        同样的要求已经登记过的，任务为空，直接取回那一笔。照着改的那张图只在头一次登记时选，之后以那一笔记着的为准，丢了也不影响取回。
+        """
         spec, matrix, _, _ = self._saved(run_id)
         places, view, request_id = self._look(run_id)[1], task.slot, again["predecessor"]
         sharing = places.sharing(task.task_id, request_id)
@@ -1323,10 +1391,15 @@ class Studio:
         asked = again["reason"] == "user_request" or owner != task.task_id
         if asked and not wanted and now and now["request_id"] == request_id and not now.get("lost"):
             raise Refused("INVALID_INPUT", "重出预览图须写明原来的图有什么问题")
-        found = self._preview(run_id, spec, matrix, owner, view, wanted)
-        if then < len(chain) and self.harness.query(run_id, chain[then])["request"]["task"] != dump(found):
-            raise Refused("CONFLICT", f"请求 {request_id} 已经按别的要求重出过，再要改请以 {chain[-1]} 为前序")
-        return found, again if task.task_id == owner else None
+        if then < len(chain):
+            known = self.harness.query(run_id, chain[then])["request"]["task"]
+            base = self._attached(spec, known)
+            if known != dump(self._preview(run_id, spec, matrix, owner, view, wanted, base)):
+                raise Refused("CONFLICT", f"请求 {request_id} 已经按别的要求重出过，再要改请以 {chain[-1]} 为前序")
+            return None, None, {"base": f"{chain[then]} 已按同样的要求登记过，取回它，没有另发。{'它附了上一张图' if base else '它没有附上一张图'}"}
+        base, why = self._base(run_id, spec, places, owner, view, request_id) if wanted else (None, "没有要改的问题")
+        return self._preview(run_id, spec, matrix, owner, view, wanted, base), again if task.task_id == owner else None, {
+            "base": f"附了 {why} 的图，照它改" if base else f"没有附上一张图：{why}。这次按方案重出，没有要求改的地方也可能变"}
 
     def _record(self, run_id: str, name: str) -> dict:
         kind, _, key = name.partition("/")
@@ -1356,18 +1429,22 @@ class Studio:
             raise Refused(found.status, found.reasons[0])
         return found.plan
 
-    def _task(self, run_id, spec, matrix, plan, plan_ref, row, slot) -> ExecutionTask:
+    def _task(self, run_id, spec, matrix, plan, plan_ref, row, slot, before: ReturnContract | None = None) -> ExecutionTask:
+        """before 是这个位置最初的返回约定，再执行须与它相同。1.0.0 登记过的没有说明一栏，要求也照当时的写。"""
         grant = parse(Grant, self.harness.recorded(run_id, "input")["grant"])
         chosen = next(task for task in plan.tasks if task.id == row.task_id)
         spec = spec.bound(chosen.constraints)
-        wanted = statements(spec, matrix, chosen)
+        wanted, parts, asked = statements(spec, matrix, chosen), self.express(spec, matrix, chosen), before or ReturnContract(1, (*FIELDS, NOTE))
+        if NOTE not in asked.fields:
+            wanted["returns"] = [returns(False)]
+            parts = tuple(replace(part, text=part.text.replace(returns(), returns(False))) for part in parts)
         return ExecutionTask(
             schema="execution-task/1", run_id=run_id, project=spec.project, operator=self.harness.operator,
             grant_id=grant.id, use="ideation", executor=self.harness.executor.name,
             task_id=row.task_id, version=row.task_ref, slot=slot,
-            segments=self.express(spec, matrix, chosen), images=spec.images,
+            segments=parts, images=spec.images,
             visible=(*wanted, *(image.source for image in spec.images)), must_carry=tuple(line for lines in wanted.values() for line in lines),
-            returns=ReturnContract(1, FIELDS), cost=self._share(chosen, slot),
+            returns=asked, cost=self._share(chosen, slot),
             source=SearchSource(plan_ref, row.batch, row.opportunity, row.task_ref),
         )
 
@@ -1403,14 +1480,18 @@ class Studio:
                 before = known and known["requests"][-1]
                 if before and before["taken"] is not False:
                     continue
-                same = before and self.harness.query(run_id, before["request_id"])["request"]["task"]["task_id"] == row.task_id
+                saved = before and self.harness.query(run_id, before["request_id"])["request"]["task"]
+                same = before and saved["task_id"] == row.task_id
                 if same and not (resend and (known["conditional"] or decided)):
                     continue
                 follows, reason = (before["predecessor"], before["reason"]) if same else (before and before["request_id"], "user_request")
                 how[position] = {
                     "again": {"predecessor": follows, "reason": reason} if follows else None,
                     "still": still if place in plan.held else None, "resend": resend}
-                fresh.append(self._task(run_id, spec, matrix, plan, plan_ref, row, slot))
+                # 沿用原来身份的，内容也用登记时的那一份。
+                fresh.append(parse(ExecutionTask, saved) if same else self._task(
+                    run_id, spec, matrix, plan, plan_ref, row, slot,
+                    self.harness.follow_up(run_id, follows, reason).returns if follows else None))
         return self._submit(run_id, fresh, how)
 
     def _submit(self, run_id: str, tasks: list[ExecutionTask], how: dict[str, dict] | None = None) -> list[dict]:

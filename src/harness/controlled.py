@@ -54,7 +54,7 @@ def draw(seed: str, width: int = 96, height: int = 128) -> bytes:
 
 class ControlledExecutor:
     name = "controlled"
-    capabilities = Capabilities(idempotent=False, lookup=True, cancel=True, images=ImageLimits(20, 5, 6000, 40_000_000))
+    capabilities = Capabilities(idempotent=False, lookup=True, cancel=True, images=ImageLimits(20, 6, 6000, 40_000_000))
 
     def __init__(
         self, folder, faults: dict[str, str] | None = None, usage: dict[str, int] | None = None,
