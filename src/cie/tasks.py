@@ -94,7 +94,7 @@ def _rows(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse
         taken = itertools.islice(itertools.product(*values), spec.max_candidates)
         return Spread(tuple(tuple((("p", name), value) for name, value in zip(names, made)) for made in taken), math.prod(map(len, values)), True, frozenset(), {})
     return spread(
-        axes(matrix, use), matrix.rules, min(spec.opportunities, spec.max_candidates), spec.max_candidates, spec.seed, named(spec.required, direction, use))
+        axes(matrix, use), matrix.rules_for(use), min(spec.opportunities, spec.max_candidates), spec.max_candidates, spec.seed, named(spec.required, direction, use))
 
 
 def propose(

@@ -350,13 +350,17 @@ class Material:
 
 @dataclass(frozen=True)
 class SharedDefault:
-    """多个方向共用的默认前提及其来源。priority 是解除它的业务优先级，数字越小越优先。"""
+    """多个方向共用的默认前提及其来源。priority 是解除它的业务优先级，数字越小越优先。
+
+    states 是仍在保留这条前提的状态，解除它的任务不能取。没有写是不知道，写成空的是确认没有。
+    """
 
     id: str
     text: str
     source: Literal["commission", "fact", "professional", "template", "model", "unknown"]
     directions: tuple[str, ...]
     priority: int = 1
+    states: tuple[Chosen, ...] | None = added(None)
 
 
 @dataclass(frozen=True)

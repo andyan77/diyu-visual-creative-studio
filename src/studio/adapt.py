@@ -105,7 +105,8 @@ state 和 needs 要由同一个搜索方向的操作一起变化，或者 needs 
     "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
 effects 写成果里看得出来的作用，彼此不同，不写任务名。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。""",
-    "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"]}]，没有就写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
+    "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"],"states":[{"dimension":"变量 id","state":"状态 id"}]}]，没有就写 []。
+states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
 一个方向只改一项关系，varies 只能写这项关系 dimensions 里的变量，会同时改到的另一项关系写进 links。priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。

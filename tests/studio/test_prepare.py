@@ -236,7 +236,7 @@ class CheckedTest(PackingCase):
     def test_what_the_lead_must_settle_first_is_listed_with_a_trial_plan(self):
         """要解除一条前提，得主责先核。问题与 run 问的是同一个，答一次就能用。"""
         def relax(found):
-            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["structure"]}]
+            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["structure"], "states": []}]
             found["directions"][1]["operators"].append({"op": "Relax", "start": "都装进包里", "varies": [], "text": "不再默认都装进包里", "scope": "包内格局", "links": [], "fills": [], "opens": "all_in"})
         Scribe.script["usage"] = [self.changed("usage", relax)]
         done = self.adapt()
@@ -253,7 +253,7 @@ class CheckedTest(PackingCase):
         aims = [{"relation": "reach", "effect": name} for name in ("seated", "moving")]
 
         def change(found):
-            found["defaults"] = [{"id": "one_order", "text": "所有场合用同一种取用先后", "source": "model", "directions": ["occasion"]}]
+            found["defaults"] = [{"id": "one_order", "text": "所有场合用同一种取用先后", "source": "model", "directions": ["occasion"], "states": []}]
             way, = found["directions"][0]["operators"]
             relax = {**way, "op": "Relax", "opens": "one_order", "text": "不再默认各场合先后相同", "fills": aims}
             found["directions"][0]["operators"] = [relax, {**way, "fills": aims}] if spare else [relax]
@@ -289,6 +289,29 @@ class CheckedTest(PackingCase):
             must(found)
         self.assertEqual(self.adapt(run_id="a3")["status"], "NEEDS")
         self.assertIn("必保任务 occasion 要另有一个不写 opens 的操作去做", str(Scribe.asked))
+
+    def test_a_premise_says_which_states_keep_it(self):
+        """要解除的前提没有写明哪些状态仍在保留它：带原因退回一次。写明了，解除它的任务就不取。"""
+        def premise(states):
+            def change(found):
+                found["defaults"] = [{"id": "one_open", "text": "只能从顶部打开", "source": "model", "directions": ["structure"], **states}]
+                way, = found["directions"][1]["operators"]
+                found["directions"][1]["operators"].append({**way, "op": "Relax", "opens": "one_open", "text": "不再默认从顶部打开"})
+            return self.changed("usage", change)
+        top = {"dimension": "opening", "state": "top"}
+        every = [{"dimension": "opening", "state": name} for name in ("top", "side", "front")]
+        for number, (states, told) in enumerate((
+                ({}, "没有写明取哪些状态就等于还在保留它"), ({"states": [{**top, "state": "back"}]}, "变量里没有这个状态"), ({"states": every}, "没有状态可取，做不成"))):
+            Scribe.script["usage"], Scribe.asked = [premise(states), premise({"states": [top]})], []
+            done = self.adapt(run_id=f"a{number}")
+            again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+            self.assertIn(told, again)
+        need, = done["needs"]
+        ran = self.go(done, judgments=[{"question_id": need["question_id"], "answer": "confirmed", "by": need["answer_by"], "basis": "委托没有这样要求"}])
+        row, = [row for row in ran["plan"]["rows"] if row["operator"] == "Relax"]
+        self.assertNotIn(top, row["states"])
+        Scribe.script["usage"] = [premise({"states": []})]
+        self.assertEqual(self.adapt(run_id="a9")["status"], "NEEDS", "看过、确实没有的，写空就行")
 
     def test_a_stopped_entry_cannot_be_used(self):
         """只在这一次停用：用到它的要改，资料和别的委托不受影响。"""

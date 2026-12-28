@@ -65,6 +65,8 @@ class Rules:
         held = self.settled | set(row)
         for states, reason in self.conflicts:
             if states <= held:
+                if len(states) == 1:
+                    return f"{'='.join(*states)} 不能取：{reason}"
                 return f"{'、'.join(f'{name}={state}' for name, state in sorted(states))} 不能同时成立：{reason}"
         for (name, state), needs, reason in self.conditions:
             if (name, state) in held and needs not in held:
@@ -114,6 +116,13 @@ class CanonicalMatrix:
             if (item.dimension, item.state) not in self.states:
                 raise ContractError(f"点名了不存在或已隔离的状态 {item.dimension}={item.state}")
         return tuple(sorted({self.states[item.dimension, item.state] for item in chosen}))
+
+    def rules_for(self, use: OperatorUse) -> Rules:
+        """这项操作取行时照的规则。要解除一条前提的，仍在保留它的状态也不能取。"""
+        premise = self.defaults[use.opens] if use.opens else None
+        kept = sorted({self.states[c.dimension, c.state] for c in (premise.states or ()) if (c.dimension, c.state) in self.states}) if premise else ()
+        return replace(self.rules, conflicts=(
+            *self.rules.conflicts, *((frozenset([item]), f"它仍保留要解除的前提“{premise.text}”") for item in kept))) if kept else self.rules
 
     @property
     def key_relations(self) -> dict[str, Relation]:
@@ -285,7 +294,7 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
     dimensions, relations = _index(matrix.dimensions, "维度"), _index(matrix.relations, "关系")
     defaults, directions = _index(matrix.shared_defaults, "共同默认"), _index(matrix.search_directions, "搜索方向")
     views, delivery, aside = _index(matrix.views, "视图"), _ladder(matrix), Aside()
-    variables, _, notes = _variables(matrix)
+    variables, states, notes = _variables(matrix)
     for item in defaults.values():
         _known(item.directions, directions, f"共同默认 {item.id}")
     odd = {item.id: item.type for item in matrix.dimensions if item.type not in DIMENSION_TYPES}
@@ -318,6 +327,10 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
         linked = {*use.links, *(aim.relation for aim in use.fills)}
         if gone := (linked - set(relations)) | ({use.opens} - {None} - set(defaults)) | (set(use.varies) - set(dimensions)):
             return absent(where, gone), True
+        if lost := sorted(
+                f"{c.dimension}={c.state}" for c in (defaults[use.opens].states or () if use.opens else ())
+                if c.dimension in dimensions and (c.dimension, c.state) not in states and f"状态 {c.dimension}={c.state}" not in notes):
+            return f"{where} 要解除的前提写明由 {'、'.join(lost)} 保留，这个状态不存在，说不清哪些状态不能取", True
         if bad := next((name for name in use.varies if name in odd), None):
             return f"{where} 要变化的 {bad} 类型是 {odd[bad]}，本版不支持", False
         if bad := next((name for name in use.varies if not variables[dimensions[name].same_as or name].states), None):

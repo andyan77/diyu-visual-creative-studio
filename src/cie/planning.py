@@ -166,7 +166,9 @@ def _amounts(rules, candidates, chosen, room, left, arranged: int, spec) -> Amou
             inside = [task for task in candidates.tasks if Chosen(name, state) in task.states]
             blocked = [[label for label, available, amount in limits if sum(map(amount, chosen)) + amount(task) > available] for task in inside]
             if (name, state) not in candidates.carriers:
-                seen[name, state] = "infeasible", rules.rules.broken([(name, state)]) or "没有能和它同时成立、又可以派发的组合"
+                # 变它的每一项操作都不能取它，才照写原因。
+                why = [rules.rules_for(use).broken([(name, state)]) for direction in rules.directions for use in direction.operators if name in use.varies]
+                seen[name, state] = "infeasible", "；".join(dict.fromkeys(why)) if all(why) else "没有能和它同时成立、又可以派发的组合"
             elif not inside:
                 seen[name, state] = "unsampled", f"备选最多 {spec.max_candidates} 行，没有抽到"
             elif short := min(blocked, key=lambda short: (bool(set(short) - {"机会", "方案份数"}), len(short))):
@@ -192,7 +194,7 @@ def wished(matrix, required=(), discovery: int = 1, seed: int = 0, most: int = M
         known = _named(tuple(item for item in required if all((c.dimension, c.state) in rules.states for c in item.states)), rules)
     except (ContractError, Unsupported):
         return None
-    rows = sum(enough(axes(rules, use), rules.rules, seed, named(known, item, use), most) for item in rules.directions for use in item.operators)
+    rows = sum(enough(axes(rules, use), rules.rules_for(use), seed, named(known, item, use), most) for item in rules.directions for use in item.operators)
     told = f"各项操作试排到做得成的状态都轮到，合计 {rows} 次" if rows >= len(required) else f"必保任务 {len(required)} 项"
     return max(rows, len(required)) + discovery, told + (f"，加开放发现 {discovery} 次" if discovery else "")
 

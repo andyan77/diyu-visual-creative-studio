@@ -301,7 +301,7 @@ def check(
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
         *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements), *_directions(table, commission, requirements),
-        *_dependent(table, commission)]
+        *_dependent(table, commission), *_premises(table)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
@@ -384,6 +384,31 @@ def _requirements(table: Table, requirements: tuple[Requirement, ...]) -> list[s
         fate = fates.get(name)
         if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.why):
             wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用或开放项，或说明这次为什么不安排")
+    return wrong
+
+
+def _premises(table: Table) -> list[str]:
+    """要解除的前提，写明了哪些状态仍在保留它没有，去掉以后还有没有得取。"""
+    known, wrong = {item.id: item for item in table.variables}, []
+    opened = {use.opens: set() for item in table.directions for use in item.operators if use.opens}
+    for item in table.directions:
+        for use in item.operators:
+            if use.opens:
+                opened[use.opens] |= set(use.varies)
+    for item in table.defaults:
+        where = f"前提 {item.id}"
+        if item.id not in opened:
+            continue
+        if item.states is None:
+            wrong.append(f"{where} 有操作要解除它，却没有写明取哪些状态就等于还在保留它（states）。逐个状态看过，确实没有的写 []")
+            continue
+        gone = [c for c in item.states if c.dimension not in known or c.state not in {state.id for state in known[c.dimension].states}]
+        wrong += [f"{where} 的 states 写了 {c.dimension}={c.state}，变量里没有这个状态" for c in gone]
+        kept = {(c.dimension, c.state) for c in item.states}
+        for name in sorted(opened[item.id] & set(known)):
+            if not {state.id for state in known[name].states} - {state for key, state in kept if key == name}:
+                wrong.append(f"{where} 的 states 把 {name} 的状态全写上了，解除它的操作就没有状态可取，做不成")
+        wrong += [f"{where} 仍由本次已定下的 {v.id}={v.settled} 保留，解除不了" for v in table.variables if v.settled and (v.id, v.settled) in kept]
     return wrong
 
 

@@ -236,6 +236,77 @@ class StandingTest(unittest.TestCase):
         self.assertIn("本次不许", " ".join(found.reasons))
 
 
+class PremiseTest(unittest.TestCase):
+    """要解除一条前提的任务，不能再取仍在保留它的状态。"""
+
+    space = {"结": ["前", "侧前", "后", "无"], "袖": ["卷", "放"]}
+    kept = [pick("结", "前"), pick("结", "侧前")]
+
+    def given(self, *ops, states=None, space=None, **extra):
+        space = space or self.space
+        found = rules({"甲": space}, shared_defaults=[{
+            "id": "front", "text": "须在前面打结", "source": "model", "directions": ["甲"], "priority": 1, **({} if states is None else {"states": states})}], **extra)
+        base = found["search_directions"][0]["operators"][0]
+        found["search_directions"][0]["operators"] = [{**base, "op": op, **({"opens": "front"} if op == "Relax" else {})} for op in ops or ("Vary", "Relax")]
+        return found
+
+    def solve(self, given, chances=8, answer="confirmed", **changes):
+        asked = spec(given, opportunities=chances, max_candidates=16, **changes)
+        need, = plan(asked, given, {}, {"calls": 99}).needs
+        return plan(asked, given, {}, {"calls": 99}, [{"question_id": need.id, "answer": answer, "by": need.answer_by, "basis": "看过"}])
+
+    def ties(self, found, op):
+        return {item.state for task in found.plan.tasks if task.operator == op for item in task.states if item.dimension == "结"}
+
+    def test_the_states_that_keep_it_are_not_taken(self):
+        given = self.given(states=self.kept)
+        found = self.solve(given)
+        self.assertEqual((self.ties(found, "Relax"), self.ties(found, "Vary")), ({"后", "无"}, {"前", "侧前", "后", "无"}), "不解除它的任务照旧")
+        told = [item.reason for item in found.plan.excluded if item.operator == "Relax"]
+        self.assertEqual(told, [f"结={state} 不能取：它仍保留要解除的前提“须在前面打结”。含它的 2 种组合不进备选" for state in ("侧前", "前")])
+        self.assertEqual(found.plan.amounts.combinations, 8 + 4)
+        self.assertEqual(self.ties(self.solve(self.given()), "Relax"), {"前", "侧前", "后", "无"}, "没有写的照旧，不猜")
+        self.assertEqual(self.ties(self.solve(self.given(states=[])), "Relax"), {"前", "侧前", "后", "无"})
+
+    def sealed(self, answer):
+        """没有写 states 的矩阵：摘要、整份计划和每项任务的实发要求，合成一个摘要。"""
+        given = self.given()
+        found = self.solve(given, 6, answer)
+        return digest([parse(Matrix, given), dump(found), [brief(given, task) for task in found.plan.tasks]])[:16]
+
+    def test_a_matrix_without_it_reads_exactly_as_before(self):
+        """两个摘要是加这个字段之前的代码（8ce5365）算出来的。"""
+        self.assertEqual({answer: self.sealed(answer) for answer in ("confirmed", "rejected")}, {"confirmed": "f55ad5c08a1f6d53", "rejected": "274a86174aabb507"})
+
+    def test_what_only_it_could_reach_is_told(self):
+        found = self.solve(self.given("Relax", states=self.kept))
+        self.assertEqual({(item.state, item.kind) for item in found.plan.amounts.untried}, {("前", "infeasible"), ("侧前", "infeasible")})
+        for item in found.plan.amounts.untried:
+            self.assertIn("仍保留要解除的前提“须在前面打结”", item.reason)
+
+    def test_nothing_left_to_take_is_not_done(self):
+        every = [pick("结", state) for state in self.space["结"]]
+        found = self.solve(self.given(states=every))
+        self.assertEqual((found.status, self.ties(found, "Relax")), ("OK", set()))
+        self.assertIn("仍保留要解除的前提", str([item for item in found.plan.excluded if item.operator == "Relax"]))
+        asked = self.solve(self.given(states=every), required=[{"direction": "甲", "operator": "Relax"}])
+        self.assertEqual(asked.status, "GAP")
+        self.assertIn("仍保留要解除的前提", " ".join(asked.reasons))
+        self.assertEqual(self.ties(self.solve(self.given(states=self.kept, settled=[pick("结", "前")])), "Relax"), set(), "本次已定下的就在保留它")
+
+    def test_large_spaces_aliases_and_missing_states(self):
+        wide = {**variables(8, 4), **self.space}
+        self.assertEqual(self.ties(self.solve(self.given(states=self.kept, space=wide)), "Relax"), {"后", "无"}, "抽样时一样守住")
+        given = self.given(states=[pick("结", "正中")])
+        tie = next(item for item in given["dimensions"] if item["id"] == "结")
+        tie["states"].append({"id": "正中", "text": "前 的样子", "same_as": "前"})
+        self.assertNotIn("前", self.ties(self.solve(given), "Relax"), "等义的状态也算")
+        lost = self.given(states=[pick("结", "没有")])
+        found = plan(spec(lost, opportunities=4), lost, {}, {"calls": 99})
+        self.assertEqual((found.status, {task.operator for task in found.plan.tasks}), ("OK", {"Vary"}))
+        self.assertIn("由 结=没有 保留，这个状态不存在", str(found.plan.isolated))
+
+
 class AmountsTest(unittest.TestCase):
     def test_the_numbers_are_told_apart(self):
         found = solve(rules({"甲": {"a": ["一", "二", "三"], "b": ["四", "五"]}}), 2).plan
@@ -339,6 +410,21 @@ class WordsTest(unittest.TestCase):
             self.assertIn(line, lines)
         self.assertNotIn("——紧 的样子", "\n".join(lines))
         self.assertNotIn("明 的样子", "\n".join(lines))
+
+    def test_rules_that_touch_none_of_its_states_are_not_sent(self):
+        """互斥和前置条件里，本行一个状态都没取到的不送，变量相同也不送。取到了的照送。规划照样都守。"""
+        given = self.given()
+        given["dimensions"][1]["states"].append({"id": "半", "text": "半 的样子"})
+        given["conflicts"].append({"states": [pick("松紧", "紧"), pick("明暗", "暗")], "reason": "紧的才怕暗"})
+        given["conditions"] = [{"state": pick("松紧", "紧"), "needs": pick("明暗", "明"), "reason": "紧要靠明"}]
+        given["search_directions"][0]["operators"][0]["varies"] = ["松紧", "明暗"]
+        given["relations"][0]["dimensions"] = ["松紧", "明暗"]
+        told = {}
+        for task in solve(given, 6).plan.tasks:
+            if task.direction == "甲":
+                row = {item.dimension: item.state for item in task.states}
+                told[row["松紧"], row["明暗"]] = sorted(line.rpartition("，")[2] for line in brief(given, task) if line.startswith("成立条件："))
+        self.assertEqual(told, {("松", "明"): ["会显得脏"], ("紧", "明"): ["紧的才怕暗", "紧要靠明"], ("半", "明"): [], ("半", "暗"): ["会显得脏", "紧的才怕暗"]})
 
     def test_inverting_reads_differently_from_varying(self):
         vary_, invert = self.given(), self.given(op="Invert")
