@@ -7,6 +7,7 @@ import re
 import unittest
 
 from reassign import PLACE
+from test_desk import Browser
 from test_standing import HELD, Chance, StandingCase, aim
 
 from contracts.execution import Receipt
@@ -19,7 +20,7 @@ def follow(case, told, run_id="r8"):
     """照提示里“另行接续”的部分做：先做的逐项做完，再执行接续命令。返回接续的结果。"""
     first, command = told[told.index("："):].split("执行 extend ")
     if "撤回对这次改派的同意" in first:
-        case.now.confirm("r1", case.question, "skipped")
+        case.withdraw()
     for parent, candidate, relation, release in LOCKING.findall(first):
         case.assertEqual(case.now.lock(parent, candidate, relation, locked=not release)["status"], "OK", told)
     parent, options = re.match(r"--run 新的运行 --from (\S+) --grant 授权文件((?: --\w+ [^\s。]+)+)", command).groups()
@@ -91,6 +92,18 @@ class OnwardTest(StandingCase):
         self.assertTrue(all("重新锁定待复核的" in text for text in (told, draft["next"])))
         self.assertEqual(follow(self, "：" + draft["next"], "r3")["gaps"], [])
         follow(self, self.planned()["b2/o1"], "r4")
+        self.assertTrue(self.told("r4"))
+
+    def test_a_lock_on_a_version_that_was_not_brought(self):
+        """锁定的那一版没有带来，依据的图又打不开了：在这里重新锁定不了，只写解除，照做就接得上。"""
+        home = self.locked()
+        self.ok(self.extend(grant=self.lend(), candidates=[self.of("street")], fill=aim("stage"), dispatch=False))
+        for ref in self.now.harness.recorded("r2", "rehearsal-lock")["cast"]["images"].values():
+            (self.now.harness.store.originals / ref).unlink()
+        told, = self.planned().values()
+        self.assertEqual(self.now.lock("r2", home, "cast")["status"], "NOT_FOUND")
+        self.assertEqual(("--release" in told, "重新锁定待复核的" in told), (True, False))
+        follow(self, told, "r4")
         self.assertTrue(self.told("r4"))
 
     def test_a_first_run_whose_task_would_change_the_lock(self):
@@ -318,13 +331,20 @@ class ListedTest(StandingCase):
         self.assertEqual(self.ok(self.extend("r3", "r2", self.another("g3", images=20), views=[target]))["gaps"], [])
 
 
-class AgreedTest(Chance):
+class AgreedTest(Browser, Chance):
+    def withdraw(self):
+        """像用户一样重新打开网页，找到自己同意过的那一问，改选跳过。"""
+        self.open()
+        agreed, = [item for item in self.state()["feedback"]["offers"] if item["answer"] == "confirmed"]
+        self.assertEqual(self.get("confirm", {"question": agreed["question_id"], "answer": "skipped"})[0], 200)
+        self.now = self.studio()
+
     def test_a_chance_the_user_agreed_to_change(self):
         """已同意改派还没有派发：在原运行恢复，或先撤回同意再接续。撤了权的只写后一种。照做都只做一次。"""
         for revoked, way in ((False, "resume"), (False, "extend"), (True, "extend")):
             with self.subTest(revoked=revoked, way=way):
                 self.setUp()
-                self.question = self.replaced()
+                self.replaced()
                 if revoked:
                     self.now.revoke("r1", "local-user", "停")
                 told = next(item["next"] for item in self.now.shelf("r1")["not_sent"] if item.get("opportunity") == PLACE and item["kind"] == "planned")

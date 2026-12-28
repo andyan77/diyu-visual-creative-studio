@@ -265,6 +265,44 @@ class TraceTest(CastingCase):
         matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
         self.ok(self.extend("r9", "r8", matrix=matrix, **given))
 
+    def test_only_the_views_in_use_have_to_say_the_same(self):
+        """人物靠全景和近景看，带来的舞台那一版只有全景。只改近景的说明照常接，补的新任务做完。改全景的说明、任一关系换了看哪些视图仍不能接。"""
+        def views(matrix, relation, *names):
+            matrix["relations"][relation]["views"] = list(names)
+        views(self.matrix, 0, "full", "face")
+        self.begin()
+        self.ok(self.extend("r8", grant=self.another("g8", images=20), fill=aim("stage")))
+        self.now.deliver("r8")
+        given = {"grant": self.another("g9", images=20), "candidates": [self.of("stage", "r8")], "fill": aim("field")}
+        for name, change in {
+                "改全景": lambda matrix: matrix["views"][0].update(text="全景，要拍到脚"), "场景加近景": lambda matrix: views(matrix, 1, "full", "face"),
+                "人物不看近景": lambda matrix: views(matrix, 0, "full")}.items():
+            with self.subTest(name):
+                matrix = self.upgraded()
+                change(matrix)
+                self.assertEqual((self.extend("r9", "r8", matrix=matrix, **given)["status"], self.now.query("r9")["status"]), ("INVALID_INPUT", "NOT_FOUND"))
+        matrix = self.upgraded()
+        matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
+        self.ok(self.extend("r9", "r8", matrix=matrix, **given))
+        self.assertTrue(self.ok(self.now.deliver("r9"))["complete"])
+        self.assertEqual(len(self.mine("r9")), 2)
+
+    def test_a_lock_judged_from_the_changed_view_needs_review(self):
+        """锁定着人物时改近景的说明：带来的那一版用不到近景，可以接，但锁定按待复核处理，先不规划也不派发。"""
+        self.matrix["relations"][0]["views"] = ["full", "face"]
+        self.begin()
+        self.ok(self.extend("r8", grant=self.another("g8", images=20), fill=aim("stage")))
+        self.now.deliver("r8")
+        self.ok(self.now.lock("r8", self.of("home", "r8"), "cast"))
+        matrix = self.upgraded()
+        matrix["views"][1]["text"] = "人物近景，正脸，看得清手"
+        done = self.extend("r9", "r8", matrix=matrix, grant=self.another("g9", images=20), candidates=[self.of("stage", "r8")], fill=aim("field"))
+        self.assertEqual(([(item["relation"], item["recheck"]) for item in done["locks"]], self.mine("r9")), ([("cast", True)], []), done)
+        self.assertEqual((done["status"], "请重新锁定或解除，再执行 resume" in done["reasons"][0]), ("CONFLICT", True))
+        self.ok(self.now.lock("r9", self.of("home", "r8"), "cast", locked=False))
+        self.ok(self.now.resume("r9"))
+        self.assertEqual(len(self.mine("r9")), 2)
+
     def test_a_matrix_that_changes_the_old_task_is_not_accepted(self):
         """新版改了带来的任务的说法：拿新说法判断旧成果就不是当时派发的那一项，登记之前就拒绝。"""
         self.begin()

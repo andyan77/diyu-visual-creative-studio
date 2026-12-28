@@ -104,7 +104,7 @@ class Weighing:
     sent 表示执行端可能已经收下它，不能再换，只核当初的依据还在不在。其中 sure 表示确有一份收下了，其余几份照做；
     unclear 不为空，是说不清到底收下没有、或收下之后没有下文，写明接下来怎么办。能证明从未收下的不算派发。
     rest 表示还有几份没有交出去。over 不为空，是没有一份确实收下、用户又放弃了说不清的一份，其余几份不发，写明到此为止还是等另一份查清。
-    assigned 是已登记的替换。closed 是现在一律不能再派发的原因。left 是决定时的余量。
+    assigned 是已登记的替换。closed 是现在一律不能再派发的原因，其中 moved 是已经转交给别的运行。left 是决定时的余量。
     late 表示过了 until 还没有派发：只认那之前存下的回答，不再问也不再等。
     """
 
@@ -118,6 +118,7 @@ class Weighing:
     rest: bool
     over: str | None
     closed: str | None
+    moved: bool
     assigned: dict | None
     until: float
     late: bool
@@ -478,15 +479,21 @@ class Studio:
                  for row in sealed.rows for place in (f"{row.batch}/{row.opportunity}",)}
         return onward(run_id, plan, view, self._moved(run_id, view), self._shifted(run_id), self.harness.barred(run_id, {}, "ideation"), kept, first)
 
-    @staticmethod
-    def _first(run_id: str, matrix, locks, task=None, agreed: bool = False) -> tuple[str, ...]:
-        """从这次运行接续之前先要做的：撤回同意，解除任务会改动的锁定，处理待复核的。"""
+    def _first(self, run_id: str, matrix, locks, task=None, agreed: bool = False) -> tuple[str, ...]:
+        """从这次运行接续之前先要做的：撤回同意，解除任务会改动的锁定，处理待复核的。那一版现在锁定不了的，只写解除。"""
         changed = cie.touched(matrix, task, locks) if task else ()
+
+        def anew(lock: Lock) -> str:
+            command = f"lock --run {run_id} --candidate {lock.candidate} --relation {lock.relation}"
+            try:
+                self._lockable(run_id, lock.candidate, lock.relation)
+            except Refused:
+                return f"解除待复核的“{lock.text}”（{command} --release，那一版现在不能重新锁定）"
+            return f"重新锁定待复核的“{lock.text}”（{command}），或加 --release 解除"
         return (
             *(["在选稿网页上撤回对这次改派的同意"] if agreed else []),
             *(f"解除它会改动的锁定“{lock.text}”（lock --run {run_id} --candidate {lock.candidate} --relation {lock.relation} --release）" for lock in changed),
-            *(f"重新锁定待复核的“{lock.text}”（lock --run {run_id} --candidate {lock.candidate} --relation {lock.relation}），或加 --release 解除"
-              for lock in locks if lock.recheck and lock not in changed))
+            *(anew(lock) for lock in locks if lock.recheck and lock not in changed))
 
     def _told(self, run_id: str, positions: list[dict]) -> list[dict]:
         """各位置的下一步。Harness 只按执行情况写，这里换成按现在的计划和锁定走得通的。"""
@@ -869,7 +876,7 @@ class Studio:
             over = "用户已放弃说不清的一份，" + (
                 f"{'其余几份先不发。对账查明另一份已经收下，才会做完其余的；' if rest else '另一份还在对账，'}没有收下或到截止仍查不清，就到此为止。"
                 if waiting else f"{'其余几份不再发出，' if rest else ''}这个机会到此为止。")
-        return Weighing(place, compute, kinds, left, sent, sure, unclear, rest, over, closed, assigned, until, late)
+        return Weighing(place, compute, kinds, left, sent, sure, unclear, rest, over, closed, bool(taken), assigned, until, late)
 
     def _settle(self, run_id: str) -> tuple[set[str], object, list[dict]]:
         """留下的机会该做什么，只在这里决定：依据齐全就登记替换，依据没了就换回原来的任务，还在等就先留着。
@@ -985,6 +992,7 @@ class Studio:
         """留下的机会现在是什么情况，用到了哪些回答，以及换过的任务。
 
         supplied 为 None 时只查看，不登记问题。已经派发的也不再提问，只看当初的依据还在不在，主责仍可更正。
+        offers 是等用户回答的，decided 是用户答过、现在还能改口的：派发或转交之后就没有了，撤权之后仍可撤回。能不能存下只由 confirm 判断。
         """
         found = self._weigh(run_id)
         if not found:
@@ -1000,12 +1008,17 @@ class Studio:
                 **{name: basis[name] for name in ("opportunity", "planned", "ground", "want", "candidates", "finding", "confirmation", "stand_in")},
                 "task_id": task["id"], "text": task["text"], "sent": found.sent, "stale": stale})
         open_ = not found.sent
+
+        def shown(asked, members, relation: str) -> dict:
+            return {"question_id": asked.id, "text": asked.text, "members": list(members), "relation": relation}
         return {
             "opportunity": found.place, "sent": found.sent, "until": found.until if open_ else None, "next": self._next(run_id, found, result),
             "assigned": changed[0] if changed else None,
             "waiting": list(result.waiting) if open_ else [], "reasons": list(result.reasons) if open_ else [],
             "needs": self._needs(result) if open_ else [],
-            "offers": [{"question_id": q.id, "text": q.text, "members": list(result.members), "relation": result.relation} for q in result.offers] if open_ else [],
+            "offers": [shown(item, result.members, result.relation) for item in result.offers] if open_ else [],
+            "decided": [
+                {**shown(item.question, item.members, item.relation), "answer": item.answer} for item in result.decided] if open_ and not found.moved else [],
             "ablations": dump(result.ablations),
         }, (*result.used, *amended), changed
 

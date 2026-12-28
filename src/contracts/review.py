@@ -589,10 +589,21 @@ class Ablation:
 
 
 @dataclass(frozen=True)
+class Decided:
+    """用户对一个现行问题已经作出的回答，连同当时要看的几版方案和要比的那项关系。"""
+
+    question: Question
+    answer: str
+    members: tuple[str, ...]
+    relation: str
+
+
+@dataclass(frozen=True)
 class ReassignResult:
     """change 为空时，waiting 列出还在等什么。两者都空即已有结论：沿用原计划，原因见 reasons。
 
     needs 问主责，offers 请用户看图确认，members 是要看的几版方案，relation 是要比的那项关系。
+    decided 是用户已经答过、现在仍算数的，派发之前可以改口。
     """
 
     status: Status
@@ -602,6 +613,7 @@ class ReassignResult:
     offers: tuple[Question, ...] = ()
     members: tuple[str, ...] = ()
     relation: str | None = None
+    decided: tuple[Decided, ...] = ()
     ablations: tuple[Ablation, ...] = ()
     used: tuple[str, ...] = ()
     reasons: tuple[str, ...] = ()

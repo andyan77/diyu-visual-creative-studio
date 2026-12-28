@@ -17,7 +17,7 @@ from cie.state import TRIED, align, respond, short
 from cie.tasks import SOURCES, firm, propose
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Feature, Finding, Preview, ProbeResult, ReassignResult, SearchState,
+    ABSENT, UNKNOWN, USER, Ablation, Change, Confirmation, Decided, Feature, Finding, Preview, ProbeResult, ReassignResult, SearchState,
 )
 from contracts.search import OPEN, SearchSpec, TaskPlan, TaskSpec, Want
 
@@ -55,6 +55,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
     shown = {item.question_id: item for item in parse(tuple[ProbeResult, ...], probes, "对照图")}
     seen = {(item.candidate, item.view) for item in parse(tuple[Preview, ...], previews, "预览图") if not item.lost}
     ablations: dict[str, Ablation] = {}
+    decided: list[Decided] = []
 
     def result(early: bool = False, **found) -> ReassignResult:
         for item in findings:
@@ -63,7 +64,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
                     ("unknown", "依据后来变了，这次对照不再采用") if item.question_id in shown else
                     ("waiting", "先等其他机会的结果") if early else ("needless", "它的结论不影响现在的决定，不执行")))
         return ReassignResult(
-            "NEEDS" if found.get("needs") else "OK", ablations=tuple(ablations.values()), used=(*asked.used, *agreed.used), **found)
+            "NEEDS" if found.get("needs") else "OK", decided=tuple(decided), ablations=tuple(ablations.values()), used=(*asked.used, *agreed.used), **found)
 
     if plan.mode != "FEEDBACK_REASSIGN":
         return result(reasons=("预先规划模式不改派",))
@@ -110,6 +111,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
         given = agreed.get(second)
         if not given:
             return result(offers=(second,), members=ground.candidates, relation=ground.want.relation, waiting=("等用户看图确认",))
+        decided.append(Decided(second, given.answer, ground.candidates, ground.want.relation))
         if given.answer != "confirmed":
             reasons.append("用户看图后没有同意改派")
             continue

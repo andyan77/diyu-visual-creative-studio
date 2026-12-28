@@ -92,14 +92,15 @@ class Desk:
         }
 
     def _feedback(self, found: dict | None) -> dict | None:
-        """留作反馈改派的机会：还在等什么，等用户看图确认的是哪几版、看哪个视图。"""
+        """留作反馈改派的机会：还在等什么，用户现在能决定的是哪几件、各看哪几版的哪个视图。答过的带着现在的回答，可以改口。"""
         if not found:
             return None
         views = {item.id: next(iter(item.views), None) for item in self.matrix.relations}
         offers = [
-            {**{name: item[name] for name in ("question_id", "text", "members")}, "view": views[item["relation"]]} for item in found["offers"]]
+            {**{name: item[name] for name in ("question_id", "text", "members")}, "view": views[item["relation"]], "answer": item.get("answer")}
+            for item in (*found["decided"], *found["offers"])]
         if offers and self.stand_in and not self.rehearsal:
-            return {"sent": False, "next": f"{found['next']}。这是正式运行，改派须在不带 --rehearse 的页面上确认", "offers": []}
+            return {"sent": False, "next": f"{found['next']}。这是正式运行，改派须在不带 --rehearse 的页面上确认或改口", "offers": []}
         return {"sent": found["sent"], "next": found["next"], "offers": offers}
 
     def _locks(self, found: dict) -> list[dict]:

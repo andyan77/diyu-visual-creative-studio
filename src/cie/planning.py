@@ -97,8 +97,8 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
     """接续的起点：一份还没有任何新任务的计划，只列出带来的位置。before 是父运行的矩阵，carried 是（位置，任务），drawn 是带来的图用到的视图。
 
     旧任务在新矩阵里的要求必须逐字相同，否则拿新说法判断旧成果，就不是当时实际派发的那一项了。
-    带来的判断是照原来的取证条件作的。带来的方案必须看的和已经有图的视图，只要新旧矩阵里有一项关系用到它，这项关系看哪些视图、
-    各按什么要求看就不能变。只改显示名称的和用不到的不算。
+    带来的判断是照原来的取证条件作的。带来的方案必须看的和已经有图的视图，只要新旧矩阵里有一项关系用到它，这项关系看哪些视图就不能变，
+    其中用到的视图按什么要求看也不能变。只改显示名称的、只改用不到的视图怎样看的不算。
     """
     try:
         spec, before = parse(SearchSpec, spec), normalize(parse(Matrix, before))
@@ -111,7 +111,8 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
         used, old, new = {*drawn, *(view for _, task in carried for view in before.needed(task))}, before.sights(), rules.sights()
         for key, seen in old.items():
             now = new.get(rules.names.get(key), seen)
-            if now != seen and used & {view for view, _ in (*seen, *now)}:
+            mine, theirs = ([(view, text if view in used else None) for view, text in found] for found in (seen, now))
+            if mine != theirs and used & {view for view, _ in (*seen, *now)}:
                 raise ContractError(
                     f"新矩阵改了“{rules.relations[rules.names[key]].label or key}”要看的视图或视图的要求，带来的图和判断是照原来的作的，不能直接接续。请用原来的矩阵，或不带用到它的方案")
     except ContractError as error:

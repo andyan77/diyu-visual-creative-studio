@@ -7,7 +7,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from reassign import LENGTH, RHYTHM as CUFF, ROLES, FeedbackCase
+from reassign import LENGTH, PLACE, RHYTHM as CUFF, ROLES, FeedbackCase
 from casting import CastingCase
 from visual import ORDER, VisualCase
 
@@ -100,16 +100,74 @@ class FeedbackPageTest(Browser, FeedbackCase):
         sent = len(self.texts())
         self.assertEqual(self.get("confirm", {"question": offer["question_id"], "answer": "confirmed"})[0], 200)
         after = self.state()["feedback"]
-        self.assertEqual((after["offers"], after["sent"], len(self.texts())), ([], False, sent))
+        self.assertEqual((after["offers"], after["sent"], len(self.texts())), ([{**offer, "answer": "confirmed"}], False, sent))
         self.assertIn("执行 resume 就会换任务并派发", after["next"])
         self.now = self.studio()
         self.now.resume("r1")
         self.now.deliver("r1", stand_in=True)
         self.open()
         done = self.state()
-        self.assertEqual((done["feedback"]["sent"], len(done["listed"])), (True, 3))
+        self.assertEqual((done["feedback"]["sent"], done["feedback"]["offers"], len(done["listed"])), (True, [], 3))
         self.assertTrue(any("机会 3 按反馈换过任务" in line for line in done["notices"]))
         self.assertNotIn(CUFF, json.dumps(done, ensure_ascii=False))
+
+    def answered(self):
+        """重新打开网页，看到的问题和现在的回答。"""
+        self.open()
+        return [(item["question_id"], item["answer"]) for item in self.state()["feedback"]["offers"]]
+
+    def test_the_answer_can_be_changed_until_it_is_taken(self):
+        """执行端收下之前，重新打开网页都看得到现在的回答，三种之间随便改，最后一次算数。"""
+        for *before, last in (("confirmed", "skipped"), ("confirmed", "rejected"), ("skipped", "confirmed"), ("rejected", "skipped", "confirmed")):
+            with self.subTest(before=before, last=last):
+                self.setUp()
+                question = self.offered()
+                self.assertEqual(self.answered(), [(question, None)])
+                for answer in (*before, last):
+                    self.assertEqual(self.get("confirm", {"question": question, "answer": answer})[0], 200)
+                    self.assertEqual(self.answered(), [(question, answer)])
+                self.now = self.studio()
+                self.now.resume("r1")
+                self.assertEqual(self.got(), (0, 1) if last == "confirmed" else (1, 0))
+                self.assertEqual(self.answered(), [], "已经收下的不给改")
+
+    def test_after_the_leave_is_withdrawn_consent_can_only_be_taken_back(self):
+        """撤权之后仍可撤回同意，再想同意的当场写明不行，原来的回答不变。"""
+        question = self.offered()
+        self.now.confirm("r1", question, "confirmed")
+        self.now.revoke("r1", "local-user", "停")
+        self.assertEqual(self.answered(), [(question, "confirmed")])
+        self.assertEqual(self.get("confirm", {"question": question, "answer": "rejected"})[0], 200)
+        code, _, body = self.get("confirm", {"question": question, "answer": "confirmed"})
+        self.assertEqual((code, "已撤权" in body.decode()), (409, True))
+        self.assertEqual(self.answered(), [(question, "rejected")])
+
+    def test_what_is_out_of_date_or_handed_over_is_not_offered(self):
+        """问题已经不是现行的，或这个机会转交给了别的运行，网页都不再给改。"""
+        for name in ("依据变了", "转交"):
+            with self.subTest(name):
+                self.setUp()
+                question = self.offered()
+                self.now.confirm("r1", question, "skipped" if name == "转交" else "confirmed")
+                if name == "转交":
+                    done = self.now.extend("r2", "r1", {**self.grant, "id": "r2"}, resumed=[PLACE], dispatch=False)
+                    self.assertEqual(done["status"], "OK", done)
+                else:
+                    self.amend("rejected")
+                self.assertEqual(self.answered(), [])
+
+    def test_a_formal_answer_is_changed_only_on_the_formal_page(self):
+        self.rehearse = False
+        question = self.offered()
+        self.now.confirm("r1", question, "confirmed")
+        self.open()
+        shown = self.state()["feedback"]
+        self.assertEqual((shown["offers"], "页面上确认或改口" in shown["next"]), ([], True))
+        self.assertNotEqual(self.get("confirm", {"question": question, "answer": "skipped"})[0], 200)
+        self.open(stand_in=False)
+        self.assertEqual([item["answer"] for item in self.state()["feedback"]["offers"]], ["confirmed"])
+        self.assertEqual(self.get("confirm", {"question": question, "answer": "skipped"})[0], 200)
+        self.assertEqual([item["answer"] for item in self.state()["feedback"]["offers"]], ["skipped"])
 
     def test_a_rehearsal_page_on_a_formal_run_cannot_change_its_task(self):
         """页面不给改派按钮并说明去哪里确认。绕过页面直接提交也会被拒绝。"""
