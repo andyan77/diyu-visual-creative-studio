@@ -261,10 +261,10 @@ class GoodsTest(TogetherCase):
                 return {**super().observation(text, fields, names), **(answer if work in text else {})}
         return self.prepare(executor=Careful).deliver("r1", judge=True)
 
-    def redrawn(self, work, view):
-        """不另写问题，直接重出这一张，返回实际发出的全文。"""
+    def redrawn(self, work, view, issue=None):
+        """重出这一张，返回实际发出的全文。缺省不另写问题，用看图时记下的。"""
         find = lambda: next(item for item in self.now.query("r1")["positions"] if item["position"] == f"{self.id_of(work)}/{view}")["request_id"]
-        self.assertEqual(self.now.redo("r1", find(), "user_request")["status"], "OK")
+        self.assertEqual(self.now.redo("r1", find(), "user_request", issue)["status"], "OK")
         return self.executor.ledger()[find()]["received"][-1]
 
     def test_what_is_wrong_with_the_goods_reaches_the_redraw(self):
@@ -307,13 +307,14 @@ class GoodsTest(TogetherCase):
 
     def test_an_unclear_result_is_asked_again_then_left_to_a_person(self):
         """判了不符或待核却没有写明问题，或没有照给定的几种写：回答不用，再问一次，仍不行就留给人。"""
-        for result in ("不符", "待核：", "差不多", "不符:full", "相符：但扣子少两粒"):
+        for result in ("不符", "待核：", "待核：无", "不符：无", "待核：无。", "差不多", "不符:full", "相符：但扣子少两粒"):
             with self.subTest(result):
                 self.setUp()
                 done = self.ask_about(result_1_full=result, flaw_full="裤线不清楚")
                 self.assertEqual((done["status"], [need["subject"] for need in done["needs"]]), ("NEEDS", [self.id_of(INVERT)]))
                 self.assertEqual(sum(kind == "observation" and INVERT in text for kind, text, _ in self.model.seen), 2)
                 self.assertEqual(len(self.now.harness.recorded("r1", "observation")), 2)
+                self.assertNotIn("商品:衬衫与毛衣 ", self.redrawn(INVERT, "full", "裤线不清楚").split("上一张图有问题：")[1].split("\n")[0])
 
     def test_the_check_comes_last_and_the_rest_reads_as_before(self):
         """逐件核对排在最后，前面几栏与没有核对时逐字相同。只有带着上一次问题的图，才多一句已改正的写在哪里。"""

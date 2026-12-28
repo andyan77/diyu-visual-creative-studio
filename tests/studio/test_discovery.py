@@ -73,6 +73,32 @@ class DiscoveryTest(FeedbackCase):
         self.assertEqual(sorted(asked), [False, False, True])
         self.assertIn(OPEN, [item["direction"] for item in done["directions"]])
 
+    def test_nothing_with_a_full_stop_is_still_nothing(self):
+        """约定没有就写无的各栏，写成“无。”也一样：不多出图的问题、深化建议、新关系，排序照样收下，都只问一次。"""
+        found = []
+        for word in ("无", "无。"):
+            class Model(Reader):
+                facts, works = self.facts, self.effects
+
+                def observation(self, text, fields, names):
+                    return {**super().observation(text, fields, names), **{name: word for name in fields if name.startswith(("flaw_", "new_"))}}
+
+                def appraisal(self, text, fields, names):
+                    return {**super().appraisal(text, fields, names), "develop": word}
+
+                def ranking(self, text, fields, names):
+                    return {**super().ranking(text, fields, names), "order": word}
+            self.setUp()
+            Model.names, Model.seen = self.names, []
+            self.now = self.studio(ask=None, executor=Model)
+            self.start(self.now)
+            done = self.now.deliver("r1", judge=True, stand_in=True)
+            self.assertTrue([text for _, text, _ in Model.seen if "new_relation" in text])
+            self.assertEqual({len(place["requests"]) for place in self.now.harness.query("r1")["positions"] if place["use"] == "review"}, {1})
+            found.append(done)
+        self.assertEqual(found[0]["status"], "OK", found[0])
+        self.assertEqual(found[0], found[1])
+
     def test_a_reservation_survives_feedback(self):
         """反馈模式下，留下的是定向任务，开放发现照常派发，换题之后预留还在。"""
         self.commission |= {"mode": "FEEDBACK_REASSIGN", "opportunities": 4}

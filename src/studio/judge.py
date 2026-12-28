@@ -186,7 +186,7 @@ class ModelJudge:
                     continue
                 result = next((known for known in (SAME, HIDDEN, WRONG, UNSURE) if said.startswith(known)), "")
                 issue = said.removeprefix(result).strip(" ：:，,。；;")
-                if issue in self.views:
+                if issue in (NONE, *self.views):
                     issue = ""
                 bad = result in (WRONG, UNSURE)
                 if not result or (not (issue or spare) if bad else issue):
@@ -268,6 +268,6 @@ class ModelJudge:
 
 
 def _plain(value) -> str:
-    """执行端可能把一段话分成几条返回。"""
-    text = "；".join(value) if isinstance(value, list) else value
-    return parse(str, text, "回答").strip()
+    """执行端可能把一段话分成几条返回。没有内容写成“无。”的，与约定的写法一样读。"""
+    text = parse(str, "；".join(value) if isinstance(value, list) else value, "回答").strip()
+    return NONE if text.rstrip("。") == NONE else text
