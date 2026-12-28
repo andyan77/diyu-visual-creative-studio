@@ -130,7 +130,7 @@ class ModelJudge:
         for key, item in self.relations.items():
             fields[f"effect_{key}"] = (
                 "只写一个标识：" + "、".join([*(effect.id for effect in item.effects), UNKNOWN, ABSENT]) + "。都不符合的写 new:加一句话说明")
-        fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图的问题，没有就写{NONE}" for item in pictures}
+        fields |= {f"flaw_{item.view}": f"{self.views[item.view]}图现在还有的问题，没有就只写{NONE}。原来的问题已经改正的写进 basis，不写在这里" for item in pictures}
         goods = self._goods(pictures)
         # 先逐件核对，再写图的问题，次序就是返回字段的次序。
         fields = {**goods, **fields, "basis": "依据，写明在图里哪个位置看到"}
