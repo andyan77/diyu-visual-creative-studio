@@ -8,8 +8,8 @@ from collections import Counter
 
 from support import direction, matrix, spec, vary
 
-from cie import brief, plan, wished
-from cie.matrix import MEANS, normalize
+from cie import brief, left, plan, wished
+from cie.matrix import LOOSE, MEANS, REST, normalize
 from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose
@@ -272,7 +272,8 @@ class PremiseTest(unittest.TestCase):
         """没有写 states 的矩阵：摘要、整份计划和每项任务的实发要求，合成一个摘要。"""
         given = self.given()
         found = self.solve(given, 6, answer)
-        return digest([parse(Matrix, given), dump(found), [brief(given, task) for task in found.plan.tasks]])[:16]
+        # 指定了状态的任务后来多了一句“其余由你定”，别的字都没有变。
+        return digest([parse(Matrix, given), dump(found), [tuple(line for line in brief(given, task) if line != REST) for task in found.plan.tasks]])[:16]
 
     def test_a_matrix_without_it_reads_exactly_as_before(self):
         """两个摘要是加这个字段之前的代码（8ce5365）算出来的。"""
@@ -412,7 +413,7 @@ class WordsTest(unittest.TestCase):
         self.assertNotIn("明 的样子", "\n".join(lines))
 
     def test_rules_that_touch_none_of_its_states_are_not_sent(self):
-        """互斥和前置条件里，本行一个状态都没取到的不送，变量相同也不送。取到了的照送。规划照样都守。"""
+        """互斥和前置条件里，本行一个状态都没取到的不送。取到了一头、另一头本行已经取了别的状态的互斥，不会再犯，也不送。规划照样都守。"""
         given = self.given()
         given["dimensions"][1]["states"].append({"id": "半", "text": "半 的样子"})
         given["conflicts"].append({"states": [pick("松紧", "紧"), pick("明暗", "暗")], "reason": "紧的才怕暗"})
@@ -424,7 +425,35 @@ class WordsTest(unittest.TestCase):
             if task.direction == "甲":
                 row = {item.dimension: item.state for item in task.states}
                 told[row["松紧"], row["明暗"]] = sorted(line.rpartition("，")[2] for line in brief(given, task) if line.startswith("成立条件："))
-        self.assertEqual(told, {("松", "明"): ["会显得脏"], ("紧", "明"): ["紧的才怕暗", "紧要靠明"], ("半", "明"): [], ("半", "暗"): ["会显得脏", "紧的才怕暗"]})
+        self.assertEqual(told, {("松", "明"): [], ("紧", "明"): ["紧要靠明"], ("半", "明"): [], ("半", "暗"): []})
+
+    def test_a_clash_is_sent_only_while_it_can_still_happen(self):
+        """另一头没有指定的照送。本次已经定成别的状态的不送。"""
+        self.assertIn("会显得脏", str(brief(self.given(), self.task(self.given()))))
+        given = {**self.given(), "settled": [pick("明暗", "明")]}
+        given["search_directions"] = given["search_directions"][:1]
+        self.assertNotIn("会显得脏", str(brief(given, self.task(given))))
+
+    def test_what_is_not_named_is_left_to_the_creator_with_its_material(self):
+        """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。没有指定状态的任务一个字不变。"""
+        given = self.given()
+        given["relations"][0]["dimensions"] = ["松紧", "明暗", "层次", "远近"]
+        given["dimensions"][2]["basis"] = [{"id": "K8", "text": "原文：明暗看交界"}, {"id": "K7", "text": "原文：松紧看外沿"}]
+        given["dimensions"] += [{"id": "层次", "type": "open", "label": "层次多少", "found": "委托提到", "states": [{"id": name, "text": name} for name in ("单", "叠")]},
+                                {"id": "远近", "type": "open", "basis": [{"id": "K9", "text": "原文：远近"}], "states": [{"id": name, "text": name} for name in ("远", "近")]}]
+        given["settled"] = [pick("远近", "近")]
+        task = self.task(given)
+        self.assertEqual(left(given, task), ("层次", "明暗"), "已经定下的不算")
+        lines = brief(given, task)
+        self.assertEqual([line for line in lines if line.startswith(LOOSE)], [f"{LOOSE}：“层次多少”是本次新发现的，依据：委托提到", f"{LOOSE}（K8）：原文：明暗看交界"])
+        self.assertEqual((lines.count(REST), str(lines).count("原文：松紧看外沿")), (1, 1), "同一条原文只附一次")
+        self.assertLess(lines.index("要变成：松紧程度——松 的样子"), lines.index(REST))
+        self.assertNotIn("要变成：明暗", str(lines))
+        given["search_directions"][0]["operators"][0]["varies"] = []
+        bare = next(task for task in solve(given, 4).plan.tasks if task.direction == "甲")
+        self.assertEqual((bare.states, left(given, bare)), ((), ()))
+        for words in (REST, LOOSE):
+            self.assertNotIn(words, str(brief(given, bare)))
 
     def test_inverting_reads_differently_from_varying(self):
         vary_, invert = self.given(), self.given(op="Invert")

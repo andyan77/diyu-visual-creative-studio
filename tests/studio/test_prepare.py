@@ -182,7 +182,7 @@ class CheckedTest(PackingCase):
             "不进任何交付方向": lambda found: found["delivery"].pop(1),
             "却没有挂视图": lambda found: found["relations"][0].update(confirmed_by="preview"),
             "不同状态不到两个": lambda found: found["variables"][0].update(states=found["variables"][0]["states"][:1]),
-            "没有任何操作去变它": lambda found: found["directions"][1]["operators"][0].update(varies=["opening"]),
+            "创作者看不到它": lambda found: (found["directions"][1]["operators"][0].update(varies=["opening"]), found["relations"][1].update(dimensions=["opening"])),
         }
         for number, (told, change) in enumerate(slips.items()):
             with self.subTest(told):
@@ -289,6 +289,44 @@ class CheckedTest(PackingCase):
             must(found)
         self.assertEqual(self.adapt(run_id="a3")["status"], "NEEDS")
         self.assertIn("必保任务 occasion 要另有一个不写 opens 的操作去做", str(Scribe.asked))
+
+    def test_what_no_operator_changes_is_left_to_the_creator(self):
+        """只变关键的：列了、没有操作去变的变量不算错，对账里看得出留给创作者，原文照样附到。另一方核对时也知道这不算漏。"""
+        Scribe.script["usage"] = [self.changed("usage", lambda found: found["directions"][1]["operators"][0].update(varies=["opening"]))]
+        done = self.made()
+        self.assertEqual(self.steps().count("usage"), 1, "一次就过")
+        self.assertIn("是留给创作者定，原文会照样附给创作者，不算漏", next(text for name, text in Scribe.asked if name == "space"))
+        self.assertEqual({item["direction"]: ([state["variable"] for state in item["states"]], item["left"]) for item in done["tasks"] if item["states"]},
+                         {"occasion": (["order", "use"], []), "structure": (["opening"], ["cells"])})
+        studio = self.studio()
+        self.go(done, studio=studio)
+        structure = next(text for name, text in self.texts() if "换一种开口和分格来组织物品" in text and "交给" not in text and "专业资料：" not in text)
+        for number in (8, 10):
+            self.assertIn(MATERIAL.splitlines()[number - 1], structure)
+        self.assertIn("参考资料，没有指定状态（K2）：", structure)
+        self.assertIn("上面没有指定的，由你按委托和专业判断决定", structure)
+
+    def test_a_state_that_needs_another_is_never_lost_quietly(self):
+        """变到的状态要先有另一个的，那一个没有写进同一个操作、也没有定下：带原因退回，不悄悄少一个状态。"""
+        def only(settled=None):
+            def change(found):
+                found["directions"][1]["operators"][0].update(varies=["cells"])
+                if settled:
+                    found["variables"][0].update(settled=settled)
+            return change
+        self.assertIn("搜索方向 structure 的 Vary 变化 cells，其中 pouch 要先有 opening=front，opening 却没有写进这个操作的 varies", self.once(only()))
+        self.setUp()
+        self.assertIn("本次却定成了 top，这个状态做不成", self.once(only("top")))
+        Scribe.script["usage"], Scribe.asked = [self.changed("usage", only("front"))], []
+        done = self.made(run_id="a2")
+        self.assertEqual(self.steps().count("usage"), 1, "已经定下的就行")
+        self.assertEqual(done["files"]["matrix"]["settled"], [{"dimension": "opening", "state": "front"}])
+
+    def test_what_a_must_have_names_is_written_in_full(self):
+        """必保任务点名了的变量，要由同一个操作一起变。"""
+        def change(found):
+            found["directions"][0]["operators"][0].update(varies=["order"])
+        self.assertIn("必保任务 occasion 的 Vary 点名的 use 没有写进同一个操作的 varies", self.once(change))
 
     def test_a_premise_says_which_states_keep_it(self):
         """要解除的前提没有写明哪些状态仍在保留它：带原因退回一次。写明了，解除它的任务就不取。"""

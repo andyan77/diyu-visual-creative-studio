@@ -2,7 +2,7 @@
 
 plan 规划任务，inherit 给出接续的起点，observe 认出实际作用，compare 比较候选，advance 更新搜索状态并建议下一步，
 reassign 判断留下的机会要不要换任务，deliver 组织清单，merging 核对一组合并还是不是请用户确认的那一组，
-needed 列出看清一项任务的结果要哪些视图，brief 列出一项任务要求做什么。
+needed 列出看清一项任务的结果要哪些视图，brief 列出一项任务要求做什么，left 列出同一关系里留给创作者定的变量。
 holding 把一项锁定写成任务要守的要求，meaning 给出一类作用在一份矩阵里的含义，供核对锁定是否还是原来的意思。
 touched 列出一项任务会改动哪几项锁定，规划时的拒绝和给用户的提示都取它。
 usable 给出去掉已隔离部分的矩阵，供展示和表达用。wished 按状态数估算要几次机会。
@@ -22,8 +22,8 @@ from cie.delivery import deliver, merging
 from cie.feedback import reassign
 from cie.matrix import usable
 from cie.observing import compare, observe
-from cie.planning import brief, holding, inherit, isolated, meaning, met, needed, plan, touched, wished
+from cie.planning import brief, holding, inherit, isolated, left, meaning, met, needed, plan, touched, wished
 from cie.state import advance
 from cie.tasks import satisfies
 
-__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "isolated", "meaning", "merging", "met", "needed", "observe", "plan", "reassign", "satisfies", "touched", "usable", "wished"]
+__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "holding", "inherit", "isolated", "left", "meaning", "merging", "met", "needed", "observe", "plan", "reassign", "satisfies", "touched", "usable", "wished"]

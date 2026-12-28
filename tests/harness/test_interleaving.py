@@ -18,6 +18,22 @@ from harness.controlled import ControlledExecutor
 from harness.store import Busy
 
 
+@contextmanager
+def until_stopped(executor):
+    """让模拟的 slow 一直做到取消写进账本才往下走。用先后次序代替抢时间，机器再慢也不会先做完。"""
+    execute, mine = executor._execute, threading.local()
+
+    def begin(request, *rest):
+        mine.id = request.request_id
+        return execute(request, *rest)
+
+    def hold(_):
+        assert until(lambda: executor.ledger()[mine.id]["cancelled"], 30), "一直没有收到取消"
+
+    with mock.patch.object(executor, "_execute", begin), mock.patch("harness.controlled.time", mock.Mock(wraps=time, sleep=hold)):
+        yield
+
+
 class RevokeTest(HarnessCase):
     def send_with(self, harness, before=lambda: None, during=lambda: None):
         """发送途中插入动作：before 在受理之前，during 在执行端收下这一步之内。"""
@@ -60,7 +76,7 @@ class RevokeTest(HarnessCase):
                 time.sleep(0.4)
                 self.assertFalse(revoking[0].done())
 
-            with self.send_with(harness, during=during):
+            with until_stopped(harness.executor), self.send_with(harness, during=during):
                 done = harness.submit(task())
             self.assertEqual(revoking[0].result()["positions"][0]["state"], "cancelled")
         self.assertEqual(self.order("accepted", "revoked"), ["accepted", "revoked"])
@@ -79,7 +95,7 @@ class RevokeTest(HarnessCase):
                 time.sleep(0.3)
 
             began = time.time()
-            with self.send_with(harness, during=during), mock.patch.object(harness, "_remaining", return_value=600):
+            with until_stopped(harness.executor), self.send_with(harness, during=during), mock.patch.object(harness, "_remaining", return_value=600):
                 done = harness.submit(task())
             revoking[0].result()
         events = {item["kind"]: item for item in harness.query("r1", done["request"]["request_id"])["request"]["events"]}
@@ -154,7 +170,8 @@ class HardLimitTest(HarnessCase):
     def test_overtime_is_stopped_at_the_limit(self):
         """时长是硬限：到时先请执行端停止，确认停止后才释放并发。"""
         harness = self.open(faults={"标题": "slow"}, request_timeout_s=1, concurrency=1)
-        done = harness.submit(task())["request"]
+        with until_stopped(harness.executor):
+            done = harness.submit(task())["request"]
         self.assertEqual(done["state"], "failed")
         self.assertIn("已确认停止", done["note"])
         self.assertEqual(harness.submit(task("t2", "把正文改短"))["request"]["state"], "received")
@@ -360,7 +377,7 @@ class HardLimitTest(HarnessCase):
                         self.assertTrue(until(lambda: harness.query(name)["positions"][0]["state"] != "sent"))
                     return stopped
 
-                with mock.patch.object(harness.executor, "cancel", cancel_then_wait):
+                with until_stopped(harness.executor), mock.patch.object(harness.executor, "cancel", cancel_then_wait):
                     first = harness.submit(task(run_id=name, grant_id=name))
                 self.assertEqual((first["request"]["state"], first["balance"]), ("failed", {"calls": 1}))
                 after = harness.resume(name)

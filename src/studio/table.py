@@ -301,7 +301,7 @@ def check(
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
         *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements), *_directions(table, commission, requirements),
-        *_dependent(table, commission), *_premises(table)]
+        *_dependent(table, commission), *_premises(table), *_needed(table)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
@@ -359,6 +359,9 @@ def _entries(table: Table, inventory: Inventory, material: Material) -> list[str
 def _variables(table: Table) -> list[str]:
     wrong = _twice((item.id for item in table.variables), "变量")
     used = {name for item in table.directions for use in item.operators for name in use.varies}
+    # 没有操作去变的留给创作者定。他拿到的是任务所在那项关系的资料，不在里面的谁也看不到。
+    aimed_at = {item.relation for item in table.directions if any(use.varies for use in item.operators)}
+    seen = used | {name for item in table.relations if item.id in aimed_at for name in item.dimensions}
     for item in table.variables:
         where = f"变量 {item.id}"
         if not item.basis and not item.found:
@@ -371,8 +374,26 @@ def _variables(table: Table) -> list[str]:
             continue
         if len({state.text for state in item.states if not state.same_as}) < 2:
             wrong.append(f"{where} 的不同状态不到两个，没有选择余地")
-        if item.id not in used:
-            wrong.append(f"{where} 列了却没有任何操作去变它")
+        if item.id not in seen:
+            wrong.append(f"{where} 没有操作去变它，也不在任何一项要改的关系里，创作者看不到它。写进它起作用的那项关系的 dimensions")
+    return wrong
+
+
+def _needed(table: Table) -> list[str]:
+    """一个操作变到的状态要先有另一个的，那一个也要由它一起变，或者本次已经定下。否则规划会把这个状态当成做不成的，悄悄少掉。"""
+    known = {item.id: {state.id: state.same_as or state.id for state in item.states} for item in table.variables}
+    settled, wrong = {item.id: known[item.id].get(item.settled) for item in table.variables if item.settled}, []
+    for item in table.conditions:
+        state, needs = item.state, item.needs
+        for way in table.directions:
+            for use in way.operators:
+                if state.dimension not in use.varies or needs.dimension in use.varies:
+                    continue
+                where = f"搜索方向 {way.id} 的 {use.op} 变化 {state.dimension}，其中 {state.state} 要先有 {needs.dimension}={needs.state}"
+                if needs.dimension not in settled:
+                    wrong.append(f"{where}，{needs.dimension} 却没有写进这个操作的 varies，也没有定下，这个状态会做不成。把 {needs.dimension} 一起写进 varies 和这项关系的 dimensions")
+                elif settled[needs.dimension] != known[needs.dimension].get(needs.state):
+                    wrong.append(f"{where}，本次却定成了 {settled[needs.dimension]}，这个状态做不成。去掉这个状态，或改掉定下的那一个")
     return wrong
 
 
@@ -423,11 +444,16 @@ def _dependent(table: Table, commission: Commission) -> list[str]:
     musts = [(f"要求 {fate.id} 的", task) for fate in table.requirements for task in fate.required]
     musts += [("委托写明的", task) for task in commission.required if task.operator != "Relax"]
     told = "要另有一个不写 opens 的操作去做，否则主责不确认那条前提就没人做"
+
+    def undone(task: RequiredTask) -> str | None:
+        """没有操作做得了这项必保任务的原因。能做的为空。"""
+        named = {name.dimension for name in task.states}
+        able = [named - set(use.varies) for item, use in ways if item.id == task.direction and task.operator in (None, use.op)]
+        return None if set() in able else f"点名的 {'、'.join(sorted(min(able, key=len)))} 没有写进同一个操作的 varies，没人去做" if able else told
     return [
         *(f"{whose}约定作用 {want.relation}={want.effect} {told}。在那个操作的 fills 写明它" for whose, want in wants if not any(
             (aim.relation, aim.effect) == (want.relation, want.effect) for _, use in ways for aim in use.fills)),
-        *(f"{whose}必保任务 {task.direction}{f' 的 {task.operator}' if task.operator else ''} {told}" for whose, task in musts if not any(
-            item.id == task.direction and task.operator in (None, use.op) and {name.dimension for name in task.states} <= set(use.varies) for item, use in ways))]
+        *(f"{whose}必保任务 {task.direction}{f' 的 {task.operator}' if task.operator else ''} {why}" for whose, task in musts if (why := undone(task)))]
 
 
 def _directions(table: Table, commission: Commission, requirements: tuple[Requirement, ...]) -> list[str]:
@@ -517,7 +543,7 @@ def aimed(checked: Checked, want: Want) -> dict:
 
 
 def upward(checked: Checked, table: Table, commission: Commission) -> list[dict]:
-    """每项任务取了哪些状态、依据哪个条目或是新发现、为哪条要求或是自主探索。"""
+    """每项任务取了哪些状态、依据哪个条目或是新发现、同一关系里哪几个变量留给创作者定、为哪条要求或是自主探索。"""
     variables, ways, served = {item.id: item for item in table.variables}, {item.id: item for item in table.directions}, serving(table, commission)
     lines, fates = [], {item.id: item for item in table.requirements}
     rows = {row.task_id for row in checked.plan.rows} if checked.plan else set()
@@ -532,7 +558,7 @@ def upward(checked: Checked, table: Table, commission: Commission) -> list[dict]
             "variable": item.dimension, "state": item.state, "basis": list(variables[item.dimension].basis),
             **({"found": variables[item.dimension].found} if variables[item.dimension].found else {})} for item in task.states]
         lines.append({
-            "id": task.id, "direction": task.direction, "operator": task.operator, "states": states,
+            "id": task.id, "direction": task.direction, "operator": task.operator, "states": states, "left": list(cie.left(checked.matrix, task)),
             **({"for": mine} if mine else {"explore": (way.explore or "同一方向上多试一种") if way else "开放发现"}),
             "delivery": _delivered(checked.matrix, {task.relation})})
     return lines

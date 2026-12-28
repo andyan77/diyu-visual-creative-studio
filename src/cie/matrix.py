@@ -28,6 +28,9 @@ MEANS = {
     "Transfer": "从别的领域借一种起作用的机制，写明来源领域和原理，并让它在成果里起作用，只借外形或名词不算",
     "Recombine": "让几项关系同时改变并互相依靠，去掉一项，核心作用就不成立或明显变弱，并列堆放不算",
 }
+# 指定了状态的任务才有这两样：其余由谁定，和没有指定的变量的专业资料。
+REST = "上面没有指定的，由你按委托和专业判断决定"
+LOOSE = "参考资料，没有指定状态"
 PARAMETERS = {
     "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
     "open_value": "开放项取值", "radicality": "变化幅度", "temporal_shift": "时间尺度", "system_boundary": "系统边界",
@@ -170,6 +173,7 @@ class CanonicalMatrix:
         """这项任务要求做什么。创作方和判断响应的主责拿到的是同样几句，没有指定的参数不写。最后一句是在哪里观察。
 
         只写这一行自己的变量和状态，不列其他行的。quoted 为假时不附专业依据的原文，用在给用户看的问句里。
+        指定了状态的，写明其余由创作者定，并附上同一关系里没有指定的变量的专业资料。没有指定状态的任务不加这两样。
         """
         observe = {key: item.observe for key, item in self.relations.items()}
         lines = [f"本次任务：{task.text}", f"操作：{OPERATORS.get(task.operator, '不指定，由你自己选')}"]
@@ -178,6 +182,7 @@ class CanonicalMatrix:
             lines += [f"这种操作要做到：{MEANS[task.operator]}"] if task.operator in MEANS else []
             lines += [f"改的关系：{relation.label or relation.observe}", f"原来是：{task.start}"]
         lines += [f"要变成：{self._said(item)}" for item in task.states]
+        lines += [REST] if task.states else []
         lines.append(f"作用范围：{task.scope}")
         lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
         lines += [f"本次已定，不再改变：{self._said(Chosen(*item))}" for item in sorted(self.rules.settled)]
@@ -186,6 +191,7 @@ class CanonicalMatrix:
             variable = self.variables[item.dimension]
             lines += [f"专业依据（{found.id}）：{found.text}" for found in variable.basis]
             lines += [f"“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
+        lines += self._loose(task) if quoted else []
         lines += [f"沿用默认前提：{self.defaults[name].text}" for name in task.keeps]
         if task.opens:
             lines.append(f"本任务开放：不再要求“{self.defaults[task.opens].text}”，可以改变它")
@@ -196,14 +202,36 @@ class CanonicalMatrix:
         variable = self.variables[item.dimension]
         return f"{variable.label}——{variable.states[item.state]}"
 
+    def left(self, task: TaskSpec) -> tuple[str, ...]:
+        """指定了状态的任务，同一关系里还有哪些变量没有指定、本次也没有定下，留给创作者定。"""
+        if not task.states:
+            return ()
+        taken = {item.dimension for item in task.states} | {name for name, _ in self.rules.settled}
+        return tuple(name for name in self.relations[task.relation].dimensions if self.variables[name].states and name not in taken)
+
+    def _loose(self, task: TaskSpec) -> list[str]:
+        """留给创作者定的变量的专业资料。同一条原文只附一次，已经作为依据附过的不重复。"""
+        told, lines = {found.id for item in task.states for found in self.variables[item.dimension].basis}, []
+        for name in self.left(task):
+            variable = self.variables[name]
+            lines += [f"{LOOSE}（{found.id}）：{found.text}" for found in variable.basis if found.id not in told]
+            told |= {found.id for found in variable.basis}
+            lines += [f"{LOOSE}：“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
+        return lines
+
     def _bound(self, task: TaskSpec) -> list[str]:
-        """这一行取的状态牵涉到的互斥和前置条件。没有指定的那一头由创作方自己定，所以要让它知道。"""
+        """这一行取的状态牵涉到的互斥和前置条件。没有指定的那一头由创作方自己定，所以要让它知道。
+
+        互斥里有一头的变量已经在本行或本次定成别的状态，这条就不会再犯，不送。
+        """
         mine = {(item.dimension, item.state) for item in task.states}
+        held = dict(self.rules.settled) | dict(mine)
 
         def named(item: Held) -> str:
             return self._said(Chosen(*item))
         return [
-            *(f"{'、'.join(f'“{named(item)}”' for item in sorted(states))}不能同时成立，{reason}" for states, reason in self.rules.conflicts if states & mine),
+            *(f"{'、'.join(f'“{named(item)}”' for item in sorted(states))}不能同时成立，{reason}" for states, reason in self.rules.conflicts
+              if states & mine and all(held.get(name, state) == state for name, state in states)),
             *(f"“{named(state)}”要先有“{named(needs)}”，{reason}" for state, needs, reason in self.rules.conditions if state in mine)]
 
     def views_of(self, relations) -> tuple[str, ...]:

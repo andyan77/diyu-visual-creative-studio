@@ -400,6 +400,11 @@ def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
     return normalize(parse(Matrix, matrix)).needed(task)
 
 
+def left(matrix, task: TaskSpec) -> tuple[str, ...]:
+    """这项任务指定了状态之后，同一关系里还有哪些变量留给创作者定。"""
+    return normalize(parse(Matrix, matrix)).left(task)
+
+
 def isolated(matrix) -> tuple[Isolated, ...]:
     """矩阵里这次用不了、已经隔离的各处和原因。还没有计划时也能问。"""
     return normalize(parse(Matrix, matrix)).isolated

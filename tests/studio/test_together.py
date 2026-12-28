@@ -170,7 +170,7 @@ class TroubleTest(TogetherCase):
         for taken in (1, 2):
             with self.subTest(taken=taken):
                 self.setUp()
-                self.occupied(taken, executor=Slow, pause=0.05)
+                self.occupied(taken, executor=Slow, pause=0.3)
                 done = self.now.deliver("r1", judge=True)
                 self.assertEqual((done["status"], len(done["list"])), ("OK", 3), done.get("reasons"))
                 spans = self.model.spans
