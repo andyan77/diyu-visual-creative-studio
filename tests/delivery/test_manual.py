@@ -67,10 +67,16 @@ class ManualTest(unittest.TestCase):
         self.home = Path(folder.name).resolve()
         (self.home / PACKAGE.name).write_bytes(PACKAGE.read_bytes())
         self.env = {
-            "HOME": str(self.home), "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "TMPDIR": str(self.home),
+            "HOME": str(self.home), "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "TMPDIR": str(self.home), "TZ": "EAST-9",
             "UV_PYTHON_INSTALL_DIR": os.environ.get("UV_PYTHON_INSTALL_DIR") or str(Path(sys.base_prefix).parent)}
-        self.program = self.home / PACKAGE.stem
-        self.data = self.home / ".local/state/diyu-studio"
+
+    @property
+    def program(self):
+        return self.home / PACKAGE.stem
+
+    @property
+    def data(self):
+        return self.home / ".local/state/diyu-studio"
 
     def shell(self, command, setup=""):
         done = subprocess.run(["bash", "-c", f"{setup}\n{command}"], cwd=self.home, env=self.env, capture_output=True, text=True, timeout=60)
@@ -170,15 +176,21 @@ class ManualTest(unittest.TestCase):
         self.assertEqual(contents(self.data), kept, "恢复之后新做的，也在下一次备份里")
         self.assertEqual(self.asked("studio query --run third"), now)
 
-        # 换一台电脑：只有交付包和最近一次的备份。
+        # 换一台电脑，本机钟点比原来那台慢 17 小时：只有交付包和最近一次的备份。
         latest = max(self.home.glob("diyu-backup-*"))
         with tempfile.TemporaryDirectory() as folder:
-            self.home, self.env = Path(folder).resolve(), {**self.env, "HOME": folder, "TMPDIR": folder}
+            self.home, self.env = Path(folder).resolve(), {**self.env, "HOME": folder, "TMPDIR": folder, "TZ": "WEST8"}
             (self.home / PACKAGE.name).write_bytes(PACKAGE.read_bytes())
             shutil.copytree(latest, self.home / latest.name)
             self.shell(UNPACK)
             self.ok(RESTORE)
             self.assertEqual(self.asked("studio query --run third"), now)
+            self.ok("studio revoke --run third --basis 停")
+            self.wait()
+            kept = contents(self.data)
+            for command in (BACKUP, ASIDE, RESTORE):
+                self.ok(command)
+            self.assertEqual(contents(self.data), kept, "换电脑之后新做的，也在下一次备份里")
 
     def wait(self):
         """备份和挪开的目录名精确到秒，等到下一秒再存下一份。"""
