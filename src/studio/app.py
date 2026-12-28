@@ -743,21 +743,25 @@ class Studio:
     def _judged(self, run_id: str, judge, questions: list) -> tuple[list[tuple], Exception | None]:
         """把当前缺的判断一起交给模型，最多同时做授权准许的笔数。返回取得的判断，按提问的先后，和没能发出的原因。
 
-        能不能发只由 Harness 决定。名额被别的请求占着时，用剩下的名额接着做，一笔也没有在做还发不出去的，才算发不出去。
+        能不能发只由 Harness 决定。名额被别的请求占着时，用剩下的名额接着做。还有别的在做，或提交之后有别的做完过，
+        名额就可能空出来，再试；都没有的才算发不出去。
         发不出去就不再发新的，已经在做的等它做完。
         """
         room, waiting, going, found, failed = self.harness.recorded(run_id, "input")["grant"]["concurrency"], list(questions), {}, {}, {}
+        ended = 0
         with ThreadPoolExecutor(max_workers=room) as pool:
             while going or waiting and not failed:
                 while waiting and len(going) < room and not failed:
                     question = waiting.pop(0)
-                    going[pool.submit(judge, question)] = question
+                    going[pool.submit(judge, question)] = question, ended
                 for done in wait(going, return_when=FIRST_COMPLETED).done:
-                    question, error = going.pop(done), done.exception()
-                    if isinstance(error, Refused) and error.status == "LIMIT" and going:
-                        room = len(going)
+                    (question, before), error = going.pop(done), done.exception()
+                    if isinstance(error, Refused) and error.status == "LIMIT" and (going or ended > before):
+                        room = max(1, len(going))
                         waiting.insert(0, question)
-                    elif error:
+                        continue
+                    ended += 1
+                    if error:
                         failed[question.id] = error
                     elif done.result() is not None:
                         found[question.id] = done.result()

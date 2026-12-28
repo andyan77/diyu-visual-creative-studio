@@ -5,7 +5,9 @@ import re
 import threading
 import time
 import unittest
+from concurrent.futures import wait
 from contextlib import contextmanager
+from unittest import mock
 
 from visual import EFFECTS, ORDER, SEEN, Reader, VisualCase
 
@@ -149,27 +151,74 @@ class TroubleTest(TogetherCase):
         self.assertEqual(self.now.deliver("r1", judge=True)["status"], "OK")
         self.assertEqual({count for counts in self.judged().values() for count in counts}, {1})
 
+    def occupied(self, taken, **options):
+        """同一授权下，另一次运行有 taken 笔结果不明的旧请求占着名额。"""
+        self.grant["uses"] = [*self.grant["uses"], "text_task"]
+        self.prepare({f"改短 {n}": "blind" for n in range(taken)}, **options)
+        harness = self.now.harness
+        harness.open_run("other", "standalone", self.grant)
+        for n in range(taken):
+            stuck = harness.submit({
+                "schema": "execution-task/1", "run_id": "other", "project": "demo", "operator": "local-user", "grant_id": self.grant["id"],
+                "use": "text_task", "executor": "controlled", "task_id": f"t{n}", "version": "1", "slot": "s1",
+                "segments": [{"source": "brief", "text": f"改短 {n}"}], "visible": ["brief"], "must_carry": [f"改短 {n}"],
+                "returns": {"items": 1, "fields": ["title"]}})
+            self.assertEqual(stuck["request"]["state"], "unknown", stuck)
+
     def test_the_last_free_slot_is_enough(self):
         """同一授权下，另一次运行有结果不明的旧请求占着名额：用剩下的名额做完，只剩一个也行。"""
         for taken in (1, 2):
             with self.subTest(taken=taken):
                 self.setUp()
-                self.grant["uses"] = [*self.grant["uses"], "text_task"]
-                self.prepare({f"改短 {n}": "blind" for n in range(taken)}, executor=Slow, pause=0.05)
-                harness = self.now.harness
-                harness.open_run("other", "standalone", self.grant)
-                for n in range(taken):
-                    stuck = harness.submit({
-                        "schema": "execution-task/1", "run_id": "other", "project": "demo", "operator": "local-user", "grant_id": self.grant["id"],
-                        "use": "text_task", "executor": "controlled", "task_id": f"t{n}", "version": "1", "slot": "s1",
-                        "segments": [{"source": "brief", "text": f"改短 {n}"}], "visible": ["brief"], "must_carry": [f"改短 {n}"],
-                        "returns": {"items": 1, "fields": ["title"]}})
-                    self.assertEqual(stuck["request"]["state"], "unknown", stuck)
+                self.occupied(taken, executor=Slow, pause=0.05)
                 done = self.now.deliver("r1", judge=True)
                 self.assertEqual((done["status"], len(done["list"])), ("OK", 3), done.get("reasons"))
                 spans = self.model.spans
                 self.assertEqual(max(sum(begin <= at < end for begin, end in spans) for at, _ in spans), 3 - taken)
                 self.assertEqual({count for counts in self.judged().values() for count in counts}, {1})
+
+    def test_a_slot_freed_before_the_refusal_is_read(self):
+        """并发 2，一个名额被占。第二笔因第一笔在途被拒，等别的都做完、取走了，才轮到处理这次被拒：名额已经空出来，接着做完。"""
+        self.grant["concurrency"] = 2
+        self.occupied(1)
+        submit, send, order = self.now.harness.submit, self.executor.send, iter(range(999))
+        sending, refused, alone = threading.Event(), threading.Event(), threading.Event()
+
+        def first_in_flight(*given):
+            sending.set()
+            self.assertTrue(refused.wait(20))
+            return send(*given)
+
+        def late(*given, **options):
+            if next(order) == 1:
+                self.assertTrue(sending.wait(20))
+                result = submit(*given, **options)
+                self.assertEqual(result["status"], "LIMIT")
+                refused.set()
+                self.assertTrue(alone.wait(20))
+                return result
+            return submit(*given, **options)
+
+        def watched(futures, **options):
+            if refused.is_set() and len(futures) == 1:
+                alone.set()
+            return wait(futures, **options)
+
+        self.executor.send, self.now.harness.submit = first_in_flight, late
+        with mock.patch("studio.app.wait", watched):
+            done = self.now.deliver("r1", judge=True)
+        self.assertEqual((done["status"], len(done.get("list", ()))), ("OK", 3), done.get("reasons"))
+        self.assertEqual({count for counts in self.judged().values() for count in counts}, {1})
+
+    def test_no_slot_at_all_stops_at_once(self):
+        """名额全被占着，没有一笔做完过：写明原因停下，每个问题最多试一次。"""
+        self.occupied(3)
+        with mock.patch.object(self.now.harness, "submit", wraps=self.now.harness.submit) as tried:
+            done = self.now.deliver("r1", judge=True)
+        self.assertEqual(done["status"], "LIMIT", done)
+        self.assertIn("并发上限 3", done["reasons"][0])
+        self.assertLessEqual(tried.call_count, 3)
+        self.assertEqual(self.judged(), {})
 
     def test_killed_with_three_under_way(self):
         """三笔都收下、都还没有结果时进程没了。resume 对账，再请模型判断就做完，没有哪一笔收下两次。"""
