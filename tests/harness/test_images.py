@@ -13,6 +13,7 @@ from support import Gate, HarnessCase, grant, task
 
 from contracts.codec import ContractError, dump, parse
 from contracts.execution import ExecutionTask, ReturnedImage
+from harness import Harness
 from harness.controlled import ControlledExecutor, draw
 from harness.images import inspect
 
@@ -287,7 +288,7 @@ class RefuseTest(ImageCase):
         self.refused(harness, {**self.picture_task(items=2), "cost": {"images": 1}}, "INVALID_INPUT", "不能少于")
         self.refused(harness, self.picture_task(images=2), "UNSUPPORTED", "每项最多返回一张图")
         self.refused(harness, self.picture_task(items=7), "LIMIT", "images 需要 7")
-        self.refused(harness, self.picture_task(given=self.images * 2), "UNSUPPORTED", "最多收 5 张")
+        self.refused(harness, self.picture_task(given=self.images * 3), "UNSUPPORTED", "最多收 6 张")
         wide = self.admit(harness, "r1", "商品:横幅", draw("宽", 6001, 2))
         self.refused(harness, self.picture_task(given=[wide]), "UNSUPPORTED", "请缩小后登记为新版本")
         blind = self.attach(executor=Gate())
@@ -296,6 +297,45 @@ class RefuseTest(ImageCase):
         plain = self.open("r2", id="g2", limits={"calls": 1, "images": 9})
         self.admit(plain, "r2", "商品:外套", COAT)
         self.refused(plain, self.picture_task(run_id="r2", grant_id="g2"), "DENIED", "不含用途 image_task")
+
+    def test_a_lost_original_gives_the_slot_back(self):
+        """并发为 1，确认未受理之后原件丢了：resume 零新发，让出占用，写明缺哪张。别的任务照做，放回原件后沿用原身份再发。"""
+        harness = self.studio(concurrency=1)
+        self.executor.faults = {"按这三张图各出一版": "reject"}
+        first = harness.submit(self.picture_task())["request"]
+        self.assertEqual((first["state"], first["attempts"]), ("not_accepted", 1))
+        before, lost = harness.query("r1")["balance"], harness.store.originals / self.images[1]["ref"]
+        kept = lost.read_bytes()
+        lost.unlink()
+        for _ in range(2):
+            done = harness.resume("r1")
+            self.assertEqual([item["status"] for item in done["refused"]], ["INVALID_INPUT"])
+            for told in (done["refused"][0]["reason"], harness.query("r1", first["request_id"])["request"]["note"]):
+                self.assertIn("商品:毛衣", told)
+                self.assertIn("放回", told)
+            place, = done["positions"]
+            self.assertEqual((place["state"], place["running"], done["balance"]), ("not_accepted", [], before))
+        self.assertEqual(self.received(), 0)
+        self.assertEqual(harness.submit(task("t2"))["request"]["state"], "received")
+        lost.write_bytes(kept)
+        done = harness.resume("r1")
+        found = next(item for item in done["positions"] if item["position"] == "t1/s1")
+        self.assertEqual((done["refused"], found["state"], [row["request_id"] for row in found["requests"]]), ([], "received", [first["request_id"]]))
+        self.assertEqual(done["balance"]["images"], before["images"] - 1)
+
+    def test_an_original_lost_right_before_sending_gives_the_slot_back(self):
+        """登记之后、发出之前才丢的，也不占着。"""
+        harness, bound = self.studio(concurrency=1), Harness._bind_images
+
+        def lose(this, task_):
+            bound(this, task_)
+            (harness.store.originals / self.images[0]["ref"]).unlink()
+        with mock.patch.object(Harness, "_bind_images", lose):
+            refused = harness.submit(self.picture_task())
+        self.assertEqual(refused["status"], "INVALID_INPUT")
+        place, = harness.query("r1")["positions"]
+        self.assertEqual((place["state"], place["requests"][0]["taken"], place["requests"][0]["settled"]), ("not_accepted", False, {"calls": 0}))
+        self.assertEqual(harness.submit(task("t2"))["request"]["state"], "received")
 
     def test_text_tasks_keep_their_old_identity(self):
         """没有图的任务，保存形式与加图像通道之前相同，旧运行照常重放。"""

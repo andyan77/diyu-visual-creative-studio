@@ -12,6 +12,8 @@ from contracts.review import CandidateVersion
 from contracts.search import OPEN, Matrix, SearchSpec, TaskSpec, View
 
 FIELDS = ("proposal", "key_relations", "conditions")
+# 方案以外的说明另写一栏，只留在原返里供查看，不进候选，也就不进出图和判断。
+NOTE = "note"
 ROLES = {"product": "商品原图，商品以它为准", "reference": "参考图，只按委托写明的用途参考"}
 # 重出时要改正的问题单独成段，之后据此复验。
 ISSUE = "issue"
@@ -36,6 +38,16 @@ def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
     return [view for view in matrix.views if view.id in needed]
 
 
+def returns(noted: bool = True) -> str:
+    """构思要交回什么。1.0.0 登记过的位置沿用当时三栏的约定，noted 为假。"""
+    wanted = "返回一个 JSON 列表，每项写明 proposal（怎么做）、key_relations（靠什么关系成立）、"
+    if not noted:
+        return wanted + "conditions（哪些条件不能丢，没有就写空列表）。"
+    return wanted + (
+        f"conditions（画面里哪些条件不能丢，没有就写空列表）、{NOTE}（方案以外的说明，如这次做了什么、没做什么，没有就写无）。"
+        "选稿图由后面的步骤照方案出，这一步只写方案。")
+
+
 def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, list[str]]:
     """来源 → 必须原样送达的句子。"""
     *lines, where = cie.brief(matrix, task)
@@ -45,11 +57,7 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
     lines.append(where)
     # 不先说明，方案里写的取景会与选稿图对不上。
     lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
-    return {
-        **given(spec), f"task:{task.id}": lines,
-        "returns": ["返回一个 JSON 列表，每项写明 proposal（怎么做）、key_relations（靠什么关系成立）、"
-                    "conditions（哪些条件不能丢，没有就写空列表）。"],
-    }
+    return {**given(spec), f"task:{task.id}": lines, "returns": [returns()]}
 
 
 def scheme(item: CandidateVersion | dict) -> list[str]:
@@ -60,15 +68,26 @@ def scheme(item: CandidateVersion | dict) -> list[str]:
         *(f"成立条件：{line}" for line in read("conditions"))]
 
 
-def picture(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View, issue: str | None) -> dict[str, list[str]]:
-    """一张预览图的待发内容。只含这一版方案和这一个视图，不带其他候选。"""
+def picture(
+    spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View, issue: str | None, base: str | None = None,
+) -> dict[str, list[str]]:
+    """一张预览图的待发内容。只含这一版方案和这一个视图，不带其他候选。
+
+    base 是附在商品图之后的上一张图出自哪一版，只在重出时有。写明照它改，只改列出的问题。
+    """
+    change = "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"
+    if base:
+        older = "" if base == item.id else "它是按改版之前的方案出的，与现在的方案不一致的地方以现在的方案为准。"
+        change = (
+            f"随附第 {len(spec.images) + 1} 张图就是上一张图，照它改画。上面的问题必须全部改正，前后说法不一致的以后面的为准。{older}"
+            "没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。")
     spots = [relation.observe for relation in matrix.relations if view.id in relation.views]
     return {
         **given(spec, brief=False), f"candidate:{item.id}": scheme(item),
         f"view:{view.id}": [
             "按上面的方案出 1 张选稿预览图，画面以外的内容不要写进图里。", f"这一张的视图：{view.text}",
             *(f"画面里必须看得清：{spot}" for spot in spots)],
-        **({ISSUE: [f"上一张图有问题：{issue}", "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"]} if issue else {}),
+        **({ISSUE: [f"上一张图有问题：{issue}", change]} if issue else {}),
         "returns": ["返回一个 JSON 列表，共 1 项，写明 caption（一句话说明画面里实际画出了什么）。"],
     }
 

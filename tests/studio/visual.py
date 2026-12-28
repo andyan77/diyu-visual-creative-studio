@@ -51,12 +51,16 @@ class Reader(ControlledExecutor):
         kind = next(kind for kind, name in (("viewing", "goods"), ("observation", "response"), ("appraisal", "verdict"),
                                             ("interchange", "answer"), ("ranking", "order")) if name in fields)
         self.seen.append((kind, text, [self.names[ref] for ref in pictures]))
-        answer = getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])
+        answer = {**self.goods(fields), **getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])}
         if kind in self.broken:
             self.broken.remove(kind)
             answer = {name: "说不好" for name in fields}
         return Receipt("completed", json.dumps([answer], ensure_ascii=False), received_digest=super()._answer(
             request, text, None, pictures).received_digest, received_images=None if self.blind else tuple(pictures))
+
+    def goods(self, fields):
+        """逐件核对商品，缺省都相符。"""
+        return {name: "相符" if name.startswith("result_") else "各部位与原图一样" for name in fields if name.startswith(("goods_", "result_"))}
 
     def viewing(self, text, fields, names):
         facts = {f"seen_{k}" if k != "goods" else k: v for name in names for k, v in self.facts[name].items()}

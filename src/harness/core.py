@@ -992,7 +992,9 @@ class Harness:
             try:
                 self.store.fetch_bytes(image.ref)
             except OSError as error:
-                raise Refused("INVALID_INPUT", f"{name} 的原件无法读回：{error}")
+                raise Refused("INVALID_INPUT", (
+                    f"{name} 的原件无法读回（{error.strerror or error}）。没有发出，也不占次数。把这张图放回数据目录的 originals/{image.ref}，"
+                    "或从备份恢复，再做就会接着发"))
             found.append(OutboundImage(image.ref, image.media_type, str(self.store.originals / image.ref)))
         return tuple(found)
 
@@ -1207,10 +1209,19 @@ class Harness:
         return sum(row["attempts"] for row in self._line([*self._own(db, run["run_id"], position), *self._shared(db, run, position)], run["run_id"]))
 
     def _dispatch(self, run, request_id: str, still=None) -> None:
-        """发送前再核一次授权，再把状态改为已发出，然后发送并等到完成或超时。still 见 submit。"""
+        """先读齐要带的图，读不到就按没有受理结束，不占着名额。发送前再核一次授权，再把状态改为已发出，然后发送并等到完成或超时。still 见 submit。"""
         row, stamp = self._rows(run, request_id)[0], self._stamp()
         task = parse(ExecutionTask, loads(self.store.fetch(row["task_ref"])))
-        outbound = Outbound(request_id, self.store.fetch(row["sent_ref"]), task.returns, self._outbound_images(task))
+        try:
+            pictures = self._outbound_images(task)
+        except Refused as refusal:
+            # 发出之前就读不到图：没有受理，让出占用。放回原件后沿用原来的身份再发。
+            with self.store.write() as db:
+                row = self._row(db, request_id)
+                if row["state"] == "reserved":
+                    self._end(db, row, "not_accepted", refusal.reason)
+            raise
+        outbound = Outbound(request_id, self.store.fetch(row["sent_ref"]), task.returns, pictures)
         with self.store.write() as db:
             row = self._row(db, request_id)
             if row["state"] != "reserved":

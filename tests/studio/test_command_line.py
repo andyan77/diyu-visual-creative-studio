@@ -104,7 +104,7 @@ class CommandLineTest(unittest.TestCase):
         code, first = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"])
         self.assertEqual((code, first["status"], len(first["list"]), len(first["not_listed"])), (0, "OK", 3, 1))
         self.assertIn("方案由本地模拟执行端返回，不是模型或专家的创作", first["notices"])
-        self.assertEqual(first["delivery"], "D-a08c9ab5823133ef", "改了提示或字段，旧清单就会换编号")
+        self.assertEqual(first["delivery"], "D-1e881de4eba29b1c", "改了提示或字段，清单就会换编号")
         code, deep = self.studio("deliver", "--run", "c1", "--reviews", files["reviews"], "--level", "L3", "--direction", "reading", "--top", "1")
         self.assertEqual((code, [d["direction"] for d in deep["directions"]], len(deep["list"])), (0, ["opening"], 1))
         code, limited = self.studio("deliver", "--run", "c1", "--total", "2", "--seed", "3")
@@ -114,7 +114,7 @@ class CommandLineTest(unittest.TestCase):
         code, saved = self.studio("query", "--run", "c1", "--record", f"delivery/{first['delivery']}")
         self.assertEqual((code, saved["content"]["list"]), (0, first["list"]))
         rest = {name: item for name, item in saved["content"].items() if name != "judgments"}
-        self.assertEqual(digest(rest)[:16], "fe5d8823dda537de", "由 I2 合入版的代码在同一份输入上算出。观察问题换了编号，清单其余内容一字不变")
+        self.assertEqual(digest(rest)[:16], "4274f902917cd530", "清单内容或字段变了。1.1.0 的原返多一栏说明，与 1.0.0 逐项比过，只有指向原返的引用不同")
         self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
 
     def test_choose_from_pictures_on_a_local_page(self):

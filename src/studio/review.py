@@ -93,10 +93,19 @@ class Places:
         """除了 owner，还有哪几版正在用这一笔出的图。"""
         return sorted(name for (name, _), item in self.now.items() if item["request_id"] == request_id and name != owner)
 
+    def _made(self) -> dict[str, tuple[str, dict]]:
+        """得到了图的各笔 → 图位和那一笔。"""
+        return {row["request_id"]: (position, row) for position, rows in self.rows.items() for row in rows
+                if row["visibility"] != "mismatch" and (row["result"] or {}).get("complete")}
+
+    def last(self, name: str, view: str, request_id: str) -> tuple[str, dict] | None:
+        """接续这一笔时，它自己或它之前最近得到的一张图：出在哪个图位、是哪一笔。都没有得到过就为空。"""
+        made, chain = self._made(), self.chain(name, view)
+        return next((made[known] for known in reversed(chain[:chain.index(request_id) + 1]) if known in made), None)
+
     def wanted(self, name: str, view: str, request_id: str, issue: str | None) -> str | None:
         """接续这一笔重出时要改正的全部问题。这一笔没有得到图的，它和它之前那张图的问题都还在。"""
-        made = {row["request_id"] for rows in self.rows.values() for row in rows
-                if row["visibility"] != "mismatch" and (row["result"] or {}).get("complete")}
+        made = self._made()
         found, chain, now = [issue], self.chain(name, view), self.now.get((name, view), {}).get("request_id")
         past = chain[:chain.index(request_id) + 1]
         for known in reversed(past):
@@ -218,6 +227,8 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
     model = sum(bool(getattr(item, "model", None)) for item in judgments)
     if model:
         lines.append(f"{len(judgments)} 条判断中有 {model} 条是模型判断，未经校准，不代表专业质量")
+        if pictures:
+            lines.append("商品细节以你本人对照商品原图为准，模型判相符的也可能看漏")
     unseen = sum(item.visibility != "confirmed" for item in pictures)
     if unseen:
         lines.append(f"有 {unseen} 张图不能证明出图前收到了全部文字和商品原图")

@@ -2,7 +2,7 @@
 
 from importlib import import_module
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 # 一起验过的版本，差一点也不收。
 NEEDS = {"contracts": "1.0.0"}
 for _name, _version in NEEDS.items():
