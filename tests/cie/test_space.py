@@ -9,7 +9,7 @@ from collections import Counter
 from support import direction, matrix, spec, vary
 
 from cie import brief, plan, wished
-from cie.matrix import normalize
+from cie.matrix import MEANS, normalize
 from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose
@@ -345,7 +345,7 @@ class WordsTest(unittest.TestCase):
         one, two = brief(vary_, self.task(vary_)), brief(invert, self.task(invert))
         self.assertEqual([(a, b) for a, b in zip(one, two) if a != b], [
             ("操作：变化", "操作：反转"),
-            ("这种操作要做到：改变取值、程度或配置，主次和因果的方向不变", "这种操作要做到：把原来的主次、因果假设或方向对调过来，只换程度不算")])
+            (f"这种操作要做到：{MEANS['Vary']}", f"这种操作要做到：{MEANS['Invert']}")])
         self.assertNotEqual(self.task(vary_).id, self.task(invert).id)
         moved = self.given()
         moved["search_directions"][0]["operators"][0]["start"] = "完全放开"

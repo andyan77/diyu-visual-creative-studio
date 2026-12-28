@@ -1,0 +1,10 @@
+{
+  "schema": "commission/1",
+  "id": "packing",
+  "version": "1",
+  "project": "demo",
+  "lead": "收纳主责",
+  "text": "为一只双肩包写几套装包方案，既要适合开会，也要适合徒步。每套写清先取什么后取什么，不要另外购置配件。",
+  "facts": [{"id": "pack", "text": "双肩包，二十升，开口可换"}],
+  "fixed": [{"id": "goods", "text": "包本身不改动"}]
+}

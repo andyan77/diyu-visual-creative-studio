@@ -26,7 +26,7 @@ from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResul
 from contracts.versions import loaded
 from harness import Harness, Moved, Refused
 from harness.core import DRAWN
-from studio import experts, review
+from studio import adapt, experts, review
 from studio.carry import prepare, uses
 from studio.express import FIELDS, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
 from studio.intake import freeze
@@ -219,6 +219,28 @@ class Studio:
                 else:
                     raise Refused("CONFLICT", f"父运行 {parent} 的判断或决定一直在变，没有登记。请等它停下来再接续")
                 return self._advance(run_id, answers, dispatch)
+        return self._guard(run_id, work)
+
+    def prepare(
+        self, run_id: str, commission, material: dict, grant, expert: str, inventory=None, adjust=(), before=None, paths=None,
+        confirm: str | None = None, stand_in: bool = False,
+    ) -> dict:
+        """读委托和专业资料，写出使用表、生效委托和矩阵，放在返回的 files 里，后两样直接交给 run。用法见 adapt。
+
+        material 写明 name、version 和 text。重复执行相同的命令只取回，不重发。
+        confirm 是用户或主责看过清单和委托原文之后的一句确认，演练时须写明 stand_in。
+        """
+        def work():
+            with self.harness.lead(run_id, parse(Grant, grant).request_timeout_s):
+                adapt.start(
+                    self.harness, run_id, commission, material, grant, expert, inventory, adjust, before,
+                    lambda images: self._admit(run_id, images, paths or {}))
+                if confirm is not None:
+                    adapt.confirm(self.harness, run_id, self.harness.operator, confirm, stand_in)
+                try:
+                    return {"run_id": run_id, **adapt.Adapter(self.harness, run_id).run()}
+                except adapt.Waiting as reason:
+                    return {"status": "OK", "run_id": run_id, "complete": False, "next": [str(reason)], "files": {}}
         return self._guard(run_id, work)
 
     def deliver(self, run_id: str, policy=None, reviews=None, judge: bool = False, stand_in: bool = False) -> dict:
@@ -597,6 +619,16 @@ class Studio:
         given = self.harness.recorded(run_id, "input").get("commission")
         return {**account, **review.fulfilled(given and parse(Commission, given), matrix, plan, found, account)}
 
+    def _agreed(self, run_id: str) -> dict:
+        """还没有计划时的两个判断，连同要求有没有确认列全。"""
+        commission = parse(Commission, self.harness.recorded(run_id, "input")["commission"])
+        return {"complete": False, **review.unstarted(commission), **self._listed(commission)}
+
+    @staticmethod
+    def _listed(commission: Commission) -> dict:
+        told = review.unlisted(commission)
+        return {"requirements": told} if told else {}
+
     def _frozen(self, run_id: str) -> SearchSpec | None:
         """已登记的运行沿用当时冻结的规范，以后改了缺省值也能用原来的输入续跑。输入是否相同由 open_run 核对。"""
         try:
@@ -645,11 +677,11 @@ class Studio:
 
     def _unplanned(self, run_id: str, result: PlanResult, doubtful, refused, carried: bool) -> dict:
         """计划没有封存：缺判断、放不下，或锁定待复核。接续的连同现在还缺什么一起说明。"""
-        told = {}
+        told = self._agreed(run_id)
         if carried:
             _, matrix, plan, _ = self._saved(run_id)
             seen, view = self._look(run_id)[0], accepted(self.harness.query(run_id))
-            told = {**self._account(run_id, matrix, plan, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
+            told = {**told, **self._account(run_id, matrix, plan, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
                     "project_images": view["project_images"], **({"locks": held} if (held := self.locks(run_id, seen)) else {}), "refused": refused}
         reasons = [
             f"已锁定的“{lock.text}”（{lock.candidate} 的 {lock.relation}）待复核：{lock.recheck}。先不规划也不派发，请重新锁定或解除，再执行 resume"
@@ -844,7 +876,7 @@ class Studio:
         account, locks = self._account(run_id, matrix, plan, found), self.locks(run_id, seen)
         report = {
             "status": result.status, "run_id": run_id, **account, **({"locks": locks} if locks else {}),
-            "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
+            **self._listed(parse(Commission, inputs["commission"])), "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
         }
         if result.status == "NEEDS":
             return {**report, "needs": self._needs(result), "candidates": list(views.values()), **common}
@@ -1569,8 +1601,8 @@ class Studio:
                 **({"estimate": inputs["spec"]["estimate"]} if "estimate" in inputs["spec"] else {}),
             }
             report["amounts"] = review.tally(parse(TaskPlan, saved), view["positions"], accepted(self.harness.candidates(run_id, keep)), run_id)
-        if "commission" in inputs and (told := review.unlisted(parse(Commission, inputs["commission"]))):
-            report["requirements"] = told
+        if "spec" in inputs:
+            report |= self._listed(parse(Commission, inputs["commission"])) if seen else self._agreed(run_id)
         if seen:
             report |= account
             if matrix.views:

@@ -25,8 +25,9 @@ class StudioCase(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home, self.sessions = Path(folder.name), []
         self.addCleanup(self.settle)
-        self.commission, self.matrix, self.grant = (load(self.case, n) for n in ("commission", "matrix", "grant"))
-        self.replies = load(self.case, "replies") if (CASES / self.case / "replies.json").exists() else {}
+        self.commission, self.grant = (load(self.case, n) for n in ("commission", "grant"))
+        # 由 prepare 写矩阵的样例没有现成的矩阵。
+        self.matrix, self.replies = (load(self.case, n) if (CASES / self.case / f"{n}.json").exists() else {} for n in ("matrix", "replies"))
 
     def settle(self):
         """等后台线程都写完，再清理目录。"""

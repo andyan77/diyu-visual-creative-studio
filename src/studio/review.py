@@ -301,6 +301,13 @@ def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
     return {"fulfilled": bool(done) and not lacking, **({"lacking": lacking} if lacking else {})}
 
 
+def unstarted(commission) -> dict:
+    """还没有计划时，约定交齐没有。"""
+    if not (commission.required or commission.wanted):
+        return {"fulfilled": NOTHING_AGREED}
+    return {"fulfilled": False, "lacking": [{"kind": "run", "what": "还没有计划，什么都还没有派出", "next": "照返回的原因和问题处理，再执行 run 或 resume"}]}
+
+
 def unlisted(commission) -> list[str]:
     """生效委托里的要求有没有列全，由人说了算。没有确认过，或确认只是演练的，写明。没有安排的要求也写明原因。"""
     found = commission.prepared
