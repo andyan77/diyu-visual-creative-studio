@@ -75,7 +75,7 @@ uv run --no-cache --offline --no-project --python 3.12 python tools/load.py
 
 I2 从取回的原返走到文字候选清单：先由主责看原文，说明每份方案实际起到什么作用，再据此判是否合格，然后给出能否互换和方向内排序。程序据此归属、比较、限量，并说明每个没列入的原因。全程不出图、不触发新的生成。
 
-两个隔离分支，各返回一份方案。`--replies` 预设模拟返回的内容：
+两个隔离分支，各返回一份方案。`--replies` 预设模拟返回的内容，每项写 `proposal`、`key_relations`、`conditions` 和 `note` 四栏，缺一栏就算没有收齐。`note` 放方案以外的说明，只留在原返里供查看，不进候选、出图和判断，没有就写“无”：
 
 ```bash
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/two-branches/replies.json run --run demo-3 --commission tests/cases/two-branches/commission.json --matrix tests/cases/two-branches/matrix.json --grant tests/cases/two-branches/grant.json
@@ -166,9 +166,21 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 缺图或图有问题的方案列为待核，不凭文字淘汰，也不参加相关方向的排序。换了图，或更正了独立观察，就要重新判断。换的是与关键关系无关的图时不重问。
 
+**`complete` 和 `status` 说的是两件事。** `complete` 只说答应的方案和图收齐了没有。判断做没做完看 `status`，`NEEDS` 是还有判断没做，列在 `needs`，`OK` 才组织出了清单。图齐了、判断还没做时，就是 `complete` 为 `true` 而 `status` 为 `NEEDS`。
+
 每张图记下的问题一直跟着这张图，直到看过新图，或主责看过后撤销。同案别的图换了不会让它消失，改版沿用这张图时也一起带过去。原图打不开时列为缺图，不自动重画，恢复原件或明确重出后继续。还有这类图时 `complete` 是 `false`，`query` 的 `gaps` 逐张写明是什么问题、再出要接续哪一笔请求。
 
 判断有两种来源。人作判断时用 `--reviews`。加 `--judge` 则由执行端的模型作判断，**结果一律标明“模型判断，未经校准”**，不能代替专家。你在页面上的确认和选定只能由页面操作产生，模型和判断文件都写不进去。
+
+模型判断时，同一阶段的几笔同时做，最多做授权准许的并发数。有一笔没做成，其余的照样存下，再执行一次只补没做成的。认作用时先逐件核对委托里的商品图（`role` 是 `product`），只核露出来的部位，被遮住的、尺寸和成分不核：
+
+| 核对结论 | 之后怎样 |
+|---|---|
+| 相符 | 照常往下。模型会看漏细小的差别，以你本人对照原图为准 |
+| 不符、待核（露出来了却分辨不清） | 记成这张图的问题，这一案不进排序，等重出，或由主责看过原件后更正 |
+| 未入画 | 不算问题，只在依据里写明没有核 |
+
+结论和图的问题对不上的回答不用，再问一次，仍不行就留给人。
 
 ### 用真实模型出图
 
@@ -180,7 +192,8 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 | 要做的事 | 命令 |
 |---|---|
-| 图有问题，重出这一张 | `redo --run … --request 请求 --reason user_request`，请求取 `gaps` 里这张图的 `request_id`。没有复验的问题自动带上，另有要改的用 `--issue` 补充。这张图还被改版沿用时，加 `--candidate` 写明要改哪一版，另一版不动。请求和要求都相同时不会再出，取回原来那张。只要有一样不同就拒绝，并写明现在应接续哪一笔。出完再执行一次 `deliver`，新图看过才算数，之前返回非零是正常的 |
+| 图有问题，重出这一张 | `redo --run … --request 请求 --reason user_request`，请求取 `gaps` 里这张图的 `request_id`。没有复验的问题自动带上，另有要改的用 `--issue` 补充。这张图还被改版沿用时，加 `--candidate` 写明要改哪一版，另一版不动。请求和要求都相同时不会再出，取回原来那张。只要有一样不同就拒绝，并写明现在应接续哪一笔。原来那张图会一起附上，请模型照它改，没提到的地方不变，返回里的 `base` 写明附的是哪一张。前面没有得到过图、原件打不开，或加上它超过一次 6 张图时不附，按方案重出，`base` 写明原因。出完再执行一次 `deliver`，新图看过才算数，之前返回非零是正常的 |
+| 图片原件丢了 | 要用到它的请求不会发出，也不占次数和并发，写明缺哪一张。放回原位或从备份恢复后，再执行 `resume` 就接着发 |
 | 出图途中断了 | 先执行 `resume` 对账。确认没有图回来的不会自动再出，按 `gaps` 里的 `next` 用 `redo` 再出一次。断掉的那次照占一张 |
 | 张数用完了 | 先报差额，不自动加。同意增加时用 `raise --run … --id 标识 --add images=1 --basis 依据`，再执行 `redo` 或 `resume` |
 | 主责改了方案 | `revise --run … --revision 文件`，文件里逐个写明哪些视图可以沿用旧图及依据，其余的用 `resume` 补 |

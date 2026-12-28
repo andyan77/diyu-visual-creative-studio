@@ -1397,7 +1397,9 @@ class Studio:
             if known != dump(self._preview(run_id, spec, matrix, owner, view, wanted, base)):
                 raise Refused("CONFLICT", f"请求 {request_id} 已经按别的要求重出过，再要改请以 {chain[-1]} 为前序")
             return None, None, {"base": f"{chain[then]} 已按同样的要求登记过，取回它，没有另发。{'它附了上一张图' if base else '它没有附上一张图'}"}
-        base, why = self._base(run_id, spec, places, owner, view, request_id) if wanted else (None, "没有要改的问题")
+        base, why = self._base(run_id, spec, places, owner, view, request_id)
+        if base and not wanted:
+            base, why = None, "没有写明要改哪里"
         return self._preview(run_id, spec, matrix, owner, view, wanted, base), again if task.task_id == owner else None, {
             "base": f"附了 {why} 的图，照它改" if base else f"没有附上一张图：{why}。这次按方案重出，没有要求改的地方也可能变"}
 

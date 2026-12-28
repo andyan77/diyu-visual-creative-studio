@@ -268,7 +268,7 @@ class ManualTest(unittest.TestCase):
                 with zipfile.ZipFile(package) as archive:
                     files = {item: archive.read(item).decode() for item in archive.namelist()}
                 head = f"{name}/__init__.py"
-                files[head] = re.sub(r"NEEDS = .*?(?=\nfrom )", "", files[head].replace('"1.0.0"', '"0.2.0"', 1), flags=re.S)
+                files[head] = re.sub(r"NEEDS = .*?(?=\nfrom )", "", re.sub(r'VERSION = ".*?"', 'VERSION = "0.2.0"', files[head], count=1), flags=re.S)
                 self.assertNotIn("raise ImportError", files[head])
                 with zipfile.ZipFile(package, "w") as archive:
                     for item, content in files.items():
