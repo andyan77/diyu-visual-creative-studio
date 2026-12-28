@@ -63,7 +63,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 PYTHONPATH=build/contracts.zip:build/cie.zip:build/harness.zip:build/studio.zip uv run --no-cache --offline --no-project --python 3.12 -m studio query --run demo-1
 ```
 
-单独用 CIE 只需要前两个，单独用 Harness 只需要 `contracts.zip` 和 `harness.zip`，样例脚本在 `tests/cases/standalone`。每个包写明自己和哪些版本一起验过，版本不对会直接拒绝导入。`build/manifest.json` 是各包的版本、绑定关系、源文件摘要和校验值，每次运行实际用的由 `trace --run …` 列出，两边应当一致。
+单独用 CIE 只需要前两个，单独用 Harness 只需要 `contracts.zip` 和 `harness.zip`，样例脚本在 `tests/cases/standalone`。每个包写明自己和哪些版本一起验过，用到的包版本不对会拒绝导入。最外层的那个没有别的包来核，用交付包时照使用说明的启动命令，会先核对每个包的校验值。`build/manifest.json` 是各包的版本、绑定关系、源文件摘要和校验值，每次运行实际用的由 `trace --run …` 列出，两边应当一致。
 
 本地耗时、内存和故障恢复用下面这条量，约两三分钟，不调用真实模型。指标和实测见实施方案 3.3 节：
 
