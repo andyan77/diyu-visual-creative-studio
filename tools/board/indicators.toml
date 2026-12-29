@@ -280,11 +280,16 @@ layer = "eng"
 lines = [1, 2]
 works = [1, 3]
 title = "等义拆写不多占机会，点名不同作用的不被归并"
-expect = "换名、拆列、换序机会数不变，分别点名而作用不同的两项各占一行"
+expect = "换名、拆列、换序机会数不变。两条要求点名同一件事、一条更具体的，只占一次。分别点名而作用不同的两项各占一行"
 clause = "第 3.5 节 A，工作 1 ②"
-tests = ["cie.test_space.CoverageTest.test_equivalent_states_and_columns_add_nothing", "cie.test_space.WordsTest.test_two_named_for_different_effects_each_get_their_own", "cie.test_space.WordsTest.test_the_way_that_fits_the_limits_is_kept", "cie.test_tasks.TaskTest.*", "cie.test_planning.FourPickThreeTest.test_ten_equivalent_columns_change_nothing"]
-code = ["src/cie/tasks.py", "src/cie/matrix.py"]
+tests = ["cie.test_space.CoverageTest.test_equivalent_states_and_columns_add_nothing", "cie.test_space.WordsTest.test_two_named_for_different_effects_each_get_their_own", "cie.test_space.WordsTest.test_the_way_that_fits_the_limits_is_kept", "cie.test_tasks.TaskTest.*", "cie.test_planning.FourPickThreeTest.test_ten_equivalent_columns_change_nothing", "studio.test_prepare.CheckedTest.test_one_task_answers_a_requirement_and_its_closer_version"]
+code = ["src/cie/tasks.py", "src/cie/matrix.py", "src/studio/table.py"]
 down = ["04", "05"]
+[indicator.fault]
+last = "01 要求清单：两条要求各自点名，写法都对"
+first = "03 汇总必保：只去掉完全相同的行，一条包含另一条的各占一次机会"
+cause = "真实委托里 4 项必保算成 6 项，超过上限，一份也派不出"
+basis = "真实适配停在缺口，程序照实说明，没有静默派发"
 
 [[indicator]]
 id = "03-2"
