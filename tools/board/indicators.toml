@@ -540,7 +540,7 @@ works = [1, 3]
 title = "补保哪一种办法，不随书写次序变，也不当成用户点名的做法"
 expect = "两种合法补法优先级 3 和 9，换书写次序都保 3 的；互换优先级才换；优先的做不成就换另一种。别的方案交出了那一类作用，补保的那项没做成也不算欠"
 clause = "补充指令第八节 2，工作 3"
-tests = ["studio.test_prepare.CheckedTest.test_which_way_is_protected_follows_priority_not_the_order_written", "studio.test_between.PinnedTest.test_what_the_program_pinned_is_not_what_the_user_named"]
+tests = ["studio.test_prepare.CheckedTest.test_which_way_is_protected_follows_priority_not_the_order_written", "studio.test_prepare.CheckedTest.test_the_protected_way_is_not_counted_twice", "studio.test_prepare.CheckedTest.test_a_way_that_blocks_the_rest_gives_place", "studio.test_between.PinnedTest.test_what_the_program_pinned_is_not_what_the_user_named"]
 code = ["src/studio/table.py", "src/studio/review.py"]
 down = ["06", "11"]
 [indicator.fault]
@@ -840,7 +840,7 @@ works = [2]
 title = "同一张图的要求自相矛盾，派发前就拦下"
 expect = "既要头到脚完整入画，又说只拍一段或裁掉哪里的，先写哪句都不派发；分写在全身和局部两张上的照常走；说衣服长短的不误拦"
 clause = "补充指令第八节 1，工作 2"
-tests = ["studio.test_display.WholeTest.test_a_whole_picture_that_is_also_cut*", "studio.test_display.WholeTest.test_words_about_the_clothes*", "studio.test_prepare.SpaceTest.test_a_picture_that_cannot_be_taken_never_leaves"]
+tests = ["studio.test_display.WholeTest.test_a_whole_picture_that_is_also_cut*", "studio.test_display.WholeTest.test_a_cut_in_the_same_sentence_is_still_a_cut", "studio.test_display.WholeTest.test_a_redraw_cannot_ask_the_whole_picture_to_be_cut", "studio.test_display.WholeTest.test_words_about_the_clothes*", "studio.test_prepare.SpaceTest.test_a_picture_that_cannot_be_taken_never_leaves"]
 code = ["src/studio/experts.py", "src/studio/adapt.py"]
 down = ["12"]
 [indicator.fault]
@@ -1051,7 +1051,7 @@ layer = "sys"
 lines = [5]
 works = [2, 4]
 title = "能同时做到的几类作用各看各的，兼用的不报缺"
-expect = "只把一份换成已证实的兼用，仍然交齐；全是兼用也齐；兼用没有图证的照样报缺；24 种约定次序结论相同。挤在同一项关系里的，适配时退回说清"
+expect = "只把一份换成已证实的兼用，仍然交齐；全是兼用也齐；兼用没有图证的照样报缺；24 种约定次序结论相同。挤在同一项关系里的，适配时退回说清，仍没分开就不写文件"
 clause = "补充指令第八节 3，工作 4"
 tests = ["cie.test_owed.OwedTest.test_uses_seen_on_their_own_are_shared_and_never_guessed", "studio.test_prepare.CheckedTest.test_kinds_one_scheme_can_both_reach_are_seen_apart", "studio.test_prepare.CheckedTest.test_more_kinds_than_schemes_can_carry_is_told_at_once"]
 code = ["src/studio/adapt.py", "src/studio/table.py", "src/studio/review.py", "src/cie/state.py"]

@@ -34,8 +34,15 @@ CUTS = tuple(re.compile(text) for text in (
     f"{PART}[^，。；]{{0,6}}(?:不入画|不用入画|不必入画|出画|在画外|不进画面|不在画面|不拍|不出现|不要拍)",
     f"(?:画面|照片|图|{SHOT})[^，。；]{{0,8}}(?:裁|截|切)[^，。；]{{0,3}}{PART}|{PART}[^，。；]{{0,6}}(?:裁掉|裁去|裁切|截掉|截去|切掉)",
     f"(?:画面|镜头|取景|构图)[^，。；看露见]{{0,4}}(?:止于|止在|停在|到){PART}",
+    f"^截(?:到|至|在){PART}",
     f"{SHOT}[^，。；]{{0,6}}{PART}(?:部|盖)?(?:以上|以下)|{PART}(?:部|盖)?(?:以上|以下)[^，。；]{{0,4}}{SHOT}"))
-KEEPS = re.compile("全身|头顶到|头到脚|从头|(?:不|别|勿|未|没有|避免|禁止|不得|不能|不可|不要|不许)[^，。；]{0,4}(?:裁|截|切|出画|半身|特写|近景|只|仅)|另(?:外)?(?:一张|拍|加|附|配)|都(?:不能|不得)")
+# 核之前先去掉的几种说法：说整个人的，和说不许裁的。只去掉这几个字，同一句里别的话照核。
+KEEPS = re.compile(
+    "全身|(?:从)?头(?:顶)?(?:拍|画)?到(?:鞋底|脚底|脚|鞋)"
+    "|都?(?:不|别|勿|未|没有|避免|禁止|不得|不能|不可|不要|不许)[^，。；]{0,4}(?:裁|截|切|出画|在画外|半身|特写|近景|只|仅)")
+# 说的是另一张图，不归这一张管。
+OTHER = re.compile("另(?:外)?(?:一张|拍|加|附|配)")
+SPLIT = re.compile(r"[，,、。；;！!\n]|但是|但|却|不过|然而|可是")
 NORMS = {
     "搭配专家": Norm(
         (
@@ -72,7 +79,7 @@ def assigned(matrix: Matrix, expert: str) -> Matrix:
 
 def cropped(text: str) -> tuple[str, ...]:
     """整个人都要入画的那张图里，又说只取一段或裁掉哪里的几句。与先写哪一句无关。"""
-    return tuple(clause for clause in re.split(r"[，,。；;！!\n]", text) if any(cut.search(clause) for cut in CUTS) and not KEEPS.search(clause))
+    return tuple(clause for clause in SPLIT.split(text) if not OTHER.search(clause) and any(cut.search(KEEPS.sub("", clause)) for cut in CUTS))
 
 
 def check(matrix: Matrix) -> None:

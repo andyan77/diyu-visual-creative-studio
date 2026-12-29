@@ -132,6 +132,37 @@ class SummaryTest(BoardCase):
         self.assertEqual(outlet.confirm((self.out / "待发.html").read_text(encoding="utf-8").replace(str(json.loads((self.out / "summary.json").read_text())["made"]), str(now["made"]))), "confirmed")
         self.assertEqual(share.Outlet(self.out).decide(old, self.consent)[0], "stale", "晚到的旧快照盖不回去")
 
+    def sent_now(self):
+        """把现在这一份发出去，并核对过。"""
+        self.assertEqual(self.produced(self.consent)["action"], "send")
+        share.Outlet(self.out).sent(json.loads((self.out / "summary.json").read_text(encoding="utf-8")), "https://claude.ai/artifact/x")
+        self.assertEqual(share.Outlet(self.out).confirm((self.out / "待发.html").read_text(encoding="utf-8")), "confirmed")
+
+    def test_an_older_checkout_rebuilt_later_cannot_take_the_page_back(self):
+        """新版发出以后，旧检出晚些时候重建，或者载入更早的证据，都不能盖回去。同一版补了证据照常能发。"""
+        self.checked()
+        old = self.git("rev-parse", "HEAD")
+        self.commit("newer")
+        self.checked()
+        self.sent_now()
+        kept = {path: path.read_bytes() for path in self.kept.rglob("*") if path.is_file()}
+        self.checked(a="fail")
+        self.sent_now()
+        extra = [path for path in self.kept.rglob("*") if path.is_file() and path not in kept]
+        held = {path: path.read_bytes() for path in extra}
+        for path in extra:
+            path.unlink()
+        self.assertEqual(self.produced(self.consent)["action"], "stale", "同一版，证据却更早")
+        for path, text in held.items():
+            path.write_bytes(text)
+        self.assertEqual(self.produced(self.consent)["action"], "same")
+        branch = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.git("checkout", "-q", old)
+        self.assertEqual(self.produced(self.consent)["action"], "stale", "旧检出后来才重建")
+        self.git("checkout", "-q", branch)
+        self.commit("newest")
+        self.assertEqual(self.produced(self.consent)["action"], "send")
+
     def test_a_past_snapshot_can_be_looked_up(self):
         self.checked()
         first = self.produced()["snapshot"]
@@ -141,12 +172,14 @@ class SummaryTest(BoardCase):
 
     def test_only_more_delivered_counts_as_better(self):
         """搜索多了、实交没多，不算整体增益。委托或上限不同不比。"""
-        def run(no, planned, given, group="g", continues=False):
-            return {"no": no, "continues": continues, "group": group, "funnel": {"可选任务": 9, "排上": planned, "成方案": planned, "有真图": planned, "合格": planned, "实际交出": given}}
+        def run(no, planned, given, group="g", continues=False, shown="p"):
+            return {"no": no, "continues": continues, "group": group, "shown": shown, "funnel": {"可选任务": 9, "排上": planned, "成方案": planned, "有真图": planned, "合格": planned, "实际交出": given}}
         self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 6, 2))["verdict"], "没有整体增益")
         self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 3, 3))["verdict"], "实际交出多了")
         self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 6, 5, "h"))["verdict"], "不可比")
         self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 3, 3, continues=True))["verdict"], "不可比", "接续带着前一次的成果")
+        self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 3, 3, shown="q"))["verdict"], "不可比", "只是清单放宽了名额")
+        self.assertIn("是不是实质不同没有核", share.gain(run("R1", 3, 2), run("R2", 3, 3))["why"])
 
 
 class NodeTest(BoardCase):
@@ -156,7 +189,7 @@ class NodeTest(BoardCase):
         self.clock += 10
         names = {name for item in REAL["indicator"] for name in item.get("tests", [])}
         tests = {name.replace("*", "test_x"): ["fail" if any(name.startswith(each) for each in wrong) else "pass", ""] for name in names}
-        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
         (self.kept / "checks" / f"{int(self.clock)}.json").write_text(json.dumps({
             "schema": "check/1", "at": self.clock, "commit": head["commit"], "changed": [], "steps": [], "files": head["files"], "tests": tests}), encoding="utf-8")
         (self.kept / "sources.toml").write_text("", encoding="utf-8")
@@ -190,7 +223,7 @@ class PrivateRunTest(RunTest):
 
     def test_nothing_private_leaves(self):
         evidence = self.read(name=f"运行{MARK}", note=MARK)
-        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
         content = board.build(evidence, REAL, head)
         self.assertEqual(share.produce(content, self.kept / "share")["action"], "held")
         text = (self.kept / "share" / "待发.html").read_text(encoding="utf-8") + (self.kept / "share" / "summary.json").read_text(encoding="utf-8")

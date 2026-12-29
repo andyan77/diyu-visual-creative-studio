@@ -147,7 +147,8 @@ class Checked:
 
     aside 是隔离掉的部分。它不涉及要求，就不拦。needs 是要主责先答的，这时 plan 是都按“未知”试排的。
     pinned 写明为了不让约定作用被挤掉、由程序写成必保的几项，late 是只在主责确认前提之后才排不上的几项，见 _pinned。
-    vague 是写表的一方要说清的几处：只有正文不同、会被当成同一项的，没有说能不能兼证的约定作用，和挤在同一项关系上的几类约定作用。
+    vague 是写表的一方要说清的几处：只有正文不同、会被当成同一项的，没有说能不能兼证的约定作用，和互相排除、机会却不够各做一份的。
+    mixed 是挤在同一项关系上、没有说互相排除的几类约定作用。照这样派出去，做到了也认不出，所以没有分开就不写文件。
     """
 
     wrong: tuple[str, ...]
@@ -161,6 +162,7 @@ class Checked:
     pinned: str | None = None
     late: tuple[str, ...] = ()
     vague: tuple[str, ...] = ()
+    mixed: tuple[str, ...] = ()
 
 
 # ---- 条目清单 ----
@@ -425,7 +427,8 @@ def check(
     if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
         return Checked(result.reasons)
     aside = tuple(f"{item.part}：{item.reason}" for item in cie.isolated(matrix))
-    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, pinned, late, (*_alike(table), *_apiece(table), *_lumped(table, effective, result.plan)))
+    mixed, tight = _lumped(table, effective, result.plan)
+    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, pinned, late, (*_alike(table), *_apiece(table), *tight), mixed)
 
 
 def _alike(table: Table) -> tuple[str, ...]:
@@ -446,8 +449,8 @@ def _apiece(table: Table) -> tuple[str, ...]:
         for name, want in wants if want.shared is None and any(other.relation != want.relation for _, other in wants))
 
 
-def _lumped(table: Table, commission: Commission, plan) -> tuple[str, ...]:
-    """同一项关系上约定了几类作用、又准许兼证的，写表的一方要说明一份方案为什么只能落在一类。
+def _lumped(table: Table, commission: Commission, plan) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """同一项关系上约定了几类作用、又准许兼证的，写表的一方要说明一份方案为什么只能落在一类。返回（没有说明的，说明了却放不下的）。
 
     一份方案在一项关系上只记一类。同时做到了两类，也只认得出一类，另一类就成了假缺口。能同时做到的是两种结果，要分成两项关系，各自看、各自核。
     说了互相排除、机会却不够各做一份的，也列出来：照这样约定，全部做完也交不齐。
@@ -455,17 +458,17 @@ def _lumped(table: Table, commission: Commission, plan) -> tuple[str, ...]:
     wants: dict[str, dict[str, Want]] = {}
     for want in commission.wanted:
         wants.setdefault(want.relation, {})[want.effect] = want
-    known, sent, found = {item.relation for item in table.exclusive}, _most(plan), []
+    known, sent, mixed, tight = {item.relation for item in table.exclusive}, _most(plan), [], []
     for name, mine in wants.items():
         if len(mine) < 2 or not any(want.shared for want in mine.values()):
             continue
         told = f"关系 {name} 上约定了 {'、'.join(mine)} 这 {len(mine)} 类作用。一份方案在一项关系上只记一类，同时做到了几类也只算一类"
         split = "一份成果能同时做到的，是几种结果，分成几项关系，各写各的作用和看什么，dimensions 各自写全，可以重复"
         if name not in known:
-            found.append(f"{told}。{split}。确实互相排除的才留在一起，在 exclusive 写明为什么")
+            mixed.append(f"{told}。{split}。确实互相排除的才留在一起，在 exclusive 写明为什么")
         elif plan and (count := sum(want.count for want in mine.values())) > sent:
-            found.append(f"{told}，照这样至少要 {count} 份，这次计划最多做到 {sent} 份，全部做完也交不齐。{split}。委托没有点名非交不可的那几类，从 wanted 去掉。只是要几份之间有变化的，改写 between")
-    return tuple(found)
+            tight.append(f"{told}，照这样至少要 {count} 份，这次计划最多做到 {sent} 份，全部做完也交不齐。{split}。委托没有点名非交不可的那几类，从 wanted 去掉。只是要几份之间有变化的，改写 between")
+    return tuple(mixed), tuple(tight)
 
 
 def _most(plan) -> int:
@@ -487,11 +490,15 @@ def _tried(commission: Commission, matrix: Matrix) -> tuple[str | None, tuple, t
         cie.plan(spec, matrix, None, ample(matrix), [Judgment(item.id, answer, item.answer_by, "还没有答") for item in first.needs]) for answer in ("unknown", "confirmed"))
 
 
+TRIES = 60  # 找补法时最多试排几次。真实适配试排一次不到 1 秒。
+
+
 def _pinned(commission: Commission, matrix: Matrix, plan, opened) -> tuple[tuple[RequiredTask, ...], str | None, tuple[str, ...]]:
     """约定作用排得下，机会却先给了解除前提、开放发现或别的任务：由程序把能做它的几项写成必保，机会数不变。
 
     规划先排必保任务，之后的比较不看约定作用，所以要靠必保守住。真的放不下的不写，返回只在主责确认前提之后才排不上的几项。
-    几种补法都行的，先取一次能顾到最多几类的，再取业务优先级高的（数小的），与书写次序无关。取的那一种排不出来，换别的合法补法。
+    几种补法都行的，先取一次能顾到最多几类的，再取业务优先级高的（数小的），与书写次序无关。
+    每添一项都试排一遍，要和已经添的各占一项任务。添不进去的换下一种，后面走不通的退回来换前面的。
     """
     def missed(plan) -> list[Want]:
         return [want for want in commission.wanted if "next" in aimed(plan, want)] if plan else []
@@ -510,31 +517,38 @@ def _pinned(commission: Commission, matrix: Matrix, plan, opened) -> tuple[tuple
         {made for name, use in ways if not use.opens for made in (RequiredTask(name, use.op), *(RequiredTask(name, use.op, aim=aim) for aim in use.fills))},
         key=lambda task: (ranks[task.direction], task.direction, task.operator, task.aim is not None, str(task.aim)))
 
-    def works(added) -> bool:
-        _, _, tried = _tried(replace(commission, required=(*commission.required, *added)), matrix)
-        return all(result.plan and not missed(result.plan) for result in tried)
+    left, seen = TRIES, set()
 
-    def placed(task: RequiredTask) -> bool:
-        """单独把它写成必保，有没有真的排上。可以分开交的，做不成的一项会先放下、照样出计划，所以要看计划里有没有它。"""
-        plans = [result.plan for result in _tried(replace(commission, required=(*commission.required, task)), matrix)[2]]
-        return all(plan and any(cie.satisfies(made, task) for made in plan.tasks if made.id in {row.task_id for row in plan.rows}) for plan in plans)
-    while True:
-        added = []
-        while lack := [want for want in commission.wanted if sum(sure(task, want) for task in (*commission.required, *added)) < want.count]:
-            # 并列时 max 取排在前面的，也就是优先级高的。
-            best = max(able, key=lambda task: sum(sure(task, want) for want in lack), default=None)
-            if not best or not any(sure(best, want) for want in lack):
-                return (), None, late
-            added.append(best)
-        if works(added):
-            break
-        dead = {task for task in added if not placed(task)}
-        if not dead:
-            return (), None, late
-        able = [task for task in able if task not in dead]
+    def fits(added) -> tuple[bool, bool]:
+        """把这几项都写成必保再试排：是不是各占一项、真的排上了，约定作用是不是也都有人做了。可以分开交的，做不成的会先放下、照样出计划，所以要看计划里有没有。"""
+        plans = [result.plan for result in _tried(replace(commission, required=(*commission.required, *added)), matrix)[2]]
+        if not all(plans):
+            return False, False
+        rows = [[task for task in plan.tasks if task.id in {row.task_id for row in plan.rows}] for plan in plans]
+        placed = all(all(cie.met(matrix, (*commission.required, *added), tasks)[len(commission.required):]) for tasks in rows)
+        return placed, placed and not any(missed(plan) for plan in plans)
+
+    def choose(added=()) -> tuple[RequiredTask, ...]:
+        nonlocal left
+        lack = [want for want in commission.wanted if sum(sure(task, want) for task in (*commission.required, *added)) < want.count]
+        # 稳定排序：顾到的类数相同时，仍是优先级高的在前。
+        for task in sorted((task for task in able if any(sure(task, want) for want in lack)), key=lambda task: -sum(sure(task, want) for want in lack)):
+            more = (*added, task)
+            if left < 1 or (same := frozenset(Counter(more).items())) in seen:
+                continue
+            seen.add(same)
+            left -= 1
+            placed, whole = fits(more)
+            if whole and all(sum(sure(each, want) for each in (*commission.required, *more)) >= want.count for want in commission.wanted):
+                return more
+            if placed and (found := choose(more)):
+                return found
+        return ()
+    if not (added := choose()):
+        return (), None, late
     names = "、".join(dict.fromkeys(f"{want.relation}={want.effect}" for want in (*missed(plan), *missed(opened))))
     told = "、".join(f"{task.direction} 的 {task.operator}{f'（冲着 {task.aim.relation}={task.aim.effect}）' if task.aim else ''}" for task in added)
-    return tuple(added), (
+    return added, (
         f"约定作用 {names} 排得下，{'主责确认要解除的前提以后，' if late else ''}机会却会先给别的任务。已在生效委托里把 {told} 写成必保，机会数不变"), late
 
 

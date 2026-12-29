@@ -51,13 +51,14 @@ class BoardCase(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def git(self, *words):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *words],
-                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+    def git(self, *words, committed=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *words], cwd=self.repo, check=True,
+                              capture_output=True, text=True, env={**os.environ, **({"GIT_COMMITTER_DATE": f"@{int(committed)} +0000"} if committed else {})}).stdout.strip()
 
     def commit(self, said):
+        self.clock += 10
         self.git("add", "src", "tests", "tools")
-        self.git("commit", "-q", "--allow-empty", "-m", said)
+        self.git("commit", "-q", "--allow-empty", "-m", said, committed=self.clock)
         return self.git("rev-parse", "HEAD")
 
     def checked(self, **results):
@@ -80,7 +81,7 @@ class BoardCase(unittest.TestCase):
         self.evidence = board.Evidence(self.kept, self.repo)
         self.clock += 1
         return board.build(self.evidence, PLAN, {
-            "commit": self.git("rev-parse", "HEAD"), "changed": False, "at": max(self.clock, time.time()), "files": board.working_files(self.repo), "known": board.symbols(self.repo)})
+            "commit": self.git("rev-parse", "HEAD"), "committed": float(self.git("show", "-s", "--format=%ct", "HEAD")), "changed": False, "at": max(self.clock, time.time()), "files": board.working_files(self.repo), "known": board.symbols(self.repo)})
 
     def states(self):
         self.now = self.content()
@@ -224,6 +225,22 @@ class RunTest(VisualCase):
             self.assertIn(scheme["request_id"], {item["id"] for item in case["requests"]}, "从交付能反查到原请求")
             self.assertIn(scheme["task_id"], case["plan"]["tasks"], "再查到计划里的任务")
         self.assertEqual(self.print_of(), before, "看一遍，运行数据一个字节、一个时间都没变")
+
+    def test_what_was_shown_once_is_not_what_was_delivered(self):
+        """看过一次放宽的清单，不算多交；清单上有一条接收核验不过，也不算交出。数目以最后一份清单、逐条核过的为准。"""
+        import share
+        def told():
+            run, = self.read().runs
+            return share._run({**run["case"], "no": "R1", "nature": "可控", "commit": None, "facts": run["facts"], "stages": board.ledger.stages(run["case"])}, "g")
+        self.now.deliver("r1", policy={"total": 1}, stand_in=True)
+        self.settle()
+        run = told()
+        self.assertEqual((run["funnel"]["列过清单"] > 1, run["funnel"]["实际交出"]), (True, 1), run["funnel"])
+        name, = self.read().runs[0]["case"]["delivery"]["list"]
+        ref = next(iter(self.read().runs[0]["case"]["candidates"][name]["listed"][-1]["images"].values()))
+        (self.home / "originals" / ref).chmod(0o644)
+        (self.home / "originals" / ref).write_bytes(b"x")
+        self.assertEqual(told()["funnel"]["实际交出"], 0)
 
     def test_other_runs_and_other_people_stay_out(self):
         """没有登记的运行不进网页。登记错操作者的读不出来，不给内容。"""

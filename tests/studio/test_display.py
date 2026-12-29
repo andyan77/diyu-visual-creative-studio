@@ -3,6 +3,7 @@
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from visual import Reader, VisualCase
 
@@ -143,9 +144,36 @@ class WholeTest(DisplayCase):
         self.assertEqual(self.start(self.studio())["status"], "OK")
         self.assertTrue([text for _, text in self.texts() if "只拍上身局部，不拍下身和双脚" in text])
 
+    def test_a_cut_in_the_same_sentence_is_still_a_cut(self):
+        """同一句里前半说头到脚、后半说只拍一段，或者倒过来，都认得出。"""
+        for text in ("头顶到鞋底完整入画但只拍上身", "只拍上身但头顶到鞋底完整入画", "全身入画却截到膝盖", "只拍上身并保证从头到脚完整入画", "不要裁掉头，但只拍上半身", "头到脚完整入画、画面截到大腿"):
+            self.assertTrue(experts.cropped(text), text)
+
+    def test_a_redraw_cannot_ask_the_whole_picture_to_be_cut(self):
+        """对必有的全身图提出只拍上身：发出去的话里写明规范和视图优先，不再以后面的为准。补充的局部图照旧按要求改。"""
+        studio = self.studio()
+        self.start(studio)
+        for name, view, bound in (("衬衫作为外露主层", "full", True), ("一侧袖口外翻", "cuffs", False)):
+            self.assertEqual(studio.redo("r1", self.request_of(name, view), "user_request", "只拍上身")["status"], "OK")
+            sent, = [text for _, text in self.texts() if "上一张图有问题：只拍上身" in text and name in text]
+            self.assertEqual("要求只取一段或裁掉哪里的不照做，仍然头顶到鞋底完整入画" in sent, bound, view)
+
+    def test_a_redraw_registered_before_the_wording_changed_is_still_the_same_one(self):
+        """换过固定说法以后，重复原来的命令取回原来那一笔，不当成别的要求，也不再出图。换了要求的照旧拒绝。"""
+        studio = self.studio()
+        self.start(studio)
+        first = self.request_of("衬衫作为外露主层", "full")
+        with mock.patch.object(experts, "WHOLE", "是从前的说法"):
+            self.assertEqual(studio.redo("r1", first, "user_request", "扣子少了一颗")["status"], "OK")
+        drawn = self.drawn()
+        done = self.studio().redo("r1", first, "user_request", "扣子少了一颗")
+        self.assertEqual((done["status"], self.drawn()), ("OK", drawn), done.get("reasons"))
+        self.assertIn("已按同样的要求登记过", done["base"])
+        self.assertEqual(self.studio().redo("r1", first, "user_request", "袖口太宽")["status"], "CONFLICT")
+
     def test_words_about_the_clothes_are_not_taken_for_a_cut(self):
         for text in ("不裁掉头和脚", "裤长盖住鞋面，只露鞋尖", "裙子裁到膝下，露出小腿", "头脚都不能出画", "不能只拍上身", "领口特写另拍一张", "画面里要看到腰线的位置", "双脚和鞋都要拍到",
-                     "大衣长到膝盖以下", "画面从头到脚都要清楚", "图中看得到膝盖以下的裙摆"):
+                     "大衣长到膝盖以下", "头和脚都不能裁掉", "全身照，面料特写另附", "全身照另加一张领口特写", "避免只拍半身", "从头到脚全身取景", "画面从头到脚都要清楚", "图中看得到膝盖以下的裙摆"):
             self.assertEqual(experts.cropped(f"{experts.WHOLE}。{text}"), (), text)
 
     def test_the_judge_is_told_which_picture_must_be_whole(self):

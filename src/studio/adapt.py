@@ -195,7 +195,7 @@ class Adapter:
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
-                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.vague,
+                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.mixed, *checked.vague,
                 *(f"试排的结果：{line}" for line in checked.short)] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
@@ -430,6 +430,10 @@ class Adapter:
         if clashing := [item for item in open_ if item["kind"] == "clash"]:
             # 照着做必有一条做不到，机会和图用掉了也用不上，不能留到派发之后。
             return self._stopped(f"{KINDS['clash']}，还没有消解", [f"“{item['table']}”：{item['text']}。{item['open']}" for item in clashing], prepared.requirements)
+        if checked.mixed:
+            # 做到了也认不出，会一直报欠交、叫人补做已有的成果。
+            return self._stopped("能同时做到的几类约定作用挤在同一项关系上，还没有分开", [
+                *checked.mixed, "改法：在委托里写明能不能由同一份做到，换一个运行 ID 再来"], prepared.requirements)
         rest = table.leftover(self.text, inventory)
         result = {
             "status": "GAP" if checked.short else "NEEDS" if checked.needs else "OK", "complete": not (checked.short or checked.needs),

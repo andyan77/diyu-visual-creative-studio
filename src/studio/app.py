@@ -149,6 +149,13 @@ class Weighing:
         return None if result.waiting else aimed(result.change)
 
 
+def _asked(task: dict) -> dict:
+    """重出的要求，去掉最后那句固定说法。问题、方案、视图、图和返回约定都相同就是同一笔，固定说法换过字也认得出以前登记的。"""
+    fixed = {part["text"].rpartition("\n")[2] for part in task["segments"] if part["source"] == ISSUE}
+    return {**task, "must_carry": [line for line in task["must_carry"] if line not in fixed],
+            "segments": [{**part, "text": part["text"].rpartition("\n")[0]} if part["source"] == ISSUE else part for part in task["segments"]]}
+
+
 class Studio:
     """ask 是可选的主动询问方式，接收 Question，返回对应的判断。同一问题只会调用一次。
 
@@ -1638,7 +1645,7 @@ class Studio:
         if then < len(chain):
             known = self.harness.query(run_id, chain[then])["request"]["task"]
             base = self._attached(spec, known)
-            if known != dump(self._preview(run_id, spec, matrix, owner, view, wanted, base)):
+            if _asked(known) != _asked(dump(self._preview(run_id, spec, matrix, owner, view, wanted, base))):
                 raise Refused("CONFLICT", f"请求 {request_id} 已经按别的要求重出过，再要改请以 {chain[-1]} 为前序")
             return None, None, {"base": f"{chain[then]} 已按同样的要求登记过，取回它，没有另发。{'它附了上一张图' if base else '它没有附上一张图'}"}
         base, why = self._base(run_id, spec, places, owner, view, request_id)

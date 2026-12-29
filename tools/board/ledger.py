@@ -115,7 +115,7 @@ def read(home: Path, run_id: str, operator: str) -> dict:
             "ref": refs.get(("plan", "plan")), "algorithm": plan.get("algorithm"), "rows": plan.get("rows", []), "tasks": {task["id"]: task for task in plan.get("tasks", [])},
             "unselected": plan.get("unselected", []), "excluded": plan.get("excluded", []), "wanted": plan.get("wanted")},
         "requests": requests, "candidates": candidates, "ceas": {key: _cea(content, refs[("cea", key)], kept) for key, content in held.get("cea", {}).items() if content},
-        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("directions", "actions", "notices", "coverage")},
+        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage")},
                               "list": [item["id"] for item in last[1]["list"]], "not_listed": [{"id": item["id"], "reasons": item.get("reasons", [])} for item in last[1]["not_listed"]]},
         "choices": [{"kind": kind, "key": key, "content": content} for kind in ("choice", "rehearsal-choice", "lock", "rehearsal-lock") for key, content in held.get(kind, {}).items()],
         "lost": kept.lost, "files": kept.files}
@@ -215,6 +215,25 @@ def _phrases(text: str) -> set[str]:
     return {part.strip() for part in re.split(r"[，。；！？\n]", text or "") if len(part.strip()) >= SHORT}
 
 
+def flaws(case: dict, name: str) -> list[str]:
+    """最近一次列进清单的这一版，从接收的一侧逐项打开，有哪些对不上。空的就是真的交得出来。"""
+    scheme = case["candidates"][name]
+    shown = scheme["listed"][-1]
+    cea = case["ceas"].get(shown["cea"])
+    if cea is None:
+        return [f"{name} 的 CEA {shown['cea']} 打不开"]
+    wrong = []
+    if cea["candidate"] != name:
+        wrong.append(f"{name} 配的是 {cea['candidate']} 的 CEA")
+    if _lines(cea["conditions"]) != _lines(scheme["conditions"]) or _lines(cea["conditions"]) != _lines(shown["conditions"]):
+        wrong.append(f"{name} 的成立条件在候选、清单和 CEA 里不一致")
+    if not shown["images"]:
+        wrong.append(f"{name} 没有图")
+    if (shown["images"] or {}) != {image["view"]: image["ref"] for image in cea["images"]}:
+        wrong.append(f"{name} 清单里的图和 CEA 里的图不是同一批")
+    return wrong + [f"{name} 的图 {image['ref'][:12]} 打不开" for image in cea["images"] if image["ref"] in case["lost"] or image["ref"] not in case["files"]]
+
+
 def facts(case: dict) -> dict[str, dict]:
     requests, candidates = case["requests"], case["candidates"]
     known = " ".join([case["commission"]["text"] or "", *(item["text"] for item in case["commission"]["facts"]), *(item["text"] for item in case["commission"]["fixed"])])
@@ -280,21 +299,8 @@ def facts(case: dict) -> dict[str, dict]:
         wrong += [f"{item['id']} 没带 {name} 的：{line}" for line in (*_lines(scheme["proposal"]), *_lines(scheme["key_relations"]), *_lines(scheme["conditions"])) if line not in item["sent"]]
     found["drawn"] = _fact("送拍全文带着同一版的做法、关键关系和成立条件", wrong, count, "出图请求")
 
-    wrong, count = [], 0
-    for name, scheme in candidates.items():
-        for shown in scheme["listed"][-1:]:
-            count += 1
-            cea = case["ceas"].get(shown["cea"])
-            if cea is None:
-                wrong.append(f"{name} 的 CEA {shown['cea']} 打不开")
-                continue
-            if cea["candidate"] != name:
-                wrong.append(f"{name} 配的是 {cea['candidate']} 的 CEA")
-            if _lines(cea["conditions"]) != _lines(scheme["conditions"]) or _lines(cea["conditions"]) != _lines(shown["conditions"]):
-                wrong.append(f"{name} 的成立条件在候选、清单和 CEA 里不一致")
-            if sorted((shown["images"] or {}).values()) != sorted(image["ref"] for image in cea["images"]):
-                wrong.append(f"{name} 清单里的图和 CEA 里的图不是同一批")
-            wrong += [f"{name} 的图 {image['ref'][:12]} 打不开" for image in cea["images"] if image["ref"] in case["lost"] or image["ref"] not in case["files"]]
+    kept = {name: flaws(case, name) for name, scheme in candidates.items() if scheme["listed"]}
+    wrong, count = [line for lines in kept.values() for line in lines], len(kept)
     found["version"] = _fact("交出的每一版，图、成立条件和 CEA 同版，都能打开", wrong, count, "实交方案")
 
     roots: dict[str, int] = {}

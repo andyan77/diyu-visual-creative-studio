@@ -276,7 +276,7 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
             "id": stop["id"], "label": stop["label"], "at": stop["at"], "commit": stop["commit"],
             "found": found if stop is now else {key: {"state": result["state"], "why": result["why"], "review": {"result": result.get("review", {}).get("result", "na")}} for key, result in found.items()}})
     return {
-        "made": head["at"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
+        "made": head["at"], "committed": head["committed"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
         "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "tracks": evidence.sources.get("track", []),
         "about": evidence.sources.get("about", {}), "records": [{key: value for key, value in record.items() if key != "files"} for record in evidence.records],
         "cases": [{"key": run["key"], "no": run["no"], "stages": ledger.stages(run["case"]), "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], **run["case"]} for run in evidence.runs],
@@ -341,7 +341,7 @@ def main(words=None) -> int:
     taken = collect(ROOT, folder)
     evidence = Evidence(folder)
     head = {
-        "commit": git(ROOT, "rev-parse", "HEAD").strip(), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
+        "commit": git(ROOT, "rev-parse", "HEAD").strip(), "committed": float(git(ROOT, "show", "-s", "--format=%ct", "HEAD")), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT)}
     content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
     # 摘要页出不出得来，都不影响本机这一页。

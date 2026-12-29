@@ -180,7 +180,9 @@ def _run(case: dict, group: str) -> dict:
         "things": [{"id": key, "mark": item["mark"], "have": item["have"]} for key, item in case["stages"].items()],
         "funnel": {
             "可选任务": len(case["plan"]["rows"]) + len(case["plan"]["unselected"]), "排上": len(case["plan"]["rows"]), "成方案": len(schemes), "有真图": sum(any(each["pictures"] for each in item["drawn"]) for item in schemes),
-            "合格": sum(any(answer.get("verdict") == "qualified" for answer in item["appraisals"]) for item in schemes), "实际交出": sum(bool(item["listed"]) for item in schemes)},
+            "合格": sum(any(answer.get("verdict") == "qualified" for answer in item["appraisals"]) for item in schemes), "列过清单": sum(bool(item["listed"]) for item in schemes),
+            # 只数最后那份清单，并且从接收的一侧逐项打得开的。看过几份清单、放宽过几次名额，都不算多交。
+            "实际交出": sum(not ledger.flaws(case, name) for name in (case["delivery"] or {"list": ()})["list"])},
         "cost": {
             "请求": len(requests), "出图": sum(len(item["pictures"]) for item in requests), "token": sum((item["metered"] or {}).get("total_tokens") or 0 for item in requests),
             "分钟": round(max((item["end"] or 0 for item in requests), default=0) / 60, 1)},
@@ -188,15 +190,18 @@ def _run(case: dict, group: str) -> dict:
 
 
 def gain(before: dict, after: dict) -> dict:
-    """两次运行能不能比、比出什么。委托和上限有一样不同就不比，接续带着前一次的成果，也不比。只有实际交出的多了才算改善。"""
+    """两次运行能不能比、比出什么。委托和上限有一样不同就不比，接续带着前一次的成果，也不比。清单的展示名额不同，交出几份本来就不同，也不比。
+    份数多了只说份数：彼此是不是实质不同，这里没有核，不写成有效选择增加。shown 是清单用的展示名额。"""
     told = {"before": before["no"], "after": after["no"]}
     if before["continues"] or after["continues"]:
         return {**told, "verdict": "不可比", "why": "其中一次是接续，带着更早的成果"}
     if before["group"] != after["group"]:
         return {**told, "verdict": "不可比", "why": "委托或用量上限不同"}
+    if before["shown"] != after["shown"]:
+        return {**told, "verdict": "不可比", "why": "清单的展示名额或方向不同，交出几份本来就会不同"}
     more = {name: after["funnel"][name] - before["funnel"][name] for name in before["funnel"]}
     if more["实际交出"] > 0:
-        return {**told, "verdict": "实际交出多了", "why": f"多 {more['实际交出']} 份。单次运行，不能推断稳定改善"}
+        return {**told, "verdict": "实际交出多了", "why": f"多 {more['实际交出']} 份，都核过打得开。是不是实质不同没有核，不算有效选择增加。单次运行，不能推断稳定改善"}
     better = "、".join(name for name in ("排上", "成方案", "合格") if more[name] > 0)
     return {**told, "verdict": "没有整体增益", "why": f"{better}多了，实际交出没有多" if better else "实际交出没有多"}
 
@@ -205,7 +210,8 @@ def summarize(content: dict) -> dict:
     now, plan, records = content["views"][-1], content["plan"], {record["no"]: record for record in content["records"]}
     groups = {case["no"]: hashlib.sha256(json.dumps([case["commission"].get("ref"), case["grant"]["limits"]], sort_keys=True).encode()).hexdigest()[:6] for case in content["cases"]}
     runs = [_run(case, groups[case["no"]]) for case in content["cases"]]
-    ordered = sorted(runs, key=lambda item: item["opened"])
+    shows = {case["no"]: (case["delivery"] or {}).get("policy") for case in content["cases"]}
+    ordered = sorted(({**run, "shown": shows[run["no"]]} for run in runs), key=lambda item: item["opened"])
     counts: dict = {}
     for result in now["found"].values():
         counts[result["state"]] = counts.get(result["state"], 0) + 1
@@ -267,11 +273,21 @@ class Outlet:
     def confirmed(self) -> dict | None:
         return next((item for item in reversed(self.held["sent"]) if item["state"] == "confirmed"), None)
 
-    def keep(self, summary: dict) -> None:
-        """每个快照留一行，本机才能按摘要上的编号查回当时的状态。"""
+    def keep(self, summary: dict, committed: float) -> None:
+        """每个快照留一行，本机才能按摘要上的编号查回当时的状态。committed 是这一版提交的时间，只留在本机，用来分先后。"""
+        self.held["snapshots"] = [item for item in self.held["snapshots"] if item["id"] != summary["snapshot"] or "committed" in item]
         if all(item["id"] != summary["snapshot"] for item in self.held["snapshots"]):
-            self.held["snapshots"].append({**brief(summary), "at": summary["made"], "label": summary["views"][-1]["label"]})
+            self.held["snapshots"].append({
+                **brief(summary), "at": summary["made"], "label": summary["views"][-1]["label"], "committed": committed, "evidence_at": summary["evidence_at"]})
             self.save()
+
+    def behind(self, name: str, done: str) -> str | None:
+        """name 这个快照比 done 旧在哪里。先比代码是哪时提交的，再比证据最晚到哪时。什么时候重建的不算数：旧检出重建得再晚也是旧的。"""
+        kept = {item["id"]: item for item in self.held["snapshots"] if "committed" in item}
+        if name not in kept or done not in kept:
+            return None
+        mine, theirs = kept[name], kept[done]
+        return "代码比已发布的那一版早" if mine["committed"] < theirs["committed"] else "证据比已发布的那一版少，最晚的一条更早" if mine["evidence_at"] < theirs["evidence_at"] else None
 
     def decide(self, summary: dict, consent: dict | None) -> tuple[str, str]:
         """这一版现在能不能发。返回（做法，原因）。"""
@@ -285,8 +301,8 @@ class Outlet:
         done = self.confirmed()
         if done and done["id"] == summary["snapshot"]:
             return "same", "和已发布的内容相同"
-        if done and summary["made"] < done["made"]:
-            return "stale", "比已发布的那一版旧，不能盖回去"
+        if done and (why := self.behind(summary["snapshot"], done["id"]) or (summary["made"] < done["made"] and "比已发布的那一版旧")):
+            return "stale", f"{why}，不能盖回去"
         return "send", "内容有变化" if done else "还没有发布过"
 
     def sent(self, summary: dict, url: str) -> None:
@@ -333,7 +349,7 @@ def produce(content: dict, folder: Path, consent: dict | None = None) -> dict:
         for path in (ready, look):
             path.unlink(missing_ok=True)
         return {"action": "refused", "why": f"没有出摘要页：{error}", "sent": outlet.held["sent"][-5:], "snapshots": outlet.held["snapshots"]}
-    outlet.keep(summary)
+    outlet.keep(summary, content["committed"])
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     ready.write_text(text, encoding="utf-8")

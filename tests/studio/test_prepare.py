@@ -424,7 +424,7 @@ class CheckedTest(PackingCase):
     def test_whether_one_scheme_may_prove_two_uses_is_said_and_carried(self):
         """两类作用能不能由同一份兼证，写表的一方要说。没有说先退回问一次；再不说就按各要单独一份算，写进提醒。说了的原样进生效委托。"""
         def saying(*marks):
-            made = self.promised(False)
+            made = {**self.promised(False), "exclusive": [{"relation": "layout", "why": "各放各的和全部摊平，一次只能是一种"}]}
             for item, mark in zip(made["requirements"], marks):
                 item["wanted"] = [{name: value for name, value in {**item["wanted"][0], "shared": mark}.items() if value is not None}]
             return made
@@ -450,7 +450,7 @@ class CheckedTest(PackingCase):
         return self.changed("usage", change)
 
     def test_kinds_one_scheme_can_both_reach_are_seen_apart(self):
-        """同一项关系上约定两类又准许兼证：先问一次能不能同时做到。分成两项的照新的走；说明互相排除的不再问；不答的写进提醒，不悄悄放过。"""
+        """同一项关系上约定两类又准许兼证：先问一次能不能同时做到。分成两项的照新的走；说明互相排除的不再问；一直不答的停下，不写文件：照它做，已经做到的也会被报成欠交。"""
         apart = self.lumped()
         seen, = [item for item in apart["relations"] if item["id"] == "reach"]
         apart["relations"] += [{**seen, "id": "moving", "label": "走动时取用", "effects": seen["effects"][1:]}]
@@ -469,7 +469,10 @@ class CheckedTest(PackingCase):
         self.assertEqual(self.steps().count("usage"), 1)
         self.assertEqual(done["files"]["usage"]["table"]["exclusive"][0]["why"], "坐着和走动取法相反", "凭什么说互相排除，查得到")
         Scribe.script["usage"], Scribe.asked = [self.lumped()], []
-        self.assertIn("只记一类", str(self.adapt(run_id="a3")["notices"]))
+        done = self.adapt(run_id="a3")
+        self.assertEqual((done["status"], done["files"]), ("GAP", {}))
+        self.assertIn("只记一类", str(done["reasons"]))
+        self.assertIn("在委托里写明能不能由同一份做到", str(done["reasons"]))
 
     def test_more_kinds_than_schemes_can_carry_is_told_at_once(self):
         """说了互相排除，机会却不够各做一份：全部做完也交不齐，派发之前就说。"""
@@ -579,6 +582,46 @@ class CheckedTest(PackingCase):
         self.assertEqual(held(required=(RequiredTask("weight", "Vary"),) * 2, wanted=(Want("weight", "steady", 2),)), [])
         self.assertEqual(held(wanted=(Want("weight", "steady", 4),)), [], "加上另外两项必保放不下，不写")
         self.assertEqual(held(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)), twice)
+
+    def single(self, *ways, chances=3, **changes):
+        """每个方向各只有一项排得出来的任务。ways 是（名字，优先级，能做的作用）。返回程序补成必保的是哪几项，和它们是不是真的各占一项。"""
+        def change(found):
+            found["relations"].append({**found["relations"][1], "id": "weight", "label": "轻重", "observe": "方案里写明的轻重位置", "dimensions": ["order", "use"],
+                                       "effects": [{"id": "steady", "text": "背着走不晃"}, {"id": "quick", "text": "单手拿得到"}, {"id": "dry", "text": "干湿不混"}, {"id": "quiet", "text": "走动没有声响"}]})
+            found["delivery"][1]["relations"].append("weight")
+            for name, rank, effects in ways:
+                found["directions"].append({
+                    "id": name, "label": name, "relation": "weight", "priority": rank, "serves": ["R3"], "explore": None, "operators": [
+                        {"op": "Vary", "start": None, "varies": ["order", "use"], "text": f"用 {name} 的办法", "scope": name, "links": [], "fills": [{"relation": "weight", "effect": effect} for effect in effects]}]})
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.count = getattr(self, "count", 0) + 1
+        files = self.adapt(run_id=f"s{self.count}")["files"]
+        # 先后和场合只留一种搭法，每个方向就只排得出一项。
+        order, use = ([state["id"] for state in next(item for item in files["matrix"]["dimensions"] if item["id"] == name)["states"]] for name in ("order", "use"))
+        files["matrix"]["conflicts"] = [{"states": [{"dimension": "order", "state": a}, {"dimension": "use", "state": b}], "reason": "放不下"}
+                                        for a in order for b in use if (a, b) != (order[0], use[0])]
+        commission, matrix = replace(parse(Commission, files["commission"]), required=(), opportunities=chances, **changes), parse(Matrix, files["matrix"])
+        _, _, (result, opened) = table._tried(commission, matrix)
+        held = table._pinned(commission, matrix, result.plan, opened.plan)[0]
+        if held:
+            plan = table._tried(replace(commission, required=held), matrix)[2][0].plan
+            self.assertTrue(plan, "写成必保以后排得出来")
+            self.assertEqual(sum(table.cie.met(matrix, held, [task for task in plan.tasks if task.id in {row.task_id for row in plan.rows}])), len(held), "各占一项，真的排上了")
+        return sorted(item.direction for item in held)
+
+    def test_the_protected_way_is_not_counted_twice(self):
+        """同一类要两份，两个方向各只排得出一项：两项都保，不把优先的那项算两次。换登记次序结果一样。"""
+        both = [("near", 3, ["steady"]), ("far", 9, ["steady"])]
+        for ways in (both, both[::-1]):
+            self.assertEqual(self.single(*ways, wanted=(Want("weight", "steady", 2),)), ["far", "near"])
+
+    def test_a_way_that_blocks_the_rest_gives_place(self):
+        """两次机会、四类作用。先挑优先的那项，剩下两类就要再占两项，放不下；换成另外两项各做两类才刚好。不因为头一种选法不成就都不保。"""
+        ways = [("near", 3, ["steady", "quick"]), ("far", 9, ["steady", "dry"]), ("wide", 9, ["quick", "quiet"])]
+        wanted = tuple(Want("weight", effect, shared=True) for effect in ("steady", "quick", "dry", "quiet"))
+        for order in (ways, ways[::-1]):
+            self.assertEqual(self.single(*order, chances=2, wanted=wanted), ["far", "wide"])
+        self.assertEqual(self.single(*ways, chances=1, wanted=wanted), [], "怎样都放不下的不写")
 
     def test_too_few_chances_for_what_was_agreed_is_told_not_sent_back(self):
         """真的放不下的，再问也没有用：不退回，写明哪几项没有任务。"""

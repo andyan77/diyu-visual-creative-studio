@@ -10,6 +10,7 @@ import cie
 from contracts.execution import Segment
 from contracts.review import CandidateVersion
 from contracts.search import OPEN, Matrix, SearchSpec, TaskSpec, View
+from studio import experts
 
 FIELDS = ("proposal", "key_relations", "conditions")
 # 方案以外的说明另写一栏，只留在原返里供查看，不进候选，也就不进出图和判断。
@@ -87,12 +88,14 @@ def picture(
     base 是附在商品图之后的上一张图出自哪一版，只在重出时有。写明照它改，只改列出的问题。
     """
     over = "上一张图与展示规范不一致的地方，以规范为准，不照它留下。" if matrix.display else ""
-    change = "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"
+    # 必有的那张图不论提的是什么问题，都得整个人入画。写在最后，“以后面的为准”就是以它为准。
+    whole = f"这一张受展示规范约束：上面的问题里，要求只取一段或裁掉哪里的不照做，仍然{experts.WHOLE}。" if matrix.display and view.id == matrix.display.full else ""
+    change = f"这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。{whole}"
     if base:
         older = "" if base == item.id else "它是按改版之前的方案出的，与现在的方案不一致的地方以现在的方案为准。"
         change = (
             f"随附第 {len(spec.images) + 1} 张图就是上一张图，照它改画。上面的问题必须全部改正，前后说法不一致的以后面的为准。{older}"
-            f"没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。{over}")
+            f"没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。{over}{whole}")
     spots = [relation.observe for relation in cie.usable(matrix).relations if view.id in relation.views]
     return {
         **given(spec, brief=False), f"candidate:{item.id}": scheme(item),

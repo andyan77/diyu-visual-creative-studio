@@ -209,7 +209,8 @@ function picked() {
 // 做没做完和约定交齐没有，是两回事，分开写。旧清单不写，只说现在的情况。
 function standing() {
   if (data.fulfilled === undefined || data.fulfilled === null) return null;
-  const agreed = data.fulfilled === true ? "你约定要的都交齐了" : data.fulfilled === false ? "你约定要的还没有交齐" : data.fulfilled === "没有约定" ? "委托没有约定必保的任务或作用" : "约定交齐没有：未知";
+  const onlyRun = data.lacking?.length && data.lacking.every(item => item.kind === "run" && item.why);
+  const agreed = data.fulfilled === true ? "你约定要的都交齐了" : data.fulfilled === false ? (onlyRun ? "你约定要的各项现在都有了，等这次收齐再记为交齐" : "你约定要的还没有交齐") : data.fulfilled === "没有约定" ? "委托没有约定必保的任务或作用" : "约定交齐没有：未知";
   return h("div", {class: "note"}, h("p", {}, `${data.complete ? "这次派出去的方案和图都收齐了" : "这次派出去的方案和图还没有收齐"}。${agreed}`),
     data.compared?.length ? list(data.compared.map(item => `${item.what}：${item.pair.map(name => data.cards[name]?.name || name).join(" 与 ")}，${Object.entries(item.changed).map(([key, value]) => `${key}：${value}`).join("；")}`)) : null,
     data.lacking?.length ? list(data.lacking.map(item => named(`还缺：${item.what}${item.short ? `，${item.short} 个` : ""}。${item.why ? item.why + "。" : ""}${item.next || ""}`))) : null);

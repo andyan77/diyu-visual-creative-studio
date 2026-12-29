@@ -358,7 +358,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
     if not (left or musts or compared or unlike or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     if not done and not lacking:
-        lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
+        lacking.append({"kind": "run", "what": "这次运行还没有做完", "why": "约定的各项现在都有了，只差这次派出去的还没有收齐", "next": "照各位置的 next 接着做"})
     lacking += left
     return {"fulfilled": not lacking, **({"compared": compared} if compared else {}), **({"lacking": lacking} if lacking else {})}
 
