@@ -28,6 +28,13 @@ class AgreedTest(CastingCase):
         self.assertEqual((filled["complete"], filled["fulfilled"], "lacking" in filled), (True, True, False))
         self.assertEqual(self.got(use="idea"), 5, "一共只做五份构思，没有多派")
 
+    def test_what_no_task_was_planned_for_is_told_before_sending(self):
+        """五项约定作用只有两次机会：还没有派发，就写明哪三项没有排到任务。"""
+        self.studio()
+        planned = self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True, dispatch=False))
+        told = {item["what"].partition("（scene=")[2].rstrip("）"): "没有排到专做它的任务" in item["why"] for item in planned["lacking"] if item["kind"] == "wanted"}
+        self.assertEqual((told, self.got()), ({"home": False, "street": False, "studio": True, "stage": True, "field": True}, 0))
+
     def test_everything_done_yet_all_of_one_kind(self):
         """计划都执行完，成果却落在同一种用途上：不能报交齐。"""
         self.studio()

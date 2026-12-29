@@ -284,6 +284,8 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
             "next": "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "执行 resume 接着做" if not done else "另开运行补它"})
     gone = {item.part.removeprefix("关系 "): item.reason for item in plan.isolated}
     known, seen = {item.id for item in cie.usable(matrix).relations}, set()
+    # 机会不够时，约定的作用可能一项任务也没排上，派发之前就要看得到。
+    aimed = {(aim.relation, aim.effect) for place in state.progress.values() for aim in state.tasks[place.task_id].fills}
     for item in (*account.get("due", ()), *account.get("promised", ())):
         key = item["relation"], item["effect"]
         if not (item["short"] or item.get("unclear")) or key in seen:
@@ -302,7 +304,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
             continue
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
-            "why": f"现在合格的有 {len(item['have'])} 个" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
+            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
             "next": f"用 extend --fill {item['relation']}={item['effect']} 补，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if state.unplanned:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
