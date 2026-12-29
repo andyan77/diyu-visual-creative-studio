@@ -126,6 +126,20 @@ class AccountTest(CastingCase):
         self.assertEqual(len(done["compared"][0]["pair"]), 2)
         self.assertEqual(Desk(self.now, "r1", stand_in=True).state({})["compared"], done["compared"])
 
+    def test_a_short_list_says_who_is_missing_from_the_proof(self):
+        """名额收紧，清单只剩一份：结论照旧按全部合格方案算，另写明作证的哪一份不在清单里。放宽就不写，图和方案都还在。"""
+        self.agreed(street="active")
+        done = self.begin()
+        (one, two), full = done["compared"][0]["pair"], {item["id"] for item in done["list"]}
+        self.assertEqual({one, two} & full, {one, two})
+        self.assertFalse([line for line in done["notices"] if "不在这份清单里" in line])
+        short = self.now.deliver("r1", policy={"total": 1})
+        gone, = {one, two} - {item["id"] for item in short["list"]}
+        self.assertEqual((short["fulfilled"], short["compared"], short.get("lacking")), (done["fulfilled"], done["compared"], done.get("lacking")))
+        told = [line for line in short["notices"] if "不在这份清单里" in line]
+        self.assertTrue(told and all(gone in line for line in told), short["notices"])
+        self.assertEqual(self.now.deliver("r1")["notices"], done["notices"])
+
     def test_before_anything_is_made_it_is_not_called_agreed_to_nothing(self):
         self.agreed()
         self.studio()

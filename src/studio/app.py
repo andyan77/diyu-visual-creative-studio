@@ -952,11 +952,12 @@ class Studio:
         if result.status == "NEEDS":
             return {**report, "needs": self._needs(result), "candidates": list(views.values()), **common}
         used, comparisons = [answers[key] for key in result.used], cie.compare(seen.features).assessments
+        arranged = review.arrange(result.delivery, views, lacking)
         content = {
-            **review.arrange(result.delivery, views, lacking), "comparisons": dump(comparisons), **common,
+            **arranged, "comparisons": dump(comparisons), **common,
             "notices": [
                 *self._known_limits(pool["executors"]), *review.notices(seen.features, used, progress, pictures, gaps),
-                *(review.reassigned(item) for item in changed), *review.owed(account), *([held] if held else []),
+                *(review.reassigned(item) for item in changed), *review.owed(account), *review.unlisted_proof(account, {item["id"] for item in arranged["list"]}), *([held] if held else []),
                 *review.isolated(plan), *review.unlisted(parse(Commission, inputs["commission"]))],
             **({"reassigned": changed} if changed else {}),
             # 问题 ID → 所依据的判断原件。更正之后，旧清单仍能查到当时的判断。

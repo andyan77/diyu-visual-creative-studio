@@ -271,6 +271,13 @@ def owed(account: dict) -> list[str]:
         *(f"约定要{item['what']}，{item['why']}" for item in account.get("lacking", ()) if item.get("kind") == "distinct" or "count" in item and "short" not in item)]
 
 
+def unlisted_proof(account: dict, listed) -> list[str]:
+    """结论照全部合格方案算，清单只列一部分。作证的那几份有不在清单里的，要点明，不然照清单看不出凭什么。"""
+    proofs = [(f"{item['what']}，由 {' 与 '.join(item['pair'])} 证明", item["pair"]) for item in account.get("compared", ())]
+    return [f"{told}。其中 {'、'.join(gone)} 不在这份清单里，没有列的原因见各方向，方案和图都还在"
+            for told, names in proofs if (gone := [name for name in names if name not in listed])]
+
+
 def reassigned(item: dict) -> str:
     """换过任务的机会，写进清单的说明。"""
     line = f"机会 {item['opportunity'].rpartition('/')[2].lstrip('o')} 按反馈换过任务，改为“{item['text']}”"
