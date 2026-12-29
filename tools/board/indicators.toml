@@ -364,7 +364,7 @@ works = [2, 6]
 title = "任务正文和程序会挑到的状态不互相矛盾"
 expect = "为短途找做法的任务，不会被配上“围绕通勤”。起草时写明，没有参与起草的一方逐个操作查，没有消解不写出文件；没有矛盾的不误拦"
 clause = "补充指令第八节 3，工作 2"
-tests = ["studio.test_prepare.SpaceTest.test_a_picture_that_cannot_be_taken_never_leaves"]
+tests = ["studio.test_prepare.SpaceTest.test_a_task_told_to_become_its_opposite_never_leaves"]
 code = ["src/studio/adapt.py"]
 down = ["04", "06", "08"]
 [indicator.fault]

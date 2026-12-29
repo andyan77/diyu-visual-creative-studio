@@ -803,6 +803,26 @@ class SpaceTest(PackingCase):
         self.assertIn("要求互相矛盾，还没有消解", done["reasons"][0])
         self.assertIn("最下面一层不用出现", done["reasons"][1])
 
+    def test_a_task_told_to_become_its_opposite_never_leaves(self):
+        """任务正文说定了一种场合，程序却会从几种场合里任取一个配给它。起草和核对的都被告知这一点；指出来没有消解的不写文件，改掉的照常走。"""
+        usage = copy.deepcopy(self.good["usage"])
+        way = usage["directions"][0]["operators"][0]
+        way["text"], plain = "只为开会找一种取用的先后", way["text"]
+        doubt = {**self.clash, "quote": "可从顶部、侧面或整片前翻", "table": f"{way['text']}；use 里却有徒步", "text": "可能配上正相反的场合"}
+        self.assertIn(doubt["quote"], MATERIAL)
+        replied = [{"doubt": "D1", "changed": True, "why": "正文不再说定是哪一个场合"}]
+        kept = dict.fromkeys(usage, "照旧")
+        Scribe.script |= {"usage": [usage, {**kept, "directions": self.good["usage"]["directions"], "answers": replied}], "space": [{"doubts": [doubt]}]}
+        done = self.made()
+        self.assertEqual(done["files"]["matrix"]["search_directions"][0]["operators"][0]["text"], plain)
+        asked = dict(Scribe.asked)
+        self.assertIn("text 已经说定取哪个状态的，那个变量不写进 varies", asked["usage"])
+        self.assertIn("directions 里也逐个操作看", asked["space"])
+        Scribe.script |= {"usage": [usage, {**kept, "answers": replied}], "again": [{"left": [{"doubt": "D1", "why": "还是会配上徒步"}]}]}
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], done["files"]), ("GAP", {}))
+        self.assertIn("同一项任务的要求互相矛盾，还没有消解", done["reasons"][0])
+
 
 class InterruptedTest(PackingCase):
     def test_nothing_is_sent_without_leave(self):
