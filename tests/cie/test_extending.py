@@ -123,6 +123,16 @@ class ExtendingTest(unittest.TestCase):
         self.assertEqual(done.status, "GAP")
         self.assertIn("没有还能用来补 scene=studio 的操作", done.reasons[0])
 
+    def test_a_lock_that_stands_in_the_way_is_named(self):
+        """能补它的都会改动锁定的那一项：说清是哪一项挡着，不说成没有办法补。不碰锁定的照补。"""
+        rules = copy.deepcopy(RULES)
+        next(use for use in rules["search_directions"][0]["operators"] if use["op"] == "Reframe")["links"] = ["cast"]
+        held = {"relation": "cast", "candidate": "C-1", "effect": "same", "text": "人物不变"}
+        done = self.extend({"calls": 9, "images": 9}, rules, aim("studio"), locks=[held])
+        self.assertEqual(done.status, "GAP")
+        self.assertIn("会改动已锁定的“人物不变”（cast），要先解除", done.reasons[0])
+        self.assertEqual(self.extend({"calls": 9, "images": 9}, rules, aim("stage"), locks=[held]).status, "OK")
+
     def test_input_order_does_not_matter(self):
         names = ("studio", "stage", "field")
         rows = {tuple(row.task_id for row in self.extend({"calls": 9, "images": 9}, fill=aim(*order)).plan.rows) for order in (names, names[::-1])}

@@ -22,7 +22,7 @@ from contracts.review import (
     ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Clash, Confirmation, Continuation, DeliveryPolicy, Finding, Habit, Interchange, Locking,
     Observation, ObserveResult, Origin, ProbeResult, Ranking, ReassignResult, Reviews, Viewing,
 )
-from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResult, SearchSpec, TaskPlan
+from contracts.search import LOCK, Aim, Commission, Judgment, Lock, Matrix, PlanResult, SearchSpec, TaskPlan
 from contracts.versions import loaded
 from harness import Harness, Moved, Refused
 from harness.core import DRAWN
@@ -622,7 +622,7 @@ class Studio:
             {"relation": item.relation, "effect": item.effect, "text": texts.get((item.relation, item.effect), item.effect), "count": item.count,
              "have": list(item.candidates), "short": item.short} for item in due]
 
-    def _account(self, run_id: str, matrix: Matrix, plan: TaskPlan, found) -> dict:
+    def _account(self, run_id: str, matrix: Matrix, plan: TaskPlan, found, locks=()) -> dict:
         """两个独立的判断，各入口只照写：complete 是这次派出去的收齐了没有，由 CIE 算出，含义不变。fulfilled 是用户约定要的交得出来没有。
 
         due 是委托约定的，promised 是这次接续答应补的。
@@ -636,7 +636,12 @@ class Studio:
             apart.recount(due, counted, found.state)
         group = apart.handed(due, counted, found.state) if commission and commission.distinct else None
         clash = self._clashing(run_id, found.state.verdicts)
-        return {**account, **({"group": group} if group else {}), **({"clash": clash} if clash else {}), **review.fulfilled(commission, matrix, plan, found, account, counted)}
+
+        def first(relation: str, effect: str) -> tuple[str, ...]:
+            """补这一类之前要先做的。只要有一项办法不碰锁定，就不用。"""
+            ways = [self._first(run_id, matrix, locks, task) for task in plan.tasks if cie.satisfies(task, Aim(relation, effect))] if locks else []
+            return min(ways, key=len, default=())
+        return {**account, **({"group": group} if group else {}), **({"clash": clash} if clash else {}), **review.fulfilled(commission, matrix, plan, found, account, counted, first)}
 
     def _clashing(self, run_id: str, verdicts: dict) -> list[dict]:
         """核过不能同时采用的几对。现在这一批核过的以它为准，还没有核的沿用以前各批的。"""
@@ -728,7 +733,7 @@ class Studio:
         if carried:
             _, matrix, plan, _ = self._saved(run_id)
             seen, view = self._look(run_id)[0], accepted(self.harness.query(run_id))
-            told = {**told, **self._account(run_id, matrix, plan, self._followed(run_id, seen)), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
+            told = {**told, **self._account(run_id, matrix, plan, self._followed(run_id, seen), seen.locks), "gaps": dump(self._advised(run_id, seen)), "balance": view["balance"],
                     "project_images": view["project_images"], **({"locks": held} if (held := self.locks(run_id, seen)) else {}), "refused": refused}
         reasons = [
             f"已锁定的“{lock.text}”（{lock.candidate} 的 {lock.relation}）待复核：{lock.recheck}。先不规划也不派发，请重新锁定或解除，再执行 resume"
@@ -921,7 +926,7 @@ class Studio:
             "coverage": dump(found.coverage), "cells": dump(found.cells), "convergence": dump(found.convergence),
             "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"],
         }
-        account, locks = self._account(run_id, matrix, plan, found), self.locks(run_id, seen)
+        account, locks = self._account(run_id, matrix, plan, found, seen.locks), self.locks(run_id, seen)
         report = {
             "status": result.status, "run_id": run_id, **account, **({"locks": locks} if locks else {}),
             **self._listed(parse(Commission, inputs["commission"])), "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
@@ -1649,7 +1654,7 @@ class Studio:
             spec, matrix, plan, _ = self._saved(run_id)
             keep = bool(matrix.views or spec.wanted or "continuation" in inputs)
             seen = self._look(run_id)[0] if keep else ObserveResult("OK")
-            account = self._account(run_id, matrix, plan, self._followed(run_id, seen, keep))
+            account = self._account(run_id, matrix, plan, self._followed(run_id, seen, keep), seen.locks)
         view = accepted(self.harness.query(run_id))
         positions = self._told(run_id, view["positions"])
         if "plan/plan" in view["records"]:

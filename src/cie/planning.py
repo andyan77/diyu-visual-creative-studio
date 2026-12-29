@@ -293,7 +293,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
     resumed = tuple(replace(item, task=rebound(item.task, held)) for item in spec.resumed)
     for item in resumed:
         if changed := rules.touched(item.task, locks):
-            raise ContractError(f"续做的“{item.task.text}”会改动已锁定的{'、'.join(f'“{lock.text}”（{lock.relation}）' for lock in changed)}，要先解除")
+            raise ContractError(f"续做的“{item.task.text}”{_barred(changed)}")
     order = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}")))
     pool, found = {item.task.id: item.task for item in resumed}, {}
     if fill:
@@ -306,6 +306,8 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
         free = [task for task in candidates.tasks if not rules.touched(task, locks)]
         for item in fill:
             fit = [task for task in free if aims(task, item)]
+            if not fit and (ways := [rules.touched(task, locks) for task in candidates.tasks if aims(task, item)]):
+                return PlanResult("GAP", used=answers.used, reasons=(f"能补 {item.relation}={item.effect} 的操作{_barred(min(ways, key=len))}",))
             fresh = [task for task in fit if not {task.id, number(task, parted=True)} & {*spec.tried}]
             enough = len(fresh) >= Counter(fill)[item]
             pool |= {task.id: task for task in (fresh if enough else fit)}
@@ -331,6 +333,10 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
     return PlanResult("OK", _continued(
         spec, wanted, rows, [*pool.values(), *state.tasks.values()], resources, carried, direction_order=order, locks=locks, promised=_targets(state, (*fill, *kept)),
         unselected=tuple(Unselected(key, reason) for key, reason in dropped.items()), isolated=rules.isolated, **found), used=answers.used)
+
+
+def _barred(changed) -> str:
+    return f"会改动已锁定的{'、'.join(f'“{lock.text}”（{lock.relation}）' for lock in changed)}，要先解除"
 
 
 def _targets(state: SearchState, fill) -> tuple[Want, ...]:

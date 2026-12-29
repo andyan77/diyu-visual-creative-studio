@@ -284,18 +284,20 @@ def reassigned(item: dict) -> str:
 NOTHING_AGREED, UNKNOWN_AGREED = "没有约定", "未知"
 
 
-def _either(state, key: tuple[str, str]) -> str:
-    """补别的哪一类也行：那一类本身不缺，但补了它，已有的方案就能改抵这一项。"""
-    others = [want for want in cie.fillable(state) if (want.relation, want.effect) != key and not cie.owing(state, (want,))[0].short]
+def _either(state, key: tuple[str, str], first) -> str:
+    """补别的哪一类也行：那一类本身不缺，但补了它，已有的方案就能改抵这一项。有锁定挡着的不推荐。"""
+    others = [want for want in cie.fillable(state)
+              if (want.relation, want.effect) != key and not cie.owing(state, (want,))[0].short and not first(want.relation, want.effect)]
     return f"，或改补{'、'.join(f' --fill {want.relation}={want.effect}' for want in others)}（补了它，已有的方案就能抵这一项）" if others else ""
 
 
-def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None) -> dict:
+def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None, first=lambda *key: ()) -> dict:
     """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
 
     约定有三种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案。都没有就是没有约定，不写成已交齐。
     委托里提了、这次没有安排的要求，不论别的交齐没有，都算还缺。
-    found 是现在的搜索状态。counted 是实质不同的怎样数，只在约定了数目时才有。lacking 逐条写明缺什么、为什么、怎样补。
+    found 是现在的搜索状态。counted 是实质不同的怎样数，只在约定了数目时才有。first 给出补某一类之前先要解除的锁定。
+    lacking 逐条写明缺什么、为什么、怎样补。
     """
     if commission is None:
         return {"fulfilled": UNKNOWN_AGREED, "lacking": [{"what": "没有留下当时的委托，说不清约定了什么"}]}
@@ -333,10 +335,11 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
                 "why": f"现在合格且实质不同的有 {len(item['have'])} 个：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
                 "next": apart.refill(matrix, state, counted, found.due, commission.required, item["short"], key)})
             continue
+        steps = first(*key)
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
             "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
-            "next": f"用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
+            "next": f"{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if state.unplanned:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
     if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, commission.required, done)):

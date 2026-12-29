@@ -65,6 +65,18 @@ class OnwardTest(StandingCase):
                 self.assertIn("要先解除", refused["reasons"][0])
                 self.assertEqual(len(follow(self, told)["plan"]["rows"]), 2)
 
+    def test_a_shortage_behind_a_lock(self):
+        """缺的那一类只有会改动锁定的办法：先写解除哪一项，不碰锁定的不写。照做补得上。"""
+        next(use for use in self.matrix["search_directions"][0]["operators"] if use["op"] == "Reframe")["links"] = ["cast"]
+        self.locked()
+        told = {item["what"].rpartition("=")[2].rstrip("）"): item["next"] for item in self.now.query("r1")["lacking"] if item["kind"] == "wanted"}
+        self.assertEqual([name for name, line in told.items() if "先解除" in line], ["studio"], told)
+        (parent, candidate, relation, release), = LOCKING.findall(told["studio"])
+        grant = self.lend()
+        self.assertIn("要先解除", self.extend("r2", "r1", grant, fill=aim("studio"))["reasons"][0])
+        self.ok(self.now.lock(parent, candidate, relation, locked=not release))
+        self.assertEqual(self.ok(self.extend("r3", "r1", {**grant, "id": "g3"}, fill=aim("studio")))["refused"], [])
+
     def test_only_some_of_them_conflict(self):
         """有的会改动锁定、有的不会：分开各给一条命令，不会的不受牵连，新任务带着锁定。"""
         self.studio({"把场景放到街头": "reject"})
