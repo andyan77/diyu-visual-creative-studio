@@ -346,7 +346,8 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
             for item in table.variables),
         relations=table.relations,
         search_directions=tuple(Direction(item.id, item.relation, item.operators, item.priority, item.label) for item in table.directions),
-        shared_defaults=table.defaults, delivery_directions=table.delivery, views=table.views,
+        shared_defaults=table.defaults, delivery_directions=table.delivery,
+        views=tuple(replace(item, label=(item.label or "").removesuffix("图") or item.label) for item in table.views),  # 各处都会在后面加“图”字
         conflicts=_conflicts(table), conditions=table.conditions,
         settled=tuple(Chosen(item.id, item.settled) for item in table.variables if item.settled), material=material)), expert)
 

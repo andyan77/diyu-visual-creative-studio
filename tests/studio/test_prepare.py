@@ -62,12 +62,13 @@ class DirectTest(PackingCase):
         # 要出图的，网页上也写明。
         def pictured(found):
             left = drop([])
-            found.update(directions=left["directions"], requirements=left["requirements"], views=[{"id": "whole", "label": "整包", "text": "整只包打开"}])
+            found.update(directions=left["directions"], requirements=left["requirements"], views=[{"id": "whole", "label": "整包图", "text": "整只包打开"}])
             for item in found["relations"]:
                 item.update(confirmed_by="preview", views=["whole"])
         Scribe.script["usage"], studio = [self.changed("usage", pictured)], self.studio()
         self.go(self.made(studio=studio, run_id="a8"), "r8", studio)
         page = Desk(studio, "r8", stand_in=True).state({})
+        self.assertEqual(page["views"], {"whole": "整包"}, "各处都在后面加“图”字，叫法里不再带一个")
         self.assertEqual((page["fulfilled"], [item["what"] for item in page["lacking"] if item["kind"] == "requirement"]), (False, [f"委托要求“{HIKE}”"]))
         # 照提示从委托里去掉这句再来，就交得齐。
         def without(found):

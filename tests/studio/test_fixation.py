@@ -2,6 +2,7 @@
 
 import re
 import unittest
+from dataclasses import replace
 
 from reassign import LENGTH, OLD, ROLES, FeedbackCase
 from visual import Reader
@@ -78,6 +79,10 @@ class FixationTest(FeedbackCase):
         found, = [item for item in self.now.across("r1", judge=True)["repeats"] if item["ruling"] == "open"]
         self.assertIn("--adjust", found["next"])
         self.assertIn("不自动加派", found["next"])
+        # 备选里几项说法相同、只是取的状态不同，说一遍并写明几项。
+        _, matrix, plan, _ = self.now._saved("r1")
+        same = tuple(replace(plan.tasks[0], id=f"T-{n}", text="换一处分界。") for n in range(3))
+        self.assertIn("备选里还有 3 项没有派发、按现在的余量放得下：换一处分界（3 项）。要试就另开运行", self.now._elsewhere("r1", matrix, replace(plan, tasks=same)))
         self.assertEqual((self.got(), {row["text"][:len(OLD)] for row in self.now.query("r1")["plan"]["rows"]} >= {OLD}), (before, True))
         self.assertEqual({"single", "premise"}, {item["kind"] for item in self.now.across("r1")["repeats"]})
         self.assertFalse([item for item in self.matrix["shared_defaults"] if item["text"] in found["text"]], "不写成默认前提")

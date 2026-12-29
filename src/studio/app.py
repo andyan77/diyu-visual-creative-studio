@@ -1077,9 +1077,9 @@ class Studio:
         def fits(task) -> bool:
             pictures = len(cie.needed(matrix, task)) * task.outputs
             return all(left.get(name, 0) >= amount for name, amount in {**task.cost, "calls": task.outputs + pictures, **({"images": pictures} if pictures else {})}.items())
-        spare = [task.text for task in plan.tasks if task.id not in sent and fits(task)]
+        spare = Counter(task.text.rstrip("。；") for task in plan.tasks if task.id not in sent and fits(task))
         return ("把它列成可以变的一项再去试：下次 prepare 用 --adjust 加一条（change 写 add），或直接写进矩阵的变量。这次运行不自动加派。" + (
-            f"备选里还有 {len(spare)} 项没有派发、按现在的余量放得下：{'；'.join(spare)}。要试就另开运行" if spare else "这次的备选里没有余量放得下的另一项，要试须另开运行"))
+            f"备选里还有 {spare.total()} 项没有派发、按现在的余量放得下：{'；'.join(f'{text}（{count} 项）' if count > 1 else text for text, count in spare.items())}。要试就另开运行" if spare else "这次的备选里没有余量放得下的另一项，要试须另开运行"))
 
     def _known_limits(self, executors) -> tuple[str, ...]:
         if isinstance(self.notices, dict):
