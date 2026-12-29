@@ -318,6 +318,18 @@ def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked
 # ---- 拼成矩阵和生效委托 ----
 
 
+def _conflicts(table: Table) -> tuple[Conflict, ...]:
+    """“甲要先有乙”已经说了甲不能配乙的其他取法，再写成互斥就是同一件事说两遍，只留前一种。规划排得出的组合不变。"""
+    same = {(item.id, state.id): (item.id, state.same_as or state.id) for item in table.variables for state in item.states}
+
+    def held(item) -> tuple[str, str]:
+        return same.get((item.dimension, item.state), (item.dimension, item.state))
+    needs = {(held(item.state), held(item.needs)) for item in table.conditions}
+    return tuple(item for item in table.conflicts if not any(
+        state in taken and any(name == need[0] and value != need[1] for name, value in taken)
+        for taken in [{held(state) for state in item.states}] for state, need in needs))
+
+
 def compose(table: Table, inventory: Inventory, material: Material, expert: str) -> Matrix:
     """维度依据的原文从清单照抄。受限的条目把限制连同原文一起送到用它的任务。专家的展示规范由程序照抄，使用表不能改。"""
     quotes = {item.id: item.quote for item in inventory.entries} | {item.item: item.text for item in material.adjustments if item.change == "add"}
@@ -335,7 +347,7 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
         relations=table.relations,
         search_directions=tuple(Direction(item.id, item.relation, item.operators, item.priority, item.label) for item in table.directions),
         shared_defaults=table.defaults, delivery_directions=table.delivery, views=table.views,
-        conflicts=table.conflicts, conditions=table.conditions,
+        conflicts=_conflicts(table), conditions=table.conditions,
         settled=tuple(Chosen(item.id, item.settled) for item in table.variables if item.settled), material=material)), expert)
 
 

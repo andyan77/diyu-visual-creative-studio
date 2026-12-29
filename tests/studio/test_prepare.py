@@ -100,6 +100,27 @@ class DirectTest(PackingCase):
             for line in ("“分格——一只可拆内袋”要先有“开口——整片前翻打开”，K4 可拆内袋只能配整片前翻", "不能同时成立，重的贴背就够不到顶"):
                 self.assertEqual(text.count(line), 1)
 
+    def test_one_limit_written_both_ways_is_sent_once(self):
+        """“甲要先有乙”和“甲不能配丙”，乙和丙是同一个变量的两种取法，说的是一件事，只送一遍。真正另有一层意思的互斥照送，能排的组合一个不变。"""
+        same = {"states": [{"dimension": "cells", "state": "pouch"}, {"dimension": "opening", "state": "top"}], "reason": "顶开口装不下可拆内袋"}
+        other = {"states": [{"dimension": "order", "state": "back"}, {"dimension": "opening", "state": "top"}], "reason": "重的贴背就够不到顶"}
+        plans = []
+        for n, conflicts in enumerate(([other], [same, other])):
+            def change(found):
+                found["relations"][0]["dimensions"] = ["use", "order", "opening", "cells"]
+                found["directions"][0]["operators"][0]["varies"] = ["use"]
+                found["conflicts"] = conflicts
+            Scribe.script["usage"], studio = [self.changed("usage", change)], self.studio()
+            before = len(self.texts())
+            ran = self.go(self.made(studio=studio, run_id=f"a{n}"), f"r{n}", studio)
+            plans.append([row.get("states") for row in ran["plan"]["rows"]])
+            sent = [text for _, text in self.texts()[before:] if "要变成：场合" in text and "只看" not in text and "专业资料：" not in text]
+            self.assertTrue(sent)
+            for text in sent:
+                self.assertNotIn("顶开口装不下可拆内袋", text)
+                self.assertEqual((text.count("K4 可拆内袋只能配整片前翻"), text.count("重的贴背就够不到顶")), (1, 1))
+        self.assertEqual(plans[0], plans[1])
+
     def test_the_entry_text_reaches_the_task_that_uses_it(self):
         """原文由程序照抄到用到它的任务，受限的连同限制一起，没有用到的不送。"""
         self.go(self.made())
