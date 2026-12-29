@@ -146,7 +146,7 @@ class WholeTest(DisplayCase):
 
     def test_a_cut_in_the_same_sentence_is_still_a_cut(self):
         """同一句里前半说头到脚、后半说只拍一段，或者倒过来，都认得出。"""
-        for text in ("头顶到鞋底完整入画但只拍上身", "只拍上身但头顶到鞋底完整入画", "全身入画却截到膝盖", "只拍上身并保证从头到脚完整入画", "不要裁掉头，但只拍上半身", "头到脚完整入画、画面截到大腿"):
+        for text in ("上半身构图", "画面从胸口开始", "人物截至膝上", "画面下缘在膝盖处", "头顶到鞋底完整入画但只拍上身", "只拍上身但头顶到鞋底完整入画", "全身入画却截到膝盖", "只拍上身并保证从头到脚完整入画", "不要裁掉头，但只拍上半身", "头到脚完整入画、画面截到大腿"):
             self.assertTrue(experts.cropped(text), text)
 
     def test_a_redraw_cannot_ask_the_whole_picture_to_be_cut(self):
@@ -172,7 +172,7 @@ class WholeTest(DisplayCase):
         self.assertEqual(self.studio().redo("r1", first, "user_request", "袖口太宽")["status"], "CONFLICT")
 
     def test_words_about_the_clothes_are_not_taken_for_a_cut(self):
-        for text in ("不裁掉头和脚", "裤长盖住鞋面，只露鞋尖", "裙子裁到膝下，露出小腿", "头脚都不能出画", "不能只拍上身", "领口特写另拍一张", "画面里要看到腰线的位置", "双脚和鞋都要拍到",
+        for text in ("不裁掉头和脚", "上半身重心前移", "画面从头到脚都要清楚，外套下摆止于腰线", "裤长盖住鞋面，只露鞋尖", "裙子裁到膝下，露出小腿", "头脚都不能出画", "不能只拍上身", "领口特写另拍一张", "画面里要看到腰线的位置", "双脚和鞋都要拍到",
                      "大衣长到膝盖以下", "头和脚都不能裁掉", "全身照，面料特写另附", "全身照另加一张领口特写", "避免只拍半身", "从头到脚全身取景", "画面从头到脚都要清楚", "图中看得到膝盖以下的裙摆"):
             self.assertEqual(experts.cropped(f"{experts.WHOLE}。{text}"), (), text)
 

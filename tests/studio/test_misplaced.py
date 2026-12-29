@@ -29,9 +29,10 @@ class MisplacedCase(FeedbackCase):
             "完全没有写": {"conditions": []},
             "与做法相反": {"conditions": [AGAINST]}}[how])
 
-    def judged(self, how):
+    def judged(self, how, **agreed):
         """走到清单，返回结果，和主责判第一案时收到的各段全文。"""
         self.setUp()
+        self.commission |= agreed
         self.wrong(how)
         outer = self
 
@@ -77,6 +78,16 @@ class MisplacedTest(MisplacedCase):
         fresh = self.shown(after, new["candidate"]["id"])
         self.assertEqual((after["complete"], fresh["conditions"], fresh["verdict"]["verdict"]), (True, [RULE], "qualified"), after)
         self.assertIn(f"\"conditions\": [\"{RULE}\"]", json.dumps(self.now.harness.recorded("r1", "cea")[fresh["cea"]], ensure_ascii=False))
+
+    def test_a_must_waiting_for_its_condition_is_still_owed(self):
+        """必保的那一份成立条件放错了栏、等主责改：方案和图都有，仍算欠着，写明等什么。放对了就不欠。"""
+        for how, owed in (("并进关键关系", ["required"]), ("正确", [])):
+            with self.subTest(how):
+                done, *_ = self.judged(how, required=[{"direction": "layer_roles"}], wanted=[])
+                self.assertEqual((done["fulfilled"], [item["kind"] for item in done.get("lacking", ())]), (not owed, owed), done.get("lacking"))
+                for item in done.get("lacking", ()):
+                    self.assertIn("待复核：成立条件", item["why"])
+                self.assertEqual(self.now.query("r1").get("lacking"), done.get("lacking"))
 
     def test_an_empty_condition_is_told_before_judging(self):
         """只写在说明里的，和完全没有写的，送拍全文一样。主责判断前都知道条件栏是空的，另写了说明的也知道有这回事，说明原文不外传。"""
