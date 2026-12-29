@@ -63,8 +63,9 @@ ul{margin:0;padding-left:20px}
 </style>
 </head>
 <body>
-<header><div class="wrap bar"><b>工程全景工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 06-2、R1、D3" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
+<header><div class="wrap bar"><b>工程全景工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 06-2、风险 03、R1" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
 <main class="wrap" id="main"></main>
+<script>/*RISKS*/</script>
 <script>
 const D=/*DATA*/null;
 const S=D.states,P=D.plan,$=s=>document.querySelector(s);
@@ -81,6 +82,7 @@ const tally=l=>{const c={};l.forEach(i=>{const s=st(i).state;c[s]=(c[s]||0)+1});
 const sum=l=>l.length?worst(l.map(i=>st(i).state)):'none';
 const line=i=>`<a class="item" href="#/i/${i.id}"><span>${chip(st(i).state)}</span><span><b>${esc(i.title)}</b> <small>${i.node} ${esc(N.find(n=>n.id===i.node).name)}</small></span><p><small>${esc(st(i).why)}${st(i).state==='fail'&&i.fault?`。首次偏差在 ${esc(i.fault.first)}`:''}</small></p></a>`;
 const lines=(l,none)=>l.length?`<div class="list">${l.map(line).join('')}</div>`:`<p class="dim">${none}</p>`;
+const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:id=>st(byId[id]),chip,lines,esc,card:h=>`<section>${h}</section>`,to:{home:'#/',risks:'#/risk',risk:id=>`#/risk/${id}`,step:n=>`#/step/${n}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`}});
 const short=v=>v?`<code>${esc(String(v).slice(0,7))}</code>`:'<span class="dim">未知</span>';
 
 function home(){
@@ -96,6 +98,7 @@ function home(){
   <section><h2>四个层次分开看</h2><div class="cards">${layers}</div></section>
   <section><h2>已确认的故障</h2>${lines(bad,'没有实测不符的指标。')}</section>
   <section><h2>等你决定</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<div class="item"><span class="tag">待裁决</span><b>${esc(a.what)}</b><p>${esc(a.facts||'')}</p><p>影响：${esc(a.effect)}</p>${(a.options||[]).length?`<p>可选：${a.options.map(esc).join('；')}</p>`:''}<p><small>建议：${esc(a.advice)}${a.meanwhile?`。等待期间：${esc(a.meanwhile)}`:''}</small></p></div>`).join('')}</div>`:'<p class="dim">目前没有要你裁决的事。</p>'}</section>
+  ${risks.path()}
   <section><h2>十三个技术节点</h2><div class="flow">${flow}</div></section>
   <section><h2>六项工作</h2><div class="scroll"><table><thead><tr><th>工作</th><th>施工进度</th><th>验收状态</th><th>现在</th><th>下一步</th></tr></thead><tbody>${works}</tbody></table></div><p style="margin-top:8px"><small>施工进度由施工方填写。验收状态只从证据算出，两者互不影响。</small></p></section>
   <section><h2>三个步骤</h2><div class="cards">${D.steps.map(s=>`<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.state)}</p><small>${esc(s.left)}</small></div>`).join('')}</div></section>
@@ -104,7 +107,7 @@ function home(){
   <section><h2>还没有有效证据</h2>${lines(wait,'没有。')}</section>`}
 
 function node(id){const n=N.find(x=>x.id===id),l=I.filter(i=>i.node===id);if(!n)return '<p>没有这个节点。</p>';
-  return `<section><small>节点 ${n.id}　${esc(n.owner)}</small><h1>${esc(n.name)}</h1><p style="margin-top:6px">${esc(n.ask)}</p></section>
+  return `<section><small><a href="javascript:history.back()">返回</a>　节点 ${n.id}　${esc(n.owner)}</small><h1>${esc(n.name)}</h1><p style="margin-top:6px">${esc(n.ask)}</p></section>
   <section class="card"><dl><dt>输入</dt><dd>${esc(n.input)}</dd><dt>处理</dt><dd>${esc(n.work)}</dd><dt>取材与隔离</dt><dd>${esc(n.context)}</dd><dt>输出</dt><dd>${esc(n.output)}</dd><dt>交给</dt><dd>${n.next.map(k=>`<a href="#/node/${k}">${k} ${esc(N.find(x=>x.id===k).name)}</a>`).join('　')||'用户决定'}${(n.back||[]).length?`　反馈回 ${n.back.map(k=>`<a href="#/node/${k}">${k}</a>`).join('、')}`:''}</dd></dl></section>
   <section><h2>指标</h2>${lines(l,'这个节点还没有指标。')}</section>`}
 
@@ -113,7 +116,7 @@ function proof(p){return `<details><summary>${chip(p.result==='stale'?'stale':p.
 function one(id){const i=byId[id];if(!i)return '<p>没有这项指标。</p>';const r=st(i),n=N.find(x=>x.id===i.node),f=i.fault,full=D.views[D.views.length-1].found[id],trail=D.trail[id]||[];
   const bad=(full.proof||[]).filter(p=>p.result==='fail'),lp=bad.map(p=>p.last_pass).find(Boolean);
   const seen=bad.map(p=>(p.detail||p.why||'').trim().split('\n').filter(Boolean).pop()).filter(Boolean);
-  return `<section><small><a href="#/node/${n.id}">${n.id} ${esc(n.name)}</a>　${P.layers[i.layer]}</small><h1>${esc(i.title)}</h1><div class="row" style="margin-top:8px">${chip(r.state)}<span>${esc(r.why)}</span></div></section>
+  return `<section><small><a href="javascript:history.back()">返回</a>　<a href="#/node/${n.id}">${n.id} ${esc(n.name)}</a>　${P.layers[i.layer]}</small><h1>${esc(i.title)}</h1><div class="row" style="margin-top:8px">${chip(r.state)}<span>${esc(r.why)}</span></div></section>
   <section class="card"><dl><dt>通过条件</dt><dd>${esc(i.expect)}</dd><dt>依据条款</dt><dd>${esc(i.clause)}</dd><dt>六条主线</dt><dd>${(i.lines||[]).map(k=>`<a href="#/line/${k}">${k} ${P.lines[k]}</a>`).join('　')||'—'}</dd><dt>所属工作</dt><dd>${(i.works||[]).map(k=>{const w=D.works.find(w=>w.id===k);return `工作 ${k}${w?' '+esc(w.name):''}`}).join('　')||'—'}</dd><dt>影响下游</dt><dd>${(i.down||[]).map(k=>`<a href="#/node/${k}">${k} ${esc(N.find(x=>x.id===k).name)}</a>`).join('　')||'—'}</dd><dt>依赖的代码</dt><dd>${(i.code||[]).map(c=>`<code>${esc(c)}</code>`).join('　')||'—'}</dd></dl></section>
   ${now()&&(r.state==='fail'||f)?`<section><h2>${r.state==='fail'?'故障定位':'曾经查明的问题'}</h2><div class="card"><dl><dt>预期</dt><dd>${esc(i.expect)}</dd>${r.state==='fail'?`<dt>实际</dt><dd>${seen.length?seen.map(esc).join('<br>'):'见下面的证据'}</dd><dt>上次通过</dt><dd>${lp?short(lp.version)+'　'+when(lp.at):'没有通过的记录'}</dd>`:''}<dt>最后一致处</dt><dd>${esc(f?f.last:'未知区间，还没有定位')}</dd><dt>首次可证偏差</dt><dd>${esc(f?f.first:'未知区间，还没有定位')}</dd><dt>原因</dt><dd>${esc(f?f.cause:'未知')}<br><small>${esc(f?f.basis:'')}</small></dd><dt>要复验的</dt><dd>${(i.tests||[i.fact||'']).map(t=>`<code>${esc(t)}</code>`).join('<br>')}<br><small>连同下游节点 ${(i.down||[]).join('、')||'无'}</small></dd></dl></div></section>`:''}
   <section><h2>证据</h2>${now()?`<div class="card">${(r.proof||[]).map(proof).join('')||'<p class="dim">没有登记过证据。</p>'}</div>`:'<p class="dim">切到现在的版本看明细。</p>'}</section>
@@ -172,7 +175,7 @@ function log(){
   <section><h2>审查、复核、评测和用户决定</h2><div class="card">${[...D.records].reverse().map(r=>`<details><summary>${chip(r.result==='waived'?'waived':r.result||'none',{pass:'通过',fail:'未通过',waived:'免审',none:'没有结论'}[r.result||'none'])} ${esc(r.kind)}　${esc(r.title)}　<small>${short(r.commit)}　${when(r.at)}</small></summary><p>${esc(r.quote)}</p>${(r.findings||[]).length?`<ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul>`:''}<p><small>原件 <code>${esc(r.path)}</code></small></p></details>`).join('')||'<p class="dim">没有登记。</p>'}</div></section>`}
 
 // ---- 按编号找。摘要页上复制来的编号，前面可以带快照号 ----
-const seek=t=>{const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
+const seek=t=>{const r=risks.find(t);if(r)return `#/risk/${r}`;const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
   if(/^[0-9a-f]{10}$/.test(k))return `#/snap/${k}`;if(byId[k])return snap&&snap!==D.share.snapshot?`#/snap/${snap}/${k}`:`#/i/${k}`;if(N.some(n=>n.id===k))return `#/node/${k}`;
   const run=D.cases.find(c=>c.no===k)||D.cases.find(c=>c.stages[k]);if(run)return `#/case/${encodeURIComponent(run.key)}${w[1]||run.no!==k?'/'+encodeURIComponent(w[1]||k):''}`;
   if(D.records.some(x=>x.no===k)||D.checks.some(x=>x.id===k))return `#/doc/${encodeURIComponent(k)}`;return `#/lost/${encodeURIComponent(t.trim())}`};
@@ -187,14 +190,16 @@ const tracks=()=>D.tracks.length?`<section><h2>两件交付</h2><div class="card
 
 function draw(){
   const [,a,b,c,d]=location.hash.split('/').map(decodeURIComponent);
-  const tabs=[['','全景'],['line','六条主线'],['case','同案追踪'],['log','故障与历史']];
-  $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['node','i'].includes(a))?'aria-current="page"':''}>${n}</a>`).join('');
+  const tabs=[['','全景'],['risk','十二项风险'],['line','六条主线'],['case','同案追踪'],['log','故障与历史']];
+  $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['node','i','step'].includes(a))?'aria-current="page"':''}>${n}</a>`).join('');
   $('#pick').innerHTML=D.views.map((v,n)=>`<option value="${n}" ${n===at?'selected':''}>${esc(v.label)}　${when(v.at)}</option>`).reverse().join('');
-  $('#main').innerHTML=a==='node'?node(b):a==='i'?one(b):a==='line'?cross(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?`<section><h1>没有找到 ${esc(b)}</h1><p>可以输入指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`:home();
+  $('#main').innerHTML=a==='node'?node(b):a==='i'?one(b):a==='line'?cross(b):a==='risk'?(b?risks.risk(b):risks.list())||gone(b):a==='step'?risks.step(+b)||gone(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?gone(b):home();
 }
+const gone=t=>`<section><h1>没有找到 ${esc(t)}</h1><p>可以输入风险（风险 03）、指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`;
 $('#find').onsubmit=e=>{e.preventDefault();const t=$('#code').value;if(t.trim())location.hash=seek(t)};
 $('#pick').onchange=e=>{at=+e.target.value;draw()};
-addEventListener('hashchange',()=>{draw();scrollTo(0,0)});draw();
+// 返回时回到原来的位置。
+const pos={};let was=location.hash;addEventListener('hashchange',()=>{pos[was]=scrollY;const back=/^#\/(i|node)\//.test(was);was=location.hash;draw();scrollTo(0,back&&pos[was]||0)});draw();
 // 每分钟读一次旁边的 made.js。证据更新、网页重写之后，打开着的旧页会提示。
 setInterval(()=>{const s=document.createElement('script');s.src='made.js?'+Date.now();s.onload=()=>{s.remove();if(window.MADE>D.made&&!$('#fresh'))$('#main').insertAdjacentHTML('afterbegin','<p class="new" id="fresh">证据有更新。<button onclick="location.reload()">载入</button></p>')};s.onerror=()=>s.remove();document.head.append(s)},60000);
 </script>

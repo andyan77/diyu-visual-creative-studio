@@ -145,6 +145,24 @@ class StateTest(BoardCase):
         self.assertEqual([step["state"] for step in self.now["trail"]["a"]], ["part", "fail", "part", "pass"], "每次变化都由证据更新引起，历史照留")
         self.assertEqual([step["state"] for step in self.now["trail"]["b"]], ["part", "pass"])
 
+    def test_an_old_note_does_not_outlive_the_code_it_was_about(self):
+        """登记的实测说甲不符。代码改过，写成还没有复验；同一题目重新核过，以新的为准，旧的照列。没改过代码的，写多少份旧的通过也盖不掉。"""
+        self.checked()
+        self.recorded("可控", self.commit("probe"), ["a"], result="fail")
+        self.assertEqual(self.states()["a"], "fail")
+        self.assertIn("1 条实测不符", self.now["views"][-1]["found"]["a"]["why"])
+        self.put("src/a.py", "a = 2\n")
+        second = self.commit("mended")
+        self.checked()
+        self.assertEqual(self.states()["a"], "fail", "改了代码不算修好")
+        self.assertIn("还没有复验", self.now["views"][-1]["found"]["a"]["why"])
+        self.recorded("可控", second, ["a"])
+        self.assertEqual((self.states()["a"], self.states()["b"]), ("part", "part"))
+        told = [entry for entry in self.now["views"][-1]["found"]["a"]["proof"] if entry["what"] == "可控"]
+        self.assertEqual([(entry["result"], bool(entry.get("past"))) for entry in told], [("fail", True), ("pass", False)])
+        self.put("src/a.py", "a = 3\n")
+        self.assertEqual(self.states()["a"], "none", "又改了，登记过的通过也不再算数")
+
     def test_controlled_results_never_prove_worth(self):
         """专业效果只认真实证据、独立评价和用户决定。"""
         self.checked()
@@ -237,6 +255,13 @@ class PageTest(unittest.TestCase):
                     self.assertTrue("*" in module or f"tests/{group}/{module}.py" in files, name)
         self.assertEqual({str(line) for item in plan["indicator"] for line in item["lines"]}, set(plan["lines"]), "六条主线都有指标")
         self.assertEqual({item["node"] for item in plan["indicator"]}, nodes, "十三个节点都有指标")
+        # 风险和路径只是换个问法看这些指标：指得到真的指标和节点，自己不带结论。
+        self.assertEqual(([item["id"] for item in plan["risk"]], len(plan["path"])), ([f"{n:02}" for n in range(1, 13)], 9))
+        for item in (*plan["risk"], *plan["path"]):
+            with self.subTest(item["name"]):
+                self.assertLessEqual(set(item["items"]), {one["id"] for one in plan["indicator"]})
+                self.assertLessEqual(set(item.get("nodes", [])), nodes)
+                self.assertLessEqual(set(item), {"id", "name", "ask", "nodes", "items"})
 
     def test_private_places_are_refused(self):
         """证据和网页放在代码仓库里就不写。"""

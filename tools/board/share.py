@@ -239,9 +239,15 @@ def summarize(content: dict) -> dict:
     return {**summary, "snapshot": hashlib.sha256(json.dumps(same, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:10], "made": content["made"]}
 
 
-def page(summary: dict, base: dict | None) -> str:
+def page(summary: dict, base: dict | None, plan: dict) -> str:
     data = json.dumps({"now": summary, "base": base}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    return (HERE / "share.html").read_text(encoding="utf-8").replace("/*DATA*/null", data)
+    return framed("share.html", plan).replace("/*DATA*/null", data)
+
+
+def framed(name: str, plan: dict) -> str:
+    """网页模板，嵌进两份网页共用的风险视图。风险问什么、看哪几项是公开的固定说明，随模板走，不进摘要，字段名单不变。"""
+    views = json.dumps([plan.get("risk", []), plan.get("path", [])], ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return (HERE / name).read_text(encoding="utf-8").replace("/*RISKS*/", f"const VIEWS={views};\n" + (HERE / "risks.js").read_text(encoding="utf-8"))
 
 
 class Outlet:
@@ -320,7 +326,7 @@ def produce(content: dict, folder: Path, consent: dict | None = None) -> dict:
     try:
         summary = summarize(content)
         done = outlet.confirmed()
-        text = page(summary, done and {name: done[name] for name in ("id", "made", "states", "asks")})
+        text = page(summary, done and {name: done[name] for name in ("id", "made", "states", "asks")}, content["plan"])
         inspect(text, summary, content, (HERE / "indicators.toml").read_text(encoding="utf-8") + (HERE / "ledger.py").read_text(encoding="utf-8") + (HERE / "board.py").read_text(encoding="utf-8"))
     except (Unsafe, KeyError, TypeError, ValueError) as error:
         for path in (ready, look):

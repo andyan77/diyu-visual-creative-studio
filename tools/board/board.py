@@ -176,11 +176,15 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
                 proof.append({**entry, "result": "pass", "why": "符合"})
     if item.get("fact"):
         proof += _real(item, now, runs)
-    for record in records:
-        if item["id"] in record.get("covers", ()):
-            proof.append({
-                "what": record["title"], "kind": record["kind"], "result": record["result"], "why": record["quote"], "at": record["at"],
-                "version": record.get("commit"), "source": record["path"], "no": record["no"], "by": record.get("by")})
+    told = [record for record in records if item["id"] in record.get("covers", ())]
+    for record in told:
+        before = concerning(record["files"], item.get("code", [])) if record.get("commit") else now
+        result, moved = record["result"], sorted(name for name in before.keys() | now.keys() if before.get(name) != now.get(name))
+        proof.append({
+            "what": record["title"], "kind": record["kind"], "result": "stale" if moved and result == "pass" else result, "at": record["at"], "moved": moved,
+            "why": record["quote"] + ("。之后代码改过，要在现在的版本上再核" if moved else ""), "version": record.get("commit"), "source": record["path"], "no": record["no"], "by": record.get("by"),
+            # 同一个题目重新核过的，以最近一次为准，早先的照列。
+            **({"past": True} if any(other["title"] == record["title"] and other["at"] > record["at"] for other in told) else {})})
     if item.get("layer") == "value":
         proof = [{**entry, "result": "none", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in WORTH and entry["result"] == "pass" else entry for entry in proof]
     review = _review(item, now, records)
@@ -309,7 +313,7 @@ def write(out: Path, content: dict, evidence: Evidence) -> Path:
             if not (pictures / name).exists():
                 shutil.copyfile(Path(run["home"]).expanduser() / "originals" / ref, pictures / name)
     data = json.dumps(content, ensure_ascii=False).replace("</", "<\\/")
-    page = (HERE / "page.html").read_text(encoding="utf-8").replace("/*DATA*/null", data).replace("{{MADE}}", html.escape(str(content["made"])))
+    page = share.framed("page.html", content["plan"]).replace("/*DATA*/null", data).replace("{{MADE}}", html.escape(str(content["made"])))
     draft = out / ".index.html"
     draft.write_text(page, encoding="utf-8")
     draft.replace(out / "index.html")

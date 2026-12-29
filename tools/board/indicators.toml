@@ -314,8 +314,26 @@ title = "指定的、留给专家的、已定的分得清"
 expect = "已定的不重新打开，没有指定的连同原文留给专家，不能同时成立的不出现"
 clause = "第 3.5 节 A，工作 2"
 tests = ["cie.test_space.StandingTest.*", "cie.test_space.WordsTest.test_what_is_not_named_is_left_to_the_creator_with_its_material", "studio.test_prepare.CheckedTest.test_five_ways_a_part_of_the_material_can_reach_the_creator"]
-code = ["src/cie/matrix.py", "src/cie/spread.py", "src/cie/tasks.py"]
+code = ["src/cie/matrix.py", "src/cie/spread.py", "src/cie/tasks.py", "src/studio/experts.py"]
 down = ["04", "06"]
+
+[[indicator]]
+id = "03-4"
+node = "03"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "可以只给问题，从哪里入手由专家定"
+expect = "委托和资料没有点名的，起点和变量可以不写，专业原文、限制和条件照样送到；换个说法不多占一次机会，真要的联合不被拆散"
+clause = "补充指令第七节 ①②③"
+tests = ["studio.test_question.*"]
+code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/matrix.py", "src/cie/tasks.py"]
+down = ["05", "06", "08"]
+[indicator.fault]
+last = "02 适配：条目判为打开，留给创作者定"
+first = "03 使用表：每个操作都要写起点和变量，不写就不收"
+cause = "返回栏把起点和变量当成必填，写表的一方只好替专家选一条路。没有指定变量时，这项关系的原文也没有附上"
+basis = "已证实（真实适配三次都逐项写了起点和变量，反例先红后绿）"
 
 # ---- 04 ----
 [[indicator]]
@@ -425,11 +443,16 @@ layer = "sys"
 lines = [5]
 works = [1]
 title = "约定的作用不被挤掉，排不下先停"
-expect = "排得下却被挤掉的退回一次请写成必保，备选装不下必保时一条请求也不发"
+expect = "排得下却会被挤掉的，由程序写成必保，机会数不变；备选装不下必保时一条请求也不发"
 clause = "工作 1 ③"
-tests = ["studio.test_prepare.CheckedTest.test_what_was_agreed_is_never_crowded_out", "studio.test_prepare.CheckedTest.test_too_few_chances*", "cie.test_space.WordsTest.test_too_few_candidates_for_the_musts_stops_everything", "studio.test_counting.CountingTest.test_a_candidate_limit_too_small_sends_nothing"]
+tests = ["studio.test_prepare.CheckedTest.test_what_was_agreed_is_never_crowded_out", "studio.test_prepare.CheckedTest.test_too_few_chances*", "studio.test_question.QuestionTest.test_two_questions_of_one_kind_can_each_be_held", "cie.test_space.WordsTest.test_too_few_candidates_for_the_musts_stops_everything", "studio.test_counting.CountingTest.test_a_candidate_limit_too_small_sends_nothing"]
 code = ["src/studio/table.py", "src/cie/planning.py", "src/cie/tasks.py"]
 down = ["06", "11"]
+[indicator.fault]
+last = "03 使用表：四项约定都有操作写明冲着它去"
+first = "05 选行：机会给了更靠前的任务，一项约定的用途没有任务去做"
+cause = "选行只先排必保任务，不看约定的作用。退回请模型写必保时，同一操作有两个问题的分不清点的是哪一个"
+basis = "已证实（第四次真实适配的产物，重放后四项都有任务）"
 
 [[indicator]]
 id = "05-4"
@@ -665,11 +688,16 @@ layer = "sys"
 lines = [4]
 works = [6]
 title = "展示规范逐字带到每次构思、出图和重出"
-expect = "搭配专家的规范与契约逐字相同，别的专家一字不变，被改过的一条也不发"
+expect = "搭配专家的规范与契约逐字相同，别的专家一字不变，被改过的一条也不发。只要求头到脚完整和白底，从哪个角度拍不另加限制"
 clause = "第 20 条，候选契约第 3 节第 6 项"
 tests = ["studio.test_display.NormTest.*", "studio.test_display.CarriedTest.*", "studio.test_display.WholeTest.*"]
 code = ["src/studio/experts.py", "src/studio/express.py"]
 down = ["10", "12"]
+[indicator.fault]
+last = "契约第 3 节：头到脚完整入画，没有写角度"
+first = "09 展示规范的配置：必有的那张图写死“全身正面”，没有照写的由程序补在前面"
+cause = "把完整入画和正面当成一件事。开放角度时，同一张图会同时收到正面和斜正面两种要求"
+basis = "已证实（受控端实收八份里有六份互相矛盾，第四次真实适配的产物里也有一处）"
 
 [[indicator]]
 id = "09-2"
@@ -790,6 +818,74 @@ expect = "独立评价者按同一用途双向替换，确认各有对方给不�
 clause = "怎样判断优秀、偏离与实质差异"
 down = ["12", "13"]
 
+[[indicator]]
+id = "10-5"
+node = "10"
+layer = "sys"
+lines = [2, 4]
+works = [5]
+title = "各处都做到、合起来不成立的，不算合格"
+expect = "互相争抢、自相矛盾或缺了真正要靠的条件的不算合格；有意省去的不扣；几处合起来才成立的算一个作用"
+clause = "补充指令第三节 整体成立"
+tests = ["cie.test_whole.WholeTest.*"]
+code = ["src/cie/observing.py", "src/studio/judge.py"]
+down = ["11", "12"]
+
+[[indicator]]
+id = "10-6"
+node = "10"
+layer = "sys"
+lines = [2, 4]
+works = [5]
+title = "新不新、好不好、合不合用、少了它会怎样，分开写"
+expect = "少见不加分也不减分；排序的一方不知道哪份新、以前谁排在前；四种依据各写各的，不合成一个分数"
+clause = "补充指令第三节 新颖与质量"
+tests = ["cie.test_whole.ApartTest.*", "studio.test_earlier.EarlierTest.test_the_four_grounds_stand_apart"]
+code = ["src/cie/delivery.py", "src/studio/judge.py", "src/studio/apart.py"]
+down = ["11", "12", "13"]
+
+[[indicator]]
+id = "10-7"
+node = "10"
+layer = "sys"
+lines = [2, 3]
+works = [5]
+title = "普通任务里自然长出的新关系，认得出、核得实、不重复计"
+expect = "不是开放发现任务的方案，新关系也单独问、对着看得见它的那张图核；几份说的是同一处只算一个；排序时不固定垫底"
+clause = "补充指令第二节 P0"
+tests = ["cie.test_natural.*", "studio.test_natural.*"]
+code = ["src/cie/novel.py", "src/cie/observing.py", "src/cie/delivery.py", "src/studio/judge.py", "src/studio/apart.py"]
+down = ["11", "12", "13"]
+[indicator.fault]
+last = "08 候选：普通任务的方案写了资料里没有的关系"
+first = "10 判断：新关系只在开放发现任务里问，普通任务的不问也不计"
+cause = "把“有没有新发现”当成任务类型，不当成成果本身的事实"
+basis = "已证实（三处反例先红后绿，见交接目录的证据）"
+
+[[indicator]]
+id = "10-8"
+node = "10"
+layer = "sys"
+lines = [2]
+works = [5]
+title = "开放发现任务自己的新关系，从留机会走到清单"
+expect = "留出的机会算在总数里，专家只被告知已知的是什么；没有新关系也是有效结果；确证了才参加比较"
+clause = "第 3 节 I3.3 开放发现"
+tests = ["studio.test_discovery.*", "cie.test_discovery.*"]
+code = ["src/cie/novel.py", "src/cie/observing.py", "src/cie/delivery.py", "src/cie/tasks.py", "src/studio/judge.py"]
+down = ["11", "12"]
+
+[[indicator]]
+id = "10-9"
+node = "10"
+layer = "value"
+lines = [2]
+works = [5, 6]
+title = "真实运行里，普通任务自然长出过经核实的新关系"
+expect = "真实方案里有资料没有列出的关系，看图的一方对着原图确认，进了清单。没有出现就写没有出现，不拿可控用例顶替"
+clause = "补充指令第二节 自然发现"
+down = ["12", "13"]
+
 # ---- 11 ----
 [[indicator]]
 id = "11-1"
@@ -797,17 +893,17 @@ node = "11"
 layer = "eng"
 lines = [5]
 works = [4]
-title = "一份方案不同时抵两份约定"
-expect = "要甲乙各一份而只有一份两样都行时，查询和改派都说还缺 1 份，换需求次序不变"
+title = "各要单独一份的不重复抵，准许兼证的不多要份数"
+expect = "要甲乙各一份而只有一份两样都行时，查询和改派都说还缺 1 份，换需求次序不变。委托只要几份、准许兼证的，同一份可以给几项作证，不另加份数"
 clause = "工作 4 一案多用"
-tests = ["cie.test_owed.*", "studio.test_extend.GapTest.test_a_scheme_counts_for_one_promise_only"]
-code = ["src/cie/feedback.py", "src/cie/state.py", "src/studio/app.py"]
+tests = ["cie.test_owed.*", "studio.test_distinct.SharedTest.*", "studio.test_prepare.CheckedTest.test_whether_one_scheme_may_prove_two_uses_is_said_and_carried", "studio.test_prepare.CheckedTest.test_what_the_user_wrote_as_separate_is_never_loosened", "studio.test_extend.GapTest.test_a_scheme_counts_for_one_promise_only"]
+code = ["src/cie/feedback.py", "src/cie/state.py", "src/studio/app.py", "src/studio/apart.py", "src/studio/table.py"]
 down = ["12"]
 [indicator.fault]
-last = "10 判断：每份方案的实际作用已确认"
-first = "11 反馈：feedback 对每个作用单独数够不够，没有核同一版不能抵两份"
-cause = "“还缺几份”在 feedback.py 和 state.py 两处各数各的"
-basis = "已证实（1.1.0 就有，只在启用反馈改派时出现）"
+last = "01 委托：至少三份，两种用途都要有，没有说要分开交"
+first = "02 生效委托：写成四项约定，每项各占一份，至少要四份才算交齐"
+cause = "约定作用只有“各占一份”一种写法，准许兼证这件事没有地方写。更早还查明过一处：改派和查询各数各的，已合成一处"
+basis = "已证实（四次真实适配都是这样，反例先红后绿）"
 
 [[indicator]]
 id = "11-2"
@@ -847,6 +943,19 @@ clause = "工作 4 授权，工作 5 反馈决定"
 tests = ["cie.test_feedback.ConditionTest.*", "cie.test_feedback.LimitTest.*", "cie.test_feedback.SpareTest.*", "studio.test_reassign.*", "studio.test_in_force.*", "studio.test_never_taken.*", "studio.test_effect_consent.*"]
 code = ["src/cie/feedback.py", "src/studio/app.py", "src/harness/core.py"]
 down = ["05", "12"]
+
+[[indicator]]
+id = "11-5"
+node = "11"
+layer = "sys"
+lines = [2, 4]
+works = [5, 6]
+title = "有潜力的为什么先放着、要花多少、还能不能捡回来"
+expect = "还不成熟的和已经合格的都写明成立到哪一步、少了它会少什么、再做要几次；先做哪一个由人定并留下理由；没有列出、重启之后还在"
+clause = "补充指令第三节 深化取舍"
+tests = ["studio.test_prospects.*"]
+code = ["src/studio/shelf.py", "src/studio/app.py", "src/studio/carry.py"]
+down = ["12"]
 
 # ---- 12 ----
 [[indicator]]
@@ -970,3 +1079,120 @@ works = [6]
 title = "真实负载下的时延、并发和失败率"
 expect = "先定负载、上限和容许失败率，再实测"
 clause = "第 6 节 真实负载。标准还没有定，待明确"
+
+[[indicator]]
+id = "13-5"
+node = "13"
+layer = "sys"
+lines = [2, 5]
+works = [5]
+title = "与以前各次比，分得清真正新增、又做了一遍和说不清"
+expect = "同一版带过来不重复算，换个用途的老机制和新机制分开写；比不了的写明比不了，不当成新增"
+clause = "补充指令第四节 多轮累计"
+tests = ["studio.test_earlier.AddedTest.*", "studio.test_earlier.EarlierTest.*"]
+code = ["src/studio/earlier.py", "src/studio/apart.py", "src/cie/recurring.py"]
+down = []
+
+# ---- 换个问法看同一批指标 ----
+# 十二项风险和九步路径只写要查清什么、看哪几个节点和指标。不另设状态、评分或关卡，状态由网页从上面的指标现取。
+
+[[risk]]
+id = "01"
+name = "矩阵边界"
+ask = "适用能力有无漏交？普通任务的新关系是否保留，同义发现是否虚增？"
+nodes = ["02", "03", "05", "08", "09", "10", "12"]
+items = ["02-3", "02-4", "02-5", "03-1", "03-2", "03-3", "03-4", "05-3", "08-4", "10-7", "10-8", "10-9", "12-3"]
+[[risk]]
+id = "02"
+name = "组合爆炸"
+ask = "有依据的联合在适配、构造、缩减还是选行时消失，为什么？"
+nodes = ["02", "03", "04", "05", "13"]
+items = ["02-1", "02-4", "02-5", "03-1", "03-3", "04-1", "04-2", "04-3", "04-4", "04-5", "05-1", "05-2", "05-3", "13-2"]
+[[risk]]
+id = "03"
+name = "变量分散、机制集中"
+ask = "同一发现是否重复计数？本批和多轮累计分别增加了哪些选择？"
+nodes = ["08", "09", "10", "11", "13"]
+items = ["08-4", "10-1", "10-2", "10-7", "10-8", "11-3", "13-3", "13-5"]
+[[risk]]
+id = "04"
+name = "局部齐全、整体失效"
+ask = "是否误退合理省略、漏掉单案必要条件或整批约定用途？"
+nodes = ["06", "08", "09", "10", "12"]
+items = ["01-2", "06-1", "08-2", "08-3", "09-5", "10-5", "11-1", "12-3"]
+[[risk]]
+id = "05"
+name = "算法过度指定"
+ask = "哪些自由度被提前写死？必要目标或联合有没有被遗漏、拆散？"
+nodes = ["03", "05", "06", "08"]
+items = ["03-3", "03-4", "05-3", "06-1", "08-4", "09-1", "11-1"]
+[[risk]]
+id = "06"
+name = "前序锚定"
+ask = "其他候选、历史答案或排名是否进入实收？"
+nodes = ["06", "07", "08"]
+items = ["06-4", "06-5", "07-1", "07-4", "08-1"]
+[[risk]]
+id = "07"
+name = "过早淘汰"
+ask = "高潜候选为何暂缓，还能否恢复？限额下新方向是否被固定排后？"
+nodes = ["09", "10", "11", "12"]
+items = ["09-2", "10-1", "10-7", "11-3", "11-4", "11-5", "12-1", "12-2"]
+[[risk]]
+id = "08"
+name = "评价捷径"
+ask = "实际看的图能证实该作用吗？差异来自专业决定还是无关表现条件？"
+nodes = ["09", "10", "13"]
+items = ["09-3", "09-4", "09-6", "10-3", "10-5", "13-3"]
+[[risk]]
+id = "09"
+name = "自评循环"
+ask = "独立性、分歧和人工校准有哪些证据？"
+nodes = ["09", "10", "13"]
+items = ["09-3", "09-4", "10-1", "10-4", "12-5", "13-3"]
+[[risk]]
+id = "10"
+name = "新颖与质量混淆"
+ask = "经典和陌生作品分别因何取舍？整批给用户增加了哪些有用选择？"
+nodes = ["10", "12", "13"]
+items = ["10-5", "10-6", "10-7", "12-1", "13-3", "13-5"]
+[[risk]]
+id = "11"
+name = "偏好固化"
+ask = "历史偏好有无越权影响？接续是在深化、扩展还是重复？"
+nodes = ["01", "06", "11", "13"]
+items = ["01-1", "06-2", "06-4", "11-4", "11-5", "12-2", "13-5"]
+[[risk]]
+id = "12"
+name = "视觉损耗"
+ask = "决定最早丢在原返、送拍、成图、取证、判断还是交付？图与作用是否同版对应？"
+nodes = ["08", "09", "10", "11", "12"]
+items = ["08-1", "08-3", "09-1", "09-2", "09-3", "09-5", "09-6", "10-5", "12-3"]
+
+[[path]]
+name = "专业上值得探索"
+items = ["02-1", "02-2", "02-3", "02-4", "02-5"]
+[[path]]
+name = "算法可构造"
+items = ["03-1", "03-2", "03-3", "03-4", "04-1", "04-2", "04-3", "04-4", "04-5"]
+[[path]]
+name = "获得机会"
+items = ["05-1", "05-2", "05-3", "05-4", "05-5"]
+[[path]]
+name = "专家实收有效上下文"
+items = ["06-1", "06-2", "06-3", "06-4", "06-5", "07-1", "07-2", "07-3", "07-4", "07-5"]
+[[path]]
+name = "形成方案"
+items = ["08-1", "08-2", "08-3", "08-4"]
+[[path]]
+name = "画面呈现"
+items = ["09-1", "09-2", "09-5", "09-6"]
+[[path]]
+name = "价值识别"
+items = ["09-3", "09-4", "10-3", "10-5", "10-6", "10-7", "10-8", "10-9"]
+[[path]]
+name = "去重择优保留"
+items = ["10-1", "10-2", "11-1", "11-2", "11-3", "11-4", "11-5"]
+[[path]]
+name = "用户实得选择"
+items = ["01-2", "10-4", "12-1", "12-2", "12-3", "12-4", "12-5", "12-6", "13-3", "13-5"]

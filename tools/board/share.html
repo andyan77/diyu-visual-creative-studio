@@ -43,6 +43,7 @@ dl{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:9px 16px}dt{color:
 <header class="band"><div class="bar"><strong>I7 工程全景</strong><nav id="nav" aria-label="页面"></nav></div></header>
 <main id="main"><section class="band"><p>这份快照没有载入。请打开本机工作台。</p></section></main>
 <script type="application/json" id="data">/*DATA*/null</script>
+<script>/*RISKS*/</script>
 <script>
 {
 const {now:D,base:BASE}=JSON.parse(document.getElementById('data').textContent),$=s=>document.querySelector(s),main=$('#main');
@@ -78,6 +79,7 @@ function changes(){const l=bases(),b=l.find(x=>x.k===pickd)||l[0],s=seen(),same=
 
 const line=i=>{const r=st(i.id);return `<a class="item" href="#i-${i.id}"><span>${chip(r.state)}</span><span><b>${esc(i.title)}</b> <small>${i.id}　${esc(byN[i.node].name)}</small></span><small>${esc(r.why)}${r.state==='fail'?(i.fault?`。首次偏差：${esc(i.fault.first)}`:'。首次偏差还没有定位'):''}</small></a>`};
 const lines=(l,no)=>l.length?`<div class="list">${l.map(line).join('')}</div>`:`<p class="dim">${no}</p>`;
+const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:st,chip,lines,esc,card:h=>`<section class="band"><div class="gap">${h}</div></section>`,to:{home:'#now',risks:'#risks',risk:id=>`#risk-${id}`,step:n=>`#step-${n}`,item:id=>`#i-${id}`,node:id=>`#node-${id}`}});
 const scale=(cur,links)=>`<div class="scale" tabindex="0" aria-label="十三个环节">${links?arcs():''}<div class="rule">${N.map(n=>{const l=I.filter(i=>i.node===n.id),s=nodeState(n.id);return `<a href="#node-${n.id}" class="${s}" ${cur===n.id?'aria-current="true"':''}><b>${n.id}</b><span>${esc(n.name)}</span>${dots(l)}<span class="to">${n.next.length?'交给 '+n.next.join('、'):'交给用户'}</span></a>`}).join('')}</div></div>`;
 const arcs=()=>{const X=id=>(N.findIndex(n=>n.id===id)+.5)*84,l=N.flatMap(n=>(n.back||[]).map(b=>[n.id,b]));return `<svg class="arcs" viewBox="0 0 1092 74" preserveAspectRatio="none" role="img" aria-label="反馈：${l.map(([a,b])=>a+' 回到 '+b).join('，')}">${l.map(([a,b])=>`<path d="M${X(a)} 73 C${X(a)} ${72-Math.min(66,Math.abs(X(a)-X(b))/7)} ${X(b)} ${72-Math.min(66,Math.abs(X(a)-X(b))/7)} ${X(b)} 73"><title>${a} 反馈回 ${b}</title></path>`).join('')}</svg>`};
 const stamp=()=>`<p>版本 <code>${D.commit}</code>${D.changed?'，<b>另有未提交的改动</b>':'，没有未提交的改动'}。证据截至 ${when(D.evidence_at)}，${zone}。快照 <code>${D.snapshot}</code>，算于 ${when(D.made)}。</p>`;
@@ -86,6 +88,7 @@ const old=()=>isNow()?'':`<section class="band"><div class="old row"><span>正�
 function home(){const bad=I.filter(i=>st(i.id).state==='fail'),n=Object.fromEntries(count(I)),head=bad.length?`${bad.length} 项实测不符，先看这里`:n.pass===I.length?'全部指标在本范围通过':`没有实测不符，${n.pass||0} 项可以算通过，${I.length-(n.pass||0)} 项还差证据或审查`;
   const short=D.runs.flatMap(r=>r.things.filter(t=>t.mark!=='已列入清单'&&t.mark!=='没有选中').map(t=>[r,t])),newest=[...D.runs].sort((a,b)=>b.opened-a.opened)[0],due=newest?short.filter(x=>x[0]===newest):[];
   return `<section class="band"><div class="gap"><h1>${head}</h1>${stamp()}<p class="dim">这是截至那时的快照。刷新页面不会带来新结果，要等下一次发布。${D.broken?`<b>有 ${D.broken} 份证据读不出来，</b>相关指标没有沿用旧结果。`:''}</p>${scale('',false)}<div class="row">${tally(I)}<a href="#map">按工作、主线、状态筛选</a></div></div></section>${old()}${changes()}
+  ${risks.path()}
   <section class="band"><div class="two">${D.tracks.map(t=>`<div class="tight"><h2>${esc(t.name)}</h2><dl>${[['版本',t.version],['正在做',t.now],['已交付',t.done],['待验证',t.wait],['阻断',t.block],['下一步',t.next]].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b||'没有记录')}</dd>`).join('')}</dl></div>`).join('')||'<p class="dim">没有登记进展。</p>'}</div></section>
   <section class="band"><div class="two"><div class="gap"><h2>还没有解决的故障</h2>${lines(bad,'没有实测不符的指标。')}</div><div class="gap"><h2>最近一次真实运行里没交出的</h2>${newest?(due.length?`<div class="list">${due.map(([r,t])=>`<a class="item" href="#run-${r.no}"><span class="chip none">${esc(t.mark)}</span><code>${esc(r.no+' · '+t.id)}</code></a>`).join('')}</div>`:`<p class="dim">${newest.no} 排上的都交出了。</p>`):'<p class="dim">没有记录。</p>'}</div></div></section>
   <section class="band"><div class="gap"><h2>等你裁决</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<a class="item" href="#asks"><span class="chip part">待裁决</span><b>${esc(a.what)}</b><small>${esc(a.effect)}</small></a>`).join('')}</div>`:'<p class="dim">目前没有。</p>'}</div></section>`}
@@ -126,10 +129,10 @@ function hist(){return `<section class="band"><div class="gap"><h1>历史</h1>${
   <section class="band"><div class="gap"><h2>这一页没有带的</h2><ul>${D.omitted.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><p class="dim">这些只在本机。没带的内容不改变任何指标的结论，也没有从汇总里拿掉。</p></div></section>`}
 const miss=()=>'<section class="band"><h1>没有这个编号</h1><p>它可能属于别的快照。</p></section>';
 
-const PAGES=[['now','现在',home],['map','全景',map],['runs','同案',()=>runs()],['worth','效力与成本',worth],['asks','待裁决',asks],['history','历史',hist]],pos={};let route='';
-const draw=()=>{const m=route.match(/^(i|node|run)-(.+)$/),p=PAGES.find(x=>x[0]===route)||PAGES[0];
-  $('#nav').innerHTML=PAGES.map(([k,t])=>`<a href="#${k}" ${(!m&&p[0]===k)||(m&&((m[1]==='run'&&k==='runs')||(m[1]!=='run'&&k==='map')))?'aria-current="page"':''}>${t}${k==='asks'&&D.asks.length?` ${D.asks.length}`:''}</a>`).join('');
-  main.innerHTML=m?{i:one,node,run:runs}[m[1]](m[2]):p[2]()};
+const PAGES=[['now','现在',home],['map','全景',map],['risks','风险',()=>old()+risks.list()],['runs','同案',()=>runs()],['worth','效力与成本',worth],['asks','待裁决',asks],['history','历史',hist]],pos={};let route='';
+const draw=()=>{const m=route.match(/^(i|node|run|risk|step)-(.+)$/),p=PAGES.find(x=>x[0]===route)||PAGES[0];
+  $('#nav').innerHTML=PAGES.map(([k,t])=>`<a href="#${k}" ${(!m&&p[0]===k)||(m&&((m[1]==='run'&&k==='runs')||(m[1]==='risk'&&k==='risks')||(m[1]==='step'&&k==='now')||(['i','node'].includes(m[1])&&k==='map')))?'aria-current="page"':''}>${t}${k==='asks'&&D.asks.length?` ${D.asks.length}`:''}</a>`).join('');
+  main.innerHTML=m?{i:one,node,run:runs,risk:id=>risks.risk(id)||miss(),step:n=>risks.step(+n)||miss()}[m[1]](m[2]):p[2]()};
 // 离开时记下位置，回来放回原处，筛选一直留着。
 let from='map';
 const go=()=>{pos[route]=scrollY;const was=route;route=location.hash.slice(1)||'now';if(!/^(i|node)-/.test(was)&&was)from=was;draw();const r=$('[data-return]');if(r)r.href='#'+from;scrollTo({top:pos[route]&&!/^(i|node)-/.test(route)?pos[route]:0,behavior:'instant'})};

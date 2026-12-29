@@ -34,12 +34,24 @@ class SummaryTest(BoardCase):
         super().setUp()
         self.out = self.kept.parent / "share"
         self.consent = {"fields": share.contract(), "quote": "同意"}
+        self.risks, self.faults = {"risk": [], "path": []}, {}
 
     def produced(self, consent=None):
         self.states()
         named = [{**{name: f"节点{number}的{name}" for name in ("name", "ask", "owner", "input", "work", "context", "output")}, "id": number, "next": []} for number in ("01", "02", "03", "07", "13")]
         self.now["plan"] = {**self.now["plan"], "node": named, "layers": REAL["layers"], "lines": REAL["lines"]}
+        self.now["plan"] |= self.risks
+        self.now["plan"]["indicator"] = [{**item, **({"fault": self.faults[item["id"]]} if item["id"] in self.faults else {})} for item in self.now["plan"]["indicator"]]
         return share.produce(self.now, self.out, consent)
+
+    def test_the_risk_view_travels_with_the_page_not_in_the_summary(self):
+        """风险问什么、看哪几项是公开的固定说明，写在页面里；摘要数据里没有它，字段名单不变。"""
+        self.risks = {"risk": [{"id": "01", "name": "矩阵边界", "ask": "问一句", "nodes": ["01"], "items": ["a"]}], "path": []}
+        self.checked()
+        self.produced()
+        self.assertIn("矩阵边界", (self.out / "待发.html").read_text(encoding="utf-8"))
+        self.assertNotIn("矩阵边界", json.dumps(shown(self.out), ensure_ascii=False))
+        self.assertLessEqual(share.paths(shown(self.out)["now"]), share.FIELDS)
 
     def test_both_ends_show_the_same_thing(self):
         """同一次计算的每项状态、理由和数目，待发页与本机逐项相同；预期另由样例的事实推出，不取自程序。"""
@@ -252,6 +264,35 @@ class BrowserTest(SummaryTest):
         self.assertIn("首次可证偏差", told[1])
         self.assertIn("还没有定位", told[1], "没有定位过的，写未知")
 
+    def test_from_a_risk_down_to_the_evidence_and_back(self):
+        """普通路径不符、开放路径通过：这项风险照样是红的，两条各报各的。点进指标看得到首次偏差，返回还在原处。
+        证据变了跟着变，没有牵涉的那项风险不变；没有证据的一项不亮绿。改正以后，旧偏差只作历史列出。"""
+        self.risks = {"risk": [
+            {"id": "01", "name": "边界", "ask": "自然发现保住了吗", "nodes": ["01"], "items": ["a", "b"]}, {"id": "02", "name": "别的", "ask": "与甲无关", "nodes": ["02"], "items": ["b"]},
+            {"id": "03", "name": "没证据", "ask": "没有证据的", "nodes": ["03"], "items": ["sent"]}], "path": [{"name": "起点", "items": ["a"]}, {"name": "终点", "items": ["b", "sent"]}]}
+        fault = {"last": "候选写了", "first": "判断没有问", "cause": "只问开放任务", "basis": "隔离样例"}
+        self.faults = {"a": fault}
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.checked(a="fail")
+        self.produced()
+        lights = "return [...document.querySelectorAll('.item .chip')].map(x=>x.innerText)"
+        self.assertEqual(self.see(lights, route="risks"), ["未通过", "本范围通过", "缺证或原证失效"])
+        told = self.see("""const one=T(),items=[...document.querySelectorAll('.item .chip')].map(x=>x.innerText);Q('.item[href="#i-a"]').click();await wait();const deep=T();
+            Q('[data-return]').click();await wait();return [one,items,deep,location.hash]""", route="risk-01")
+        self.assertIn("最早不符的一项", told[0])
+        self.assertIn("判断没有问", told[0])
+        self.assertEqual((told[1], told[3]), (["未通过", "本范围通过"], "#risk-01"))
+        self.assertIn("首次可证偏差", told[2])
+        self.assertIn("起点", self.see("return T()", route="now"))
+        self.assertIn("最早还差的一项", self.see("return T()", route="step-2"))
+        self.assertIn("没有这个编号", self.see("return T()", route="risk-99"))
+        self.checked()
+        self.produced()
+        self.assertEqual(self.see(lights, route="risks"), ["本范围通过", "本范围通过", "缺证或原证失效"])
+        after = self.see("return T()", route="risk-01")
+        self.assertIn("现在没有实测不符", after)
+        self.assertIn("这些是历史记录，不是现在的故障", after)
+
     def test_history_goes_back_and_returns(self):
         self.checked()
         self.checked(a="fail")
@@ -264,7 +305,7 @@ class BrowserTest(SummaryTest):
     def test_no_sideways_scroll_on_a_phone(self):
         self.checked(b="fail")
         self.produced()
-        wide = self.see("const l=[];for(const h of ['now','map','runs','worth','asks','history','i-a','i-b']){location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)l.push([h,document.documentElement.scrollWidth])}return l", width=500)
+        wide = self.see("const l=[];for(const h of ['now','map','runs','worth','asks','history','risks','i-a','i-b']){location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)l.push([h,document.documentElement.scrollWidth])}return l", width=500)
         self.assertEqual(wide, [])
 
 
