@@ -31,6 +31,7 @@ MEANS = {
 # 指定了状态的任务才有这两样：其余由谁定，和没有指定的变量的专业资料。
 REST = "上面没有指定的，由你按委托和专业判断决定"
 LOOSE = "参考资料，没有指定状态"
+OPEN_RULES = "没有指定、由你定的变量，定的时候要守住下面几条："
 PARAMETERS = {
     "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
     "open_value": "开放项取值", "radicality": "变化幅度", "temporal_shift": "时间尺度", "system_boundary": "系统边界",
@@ -174,6 +175,7 @@ class CanonicalMatrix:
 
         只写这一行自己的变量和状态，不列其他行的。quoted 为假时不附专业依据的原文，用在给用户看的问句里。
         指定了状态的，写明其余由创作者定，并附上同一关系里没有指定的变量的专业资料。没有指定状态的任务不加这两样。
+        留给创作者定的变量之间还可能犯的互斥和前置条件另列一段，见 _open。
         """
         observe = {key: item.observe for key, item in self.relations.items()}
         lines = [f"本次任务：{task.text}", f"操作：{OPERATORS.get(task.operator, '不指定，由你自己选')}"]
@@ -187,7 +189,7 @@ class CanonicalMatrix:
         lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
         lines += [f"本次已定，不再改变：{self._said(Chosen(*item))}" for item in sorted(self.rules.settled)]
         lines += [f"成立条件：{line}" for line in self._bound(task)]
-        lines += self._sources(task) if quoted else []
+        lines += [*([OPEN_RULES] if (open_ := self._open(task)) else []), *(f"- {line}" for line in open_), *self._sources(task)] if quoted else []
         lines += [f"沿用默认前提：{self.defaults[name].text}" for name in task.keeps]
         if task.opens:
             lines.append(f"本任务开放：不再要求“{self.defaults[task.opens].text}”，可以改变它")
@@ -242,6 +244,37 @@ class CanonicalMatrix:
             *(f"{'、'.join(f'“{named(item)}”' for item in sorted(states))}不能同时成立，{reason}" for states, reason in self.rules.conflicts
               if states & mine and all(held.get(name, state) == state for name, state in states)),
             *(f"“{named(state)}”要先有“{named(needs)}”，{reason}" for state, needs, reason in self.rules.conditions if state in mine)]
+
+    def _open(self, task: TaskSpec) -> list[str]:
+        """没有指定、由创作者自己定的变量要守的互斥和前置条件。规划只替指定的状态核过，这几个取什么由他定，不说他就不知道。
+
+        只送条件里的变量都在他手里的：同一关系里没有指定的，和已经指定或定下的。有一头在别的关系里的，他看不到，不送。
+        已经不会犯的不送。另一头已经定成别的，这个状态就取不得，直接写明。本行指定的状态牵涉到的在 _bound，不重复。
+        """
+        if task.direction == OPEN:
+            return []
+        rules, held = self.rules_for(task), {**dict(self.rules.settled), **{item.dimension: item.state for item in task.states}}
+        mine = {(item.dimension, item.state) for item in task.states}
+        free = {name for name in self.relations[task.relation].dimensions if self.variables[name].states and name not in held}
+
+        def named(items) -> str:
+            return "、".join(f"“{self._said(Chosen(*item))}”" for item in sorted(items))
+        lines = []
+        for states, reason in rules.conflicts:
+            own = {item for item in states if item[0] in free}
+            if not own or states & mine or not {name for name, _ in states} <= {*free, *held} or any(held.get(name, state) != state for name, state in states):
+                continue
+            lines.append(f"{named(states)}不能同时成立，{reason}" if len(own) > 1 else f"{named(own)}这次不能取{f'，它与已定的{named(states - own)}不能同时成立' if states - own else ''}，{reason}")
+        for state, needs, reason in rules.conditions:
+            if state[0] not in free:
+                continue
+            if needs not in self.states.values():
+                lines.append(f"{named([state])}这次不能取，它要先有的在资料里找不到，{reason}")
+            elif needs[0] in free:
+                lines.append(f"{named([state])}要先有{named([needs])}，{reason}")
+            elif held.get(needs[0], needs[1]) != needs[1]:
+                lines.append(f"{named([state])}这次不能取，它要先有{named([needs])}，而这一项已经定成别的，{reason}")
+        return list(dict.fromkeys(lines))
 
     def views_of(self, relations) -> tuple[str, ...]:
         """看清这些关键关系要用的视图，按矩阵声明的次序。"""

@@ -1,6 +1,7 @@
 """专家专属的展示规范：跟着专家走，原样送达，逐张核，改版、重出、接续和旧图都绕不过去。别的专家一个字都不变。"""
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from visual import Reader, VisualCase
@@ -79,6 +80,42 @@ class NormTest(unittest.TestCase):
         for wrong in (cut, {**dump(plain), "expert": EXPERT}, {**dump(given), "expert": "空间专家"}, {name: value for name, value in dump(given).items() if name != "expert"}):
             with self.assertRaises(ContractError):
                 experts.check(parse(Matrix, wrong))
+
+
+class WholeTest(DisplayCase):
+    """必有的那张图真要头到脚。编号叫 full，写的却是局部，不算。"""
+
+    def test_a_view_that_is_not_head_to_toe_is_put_right_or_stopped(self):
+        plain = parse(Matrix, self.plain)
+        partial = replace(plain, views=tuple(replace(view, text="上身局部") if view.id == "full" else view for view in plain.views))
+        given = experts.assigned(partial, EXPERT)
+        experts.check(given)
+        self.assertEqual({view.id: view.text for view in given.views}["full"], f"{NORM.view.text}。上身局部")
+        self.assertEqual(experts.assigned(given, EXPERT), given, "再写一遍不会越补越长")
+        self.assertEqual(experts.assigned(plain, EXPERT).views, plain.views, "本来就写了头到脚的一字不改")
+        # 手写矩阵：全身那张写成局部，或把必有的指到局部图，都不派发，照提示改就能走通。
+        detail = next(view.id for view in plain.views if view.id != "full")
+        good = dump(given)
+        for wrong in ({**good, "views": dump(partial)["views"]}, {**good, "display": {**good["display"], "full": detail}}):
+            self.matrix = wrong
+            done = self.start(self.studio())
+            self.assertEqual((done["status"], self.texts()), ("INVALID_INPUT", []))
+            for part in ("局部图不能代替", "display.full 写成 full", f"从“{experts.WHOLE}”写起"):
+                self.assertIn(part, done["reasons"][0])
+        self.matrix = good
+        self.assertEqual(self.start(self.studio())["status"], "OK")
+
+    def test_the_judge_is_told_which_picture_must_be_whole(self):
+        """局部图作补充照常可用，看图的一方知道只有 full 那张必须头到脚。"""
+        studio, asked = self.studio(), []
+        base = self.judge
+        studio.ask = lambda question: asked.append(question) or base(question)
+        self.assertTrue(self.start(studio)["complete"])
+        self.assertTrue(studio.deliver("r1")["list"])
+        texts = [question.text for question in asked if question.kind == "observation"]
+        self.assertTrue(texts)
+        for text in texts:
+            self.assertIn("每份方案必有的是 full（全身）这一张，规范对取景的要求它必须做到。其余各张是补充，只拍局部不算不符", text)
 
 
 class CarriedTest(DisplayCase):

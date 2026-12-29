@@ -14,6 +14,7 @@ from support import CASES
 from contracts.codec import parse
 from contracts.search import Commission, Matrix, RequiredTask, Want
 from studio import table
+from studio.desk import Desk
 
 HIKE = "也要适合徒步"
 
@@ -35,6 +36,69 @@ class DirectTest(PackingCase):
         self.assertEqual(sorted(taken)[:2], ["hike", "meeting"])
         short = self.studio().run("r2", {**commission, "opportunities": 1}, done["files"]["matrix"], self.grant)
         self.assertEqual((short["status"], short["complete"]), ("GAP", False))
+
+    def test_a_requirement_left_out_is_never_called_delivered(self):
+        """徒步写成做不到：会议那份合格了，做没做完照旧是做完，约定仍没有交齐，处处写明缺哪条、为什么、怎么补。写了别的去向又写做不到的，也算。"""
+        def drop(required, open_=None):
+            def change(found):
+                found["requirements"][1].update(required=required, open=open_, why="资料没有写走动时怎么取")
+                found["directions"][0]["serves"] = ["R1"]
+            return self.changed("usage", change)
+        for n, (open_, said) in enumerate(((None, "这次没有安排：资料没有写走动时怎么取"), ("徒步装法", "有一部分这次没有安排：资料没有写走动时怎么取"))):
+            with self.subTest(open_):
+                Scribe.script["usage"] = [drop([], open_)]
+                studio, run_id = self.studio(), f"r{n}"
+                done = self.made(studio=studio, run_id=f"a{n}")
+                self.assertIn(said, str(done["notices"]))
+                planned = self.go(done, run_id, studio, dispatch=False)
+                self.go(done, run_id, studio)
+                for view in (planned, studio.query(run_id), studio.deliver(run_id), studio.resume(run_id)):
+                    self.assertIs(view["fulfilled"], False)
+                    lack, = [item for item in view["lacking"] if item["kind"] == "requirement"]
+                    self.assertEqual((lack["what"], lack["why"]), (f"委托要求“{HIKE}”", said))
+                    self.assertIn("重新执行 prepare", lack["next"])
+                self.assertTrue(studio.query(run_id)["complete"])
+                self.assertEqual([item["kind"] for item in studio.deliver(run_id)["lacking"]], ["requirement"], "会议已经合格")
+        # 要出图的，网页上也写明。
+        def pictured(found):
+            left = drop([])
+            found.update(directions=left["directions"], requirements=left["requirements"], views=[{"id": "whole", "label": "整包", "text": "整只包打开"}])
+            for item in found["relations"]:
+                item.update(confirmed_by="preview", views=["whole"])
+        Scribe.script["usage"], studio = [self.changed("usage", pictured)], self.studio()
+        self.go(self.made(studio=studio, run_id="a8"), "r8", studio)
+        page = Desk(studio, "r8", stand_in=True).state({})
+        self.assertEqual((page["fulfilled"], [item["what"] for item in page["lacking"] if item["kind"] == "requirement"]), (False, [f"委托要求“{HIKE}”"]))
+        # 照提示从委托里去掉这句再来，就交得齐。
+        def without(found):
+            found["requirements"].pop(1)
+        Scribe.script["requirements"] = [self.changed("requirements", without)]
+
+        def fewer(found):
+            without(found)
+            for item in found["requirements"][1:]:
+                item["id"] = f"R{int(item['id'][1:]) - 1}"
+            found["directions"][0]["serves"] = ["R1"]
+        Scribe.script["usage"], studio = [self.changed("usage", fewer)], self.studio()
+        text = self.commission["text"].replace(HIKE, "")
+        self.assertNotEqual(text, self.commission["text"])
+        self.go(self.made(studio=studio, run_id="a9", commission={**self.commission, "text": text}), "r9", studio)
+        self.assertIs(studio.deliver("r9")["fulfilled"], True)
+
+    def test_rules_between_what_the_creator_settles_reach_the_executor(self):
+        """只指定场合，先后和装法留给专家定：两者之间的条件写在执行端实际收到的正文里，主责判响应时看到的也是同一段。"""
+        def change(found):
+            found["relations"][0]["dimensions"] = ["use", "order", "opening", "cells"]
+            found["directions"][0]["operators"][0]["varies"] = ["use"]
+            found["conflicts"] = [{"states": [{"dimension": "order", "state": "back"}, {"dimension": "opening", "state": "top"}], "reason": "重的贴背就够不到顶"}]
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.go(self.made())
+        sent = [text for _, text in self.texts() if "要变成：场合" in text and "只看" not in text and "专业资料：" not in text]
+        self.assertTrue(sent)
+        for text in sent:
+            self.assertEqual(text.count("没有指定、由你定的变量，定的时候要守住下面几条："), 1)
+            for line in ("“分格——一只可拆内袋”要先有“开口——整片前翻打开”，K4 可拆内袋只能配整片前翻", "不能同时成立，重的贴背就够不到顶"):
+                self.assertEqual(text.count(line), 1)
 
     def test_the_entry_text_reaches_the_task_that_uses_it(self):
         """原文由程序照抄到用到它的任务，受限的连同限制一起，没有用到的不送。"""

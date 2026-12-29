@@ -22,7 +22,7 @@ from harness import Harness, Refused
 from studio import experts, table
 from studio.express import given, segments
 from studio.intake import chances
-from studio.review import UNCONFIRMED
+from studio.review import UNCONFIRMED, untold
 from studio.table import Asked, Checked, Inventory, Item, Said, Table
 
 USE = "text_task"
@@ -398,7 +398,7 @@ class Adapter:
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
             *(f"要求 {item.id}“{item.text}”只有一次列举列出它，请看一眼" for item in prepared.requirements if item.alone),
-            *(f"要求 {item.id}“{item.text}”这次没有安排：{item.why}" for item in prepared.requirements if item.why),
+            *(f"要求 {item.id}“{item.text}”{untold(item)}" for item in prepared.requirements if item.why),
             *([f"委托里“{unsure.quote}”是不是说各项{'可以分开交' if unsure.apart else '须一起交'}，两次读法不一致，没有采用。请在委托写明 separate"] if unsure else []),
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),

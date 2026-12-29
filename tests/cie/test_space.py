@@ -9,7 +9,7 @@ from collections import Counter
 from support import direction, matrix, spec, vary
 
 from cie import brief, left, plan, wished
-from cie.matrix import LOOSE, MEANS, REST, normalize
+from cie.matrix import LOOSE, MEANS, OPEN_RULES, REST, normalize
 from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose
@@ -470,6 +470,79 @@ class WordsTest(unittest.TestCase):
         given = {**self.given(), "settled": [pick("明暗", "明")]}
         given["search_directions"] = given["search_directions"][:1]
         self.assertNotIn("会显得脏", str(brief(given, self.task(given))))
+
+    def test_what_the_creator_settles_alone_comes_with_its_rules(self):
+        """没有指定的变量由创作者定，规划没有替他核过：他手里的变量之间还可能犯的互斥和前置条件都送到，各送一次。看不到的和不会犯的不送。"""
+        def var(name, *states):
+            return {"id": name, "type": "open", "states": [{"id": item, "text": item} for item in states]}
+
+        def clash(*items, reason):
+            return {"states": [pick(*item) for item in items], "reason": reason}
+
+        def need(state, needs, reason):
+            return {"state": pick(*state), "needs": pick(*needs), "reason": reason}
+        given = rules({"甲": {"主": ["一", "二"]}, "乙": {"外": ["里", "表"]}})
+        given["dimensions"] += [var("摆", "散", "齐"), var("袋", "两只", "一只"), var("定", "是", "否")]
+        given["relations"][0]["dimensions"] = ["主", "摆", "袋", "定"]
+        given["settled"] = [pick("定", "是")]
+        given["conflicts"] = [
+            clash(("摆", "齐"), ("袋", "两只"), reason="都由他定"), clash(("摆", "齐"), ("定", "是"), reason="另一头已定"), clash(("袋", "一只"), reason="本次不许"),
+            clash(("摆", "齐"), ("定", "否"), reason="不会犯"), clash(("摆", "齐"), ("外", "表"), reason="看不到另一头"), clash(("主", "一"), ("摆", "齐"), reason="牵涉指定的")]
+        given["conditions"] = [
+            need(("摆", "散"), ("袋", "两只"), "要两只袋"), need(("摆", "散"), ("主", "二"), "另一头指定了"), need(("袋", "两只"), ("定", "是"), "已经满足"),
+            need(("袋", "两只"), ("定", "否"), "已定成别的"), need(("袋", "两只"), ("外", "里"), "看不到要先有的")]
+
+        def told(task):
+            lines = brief(given, task)
+            self.assertEqual(len(lines), len(set(lines)))
+            return sorted(line for line in lines if line.startswith("- ")), sorted(line for line in lines if line.startswith("成立条件：")), lines.count(OPEN_RULES)
+        both = [
+            "- “摆——齐”、“袋——两只”不能同时成立，都由他定", "- “摆——齐”这次不能取，它与已定的“定——是”不能同时成立，另一头已定", "- “袋——一只”这次不能取，本次不许",
+            "- “摆——散”要先有“袋——两只”，要两只袋", "- “袋——两只”这次不能取，它要先有“定——否”，而这一项已经定成别的，已定成别的"]
+        one, two = (next(task for task in solve(given, 4).plan.tasks if pick("主", name) in dump(task).get("states", [])) for name in ("一", "二"))
+        blocked = "- “摆——散”这次不能取，它要先有“主——二 的样子”，而这一项已经定成别的，另一头指定了"
+        self.assertEqual(told(one), (sorted([*both, blocked]), ["成立条件：“主——一 的样子”、“摆——齐”不能同时成立，牵涉指定的"], 1))
+        self.assertEqual(told(two), (sorted(both), [], 1))
+        self.assertIn("差别在这里观察", brief(given, one)[-1])
+        given["conflicts"], given["conditions"] = [], []
+        self.assertEqual(told(one), ([], [], 0), "没有条件的一个字不多")
+
+    def test_a_task_that_drops_a_premise_says_what_would_keep_it(self):
+        """解除前提的任务：还在保留这条前提的状态，规划不取。变量留给创作者定时，要写明取不得。没有指定任何状态的任务也一样。"""
+        given = rules({"甲": {"主": ["一", "二"], "搭": ["惯常", "别样"]}})
+        given["shared_defaults"] = [{"id": "habit", "text": "照惯常搭", "source": "model", "directions": ["甲"], "states": [pick("搭", "惯常")]}]
+        use = given["search_directions"][0]["operators"][0]
+        use.update(op="Relax", opens="habit")
+        for varies in (["主"], []):
+            use["varies"] = varies
+            asked = spec(given, opportunities=2)
+            need, = plan(asked, given, {}, {"calls": 9}).needs
+            made = plan(asked, given, {}, {"calls": 9}, [{"question_id": need.id, "answer": "confirmed", "by": need.answer_by, "basis": "不必要"}])
+            for task in made.plan.tasks:
+                self.assertIn("- “搭——惯常 的样子”这次不能取，它仍保留要解除的前提“照惯常搭”", brief(given, task))
+
+    def test_two_directions_that_differ_only_in_effect_stop_and_say_how(self):
+        """关系、操作、状态、范围都相同，只是盼着不同的作用：算同一次探索，不多占机会。两项都必保时不悄悄丢，写明哪一项、为什么、怎么改，照着改就都排得上。"""
+        given = rules({"甲": {"主": ["一"]}})
+        given["relations"][0]["effects"] = [{"id": name, "text": name} for name in ("省", "快")]
+        first = given["search_directions"][0]
+        first["operators"][0]["fills"] = [{"relation": first["relation"], "effect": "省"}]
+        second = copy.deepcopy(first)
+        second["id"] = "乙"
+        second["operators"][0].update(text="另一种说法", fills=[{"relation": first["relation"], "effect": "快"}])
+        given["search_directions"].append(second)
+        asked = [{"direction": "甲"}, {"direction": "乙"}]
+        (kept,), names = rows(solve(given, 4)), {"甲", "乙"}
+        (merged,) = names - {kept.direction}
+        stopped = solve(given, 4, required=asked)
+        self.assertIsNone(stopped.plan)
+        self.assertIn(f"必保任务 {merged} 做不了", str(stopped.reasons))
+        self.assertIn("若含义确有区别，请用参数或范围写明", str(stopped.reasons))
+        apart = solve(given, 4, required=asked, separate=True)
+        self.assertEqual((apart.status, [task.direction for task in rows(apart)], len(apart.plan.unplanned)), ("OK", [kept.direction], 1), "能分开交的，其余照做，这一项记为缺口")
+        self.assertIn(merged, str(dump(apart.plan)["unplanned"]))
+        second["operators"][0]["scope"] = "只看转场的那一段"
+        self.assertEqual({task.direction for task in rows(solve(given, 4, required=asked))}, names)
 
     def test_what_is_not_named_is_left_to_the_creator_with_its_material(self):
         """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。没有指定状态的任务一个字不变。"""

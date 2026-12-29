@@ -327,8 +327,8 @@ def settle(
             wanted[want.relation, want.effect] = want if not known or want.count > known.count else known
         if fate.open and fate.open not in opened:
             opened.append(fate.open)
-        placed = name or fate.required or fate.wanted or fate.open or item.distinct and distinct
-        found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, why=None if placed else fate.why))
+        # 写了 why 就是有做不到或不安排的地方，写了别的去向也照留。数目由程序核的那一条不看它。
+        found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, why=None if item.distinct and distinct else fate.why))
     return replace(
         commission, fixed=(*commission.fixed, *fixed), required=tuple(required), wanted=tuple(wanted.values()), open=tuple(opened),
         distinct=distinct, separate=commission.separate if commission.separate is not None or not separate else separate.apart,

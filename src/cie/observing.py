@@ -216,7 +216,8 @@ def _observation(
         known += [[[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS]
         if rules.display:
             text += (
-                "。再逐张对照展示规范，在 display 按视图写 met 符合、broken 不符或 unclear 看不清，后两种写明是哪里：\n" + "\n".join(rules.display.text))
+                "。再逐张对照展示规范，在 display 按视图写 met 符合、broken 不符或 unclear 看不清，后两种写明是哪里：\n" + "\n".join(rules.display.text)
+                + f"\n每份方案必有的是 {rules.display.full}（{rules.views[rules.display.full].label or rules.display.full}）这一张，规范对取景的要求它必须做到。其余各张是补充，只拍局部不算不符。")
             known.append(rules.display)
     before = question("observation", item.id, text, spec, *known)
     return (

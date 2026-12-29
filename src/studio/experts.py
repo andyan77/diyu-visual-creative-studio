@@ -20,6 +20,8 @@ class Norm:
     view: View
 
 
+# 必有的那张图从这句写起。背景要求在规范正文里，不靠它认。
+WHOLE = "全身正面，头顶到鞋底完整入画"
 NORMS = {
     "搭配专家": Norm(
         (
@@ -33,27 +35,34 @@ NORMS = {
         ),
         "背景和地面各是什么颜色、有没有墙面、地平线、景物或渐变色块。除了人，和穿在身上、戴着、背着、提着的东西，画面里还有什么，手里拿着什么。"
         "头顶和双脚是不是都在画面里，哪里被裁掉",
-        View("full", "全身正面，头顶到鞋底完整入画，背景纯白", "全身"),
+        View("full", f"{WHOLE}，背景纯白", "全身"),
     ),
 }
 
 
 def assigned(matrix: Matrix, expert: str) -> Matrix:
-    """写明这份矩阵归哪位专家。有专属规范的照抄进去，那张必有的视图没有就补上，已经有的照它原来的写法。
+    """写明这份矩阵归哪位专家。有专属规范的照抄进去，那张必有的视图没有就补上。已经有的，须从 WHOLE 写起，不是就补在前面，原来写的接在后面。
 
     一个视图都没有的，是委托只要文字：规范照记，不替用户加图。
     """
     norm = NORMS.get(expert)
     if not norm:
         return replace(matrix, expert=expert, display=None)
-    views = matrix.views if not matrix.views or norm.view.id in {item.id for item in matrix.views} else (norm.view, *matrix.views)
+    views = tuple(
+        replace(norm.view, text=f"{norm.view.text}。{item.text}") if item.id == norm.view.id and not item.text.startswith(WHOLE) else item for item in matrix.views)
+    if views and norm.view.id not in {item.id for item in views}:
+        views = (norm.view, *views)
     return replace(matrix, expert=expert, views=views, display=Display(norm.text, norm.look, norm.view.id))
 
 
 def check(matrix: Matrix) -> None:
-    """新运行派发前核：写明了专家的，规范须与配置逐字相同。手写矩阵没有写明专家的，这里认不出来。"""
+    """新运行派发前核：写明了专家的，规范须与配置逐字相同，必有的那张图须是配置里的那张。手写矩阵没有写明专家的，这里认不出来。"""
     norm = NORMS.get(matrix.expert)
     if not norm and matrix.display:
         raise ContractError(f"矩阵写了展示规范，{f'但 {matrix.expert} 没有专属规范' if matrix.expert else '却没有写明是哪位专家（expert）'}")
     if norm and (not matrix.display or (matrix.display.text, matrix.display.look) != (norm.text, norm.look)):
         raise ContractError(f"矩阵写明是{matrix.expert}，展示规范（display）却{'缺失' if not matrix.display else '与现行规范不同'}。请用 prepare 重新生成，或照抄现行规范")
+    if norm and matrix.views and (matrix.display.full != norm.view.id or not any(item.id == norm.view.id and item.text.startswith(WHOLE) for item in matrix.views)):
+        raise ContractError(
+            f"矩阵写明是{matrix.expert}，每份方案必须有一张{norm.view.label}图，局部图不能代替。请把 display.full 写成 {norm.view.id}，"
+            f"并在 views 里声明编号为 {norm.view.id} 的视图，text 从“{WHOLE}”写起，后面可以接本案的要求")

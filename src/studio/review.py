@@ -268,6 +268,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
     """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
 
     约定有三种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案。都没有就是没有约定，不写成已交齐。
+    委托里提了、这次没有安排的要求，不论别的交齐没有，都算还缺。
     found 是现在的搜索状态。counted 是实质不同的怎样数，只在约定了数目时才有。lacking 逐条写明缺什么、为什么、怎样补。
     """
     if commission is None:
@@ -310,18 +311,34 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
     if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, commission.required, done)):
         lacking.append(gap)
-    if not (commission.required or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
+    left = unplaced(commission)
+    if not (left or commission.required or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     if not done and not lacking:
         lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
+    lacking += left
     return {"fulfilled": not lacking, **({"lacking": lacking} if lacking else {})}
 
 
 def unstarted(commission) -> dict:
     """还没有计划时，约定交齐没有。"""
-    if not (commission.required or commission.wanted or commission.distinct):
+    left = unplaced(commission)
+    if not (left or commission.required or commission.wanted or commission.distinct):
         return {"fulfilled": NOTHING_AGREED}
-    return {"fulfilled": False, "lacking": [{"kind": "run", "what": "还没有计划，什么都还没有派出", "next": "照返回的原因和问题处理，再执行 run 或 resume"}]}
+    return {"fulfilled": False, "lacking": [{"kind": "run", "what": "还没有计划，什么都还没有派出", "next": "照返回的原因和问题处理，再执行 run 或 resume"}, *left]}
+
+
+def untold(item) -> str:
+    """一条要求没有安排的地方。另有去向的，写明只是一部分。"""
+    return f"{'有一部分' if item.fixed or item.required or item.wanted or item.open else ''}这次没有安排：{item.why}"
+
+
+def unplaced(commission) -> list[dict]:
+    """委托里提了、适配时写明这次不安排或做不到的要求。这次运行补不了它，只能改了输入重新适配。"""
+    return [{
+        "kind": "requirement", "what": f"委托要求“{item.quote}”", "why": untold(item),
+        "next": "这次运行补不了。要做它，补好资料或改好委托，换一个运行 ID 重新执行 prepare 和 run。不要它了，从委托里去掉这句再重新来"}
+        for item in (commission.prepared.requirements if commission.prepared else ()) if item.why]
 
 
 def unlisted(commission) -> list[str]:
@@ -331,7 +348,7 @@ def unlisted(commission) -> list[str]:
         return []
     sure = found.confirmed
     lines = [UNCONFIRMED] if not sure else ["要求已列全这一条是演练确认的，不是用户的决定"] if sure.stand_in else []
-    return lines + [f"要求“{item.text}”这次没有安排：{item.why}" for item in found.requirements if item.why]
+    return lines + [f"要求“{item.text}”{untold(item)}" for item in found.requirements if item.why]
 
 
 UNCONFIRMED = "要求是否列全未确认，不能当成需求已经全部覆盖"
