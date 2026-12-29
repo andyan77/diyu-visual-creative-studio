@@ -105,7 +105,7 @@ states 有几个真正不同的就写几个，至少两个，不为凑数，也�
     "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。
 写进关系 views 的，每份方案都一定会画，各占一张图的额度，没有“看不清时再补”这种写法。全身图放大就看得清的，只写全身图。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
-effects 写成果里看得出来的作用，彼此不同，不写任务名。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
+effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
     "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"],"states":[{"dimension":"变量 id","state":"状态 id"}]}]，没有就写 []。
 states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
@@ -126,7 +126,7 @@ fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"
 fixed 写 true：每份方案都必须守住的条件。
 required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
   每份方案都该守住的写 fixed，不写 required。只是和某个方向有关的，写进那个方向的 serves，也不写 required。
-wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。
+wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。委托要从几份之间看出变化的，把要对照的几类各写一项。
   required 和 wanted 的每一项，都至少要有一个不写 opens 的操作能去做，wanted 的那一类作用要写进它的 fills。
 open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
