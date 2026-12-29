@@ -232,7 +232,7 @@ def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
 def _review(item: dict, now: dict, records: list[dict]) -> dict:
     """这项指标依赖的代码，有没有哪次独立审查通过或明确免审时就是现在这样。
 
-    没有的话写明是哪一种：open 正在审，fail 点了这一项的名还没有改，redo 点过名、之后改了代码，unsure 那次没有通过但没有点这一项的名，
+    没有的话写明是哪一种：open 正在审，fail 点了这一项的名还没有改，redo 点过名、之后改了代码，cleared 改过以后又审了一次、没有再点它但整体没有通过，unsure 那次没有通过但没有点这一项的名，
     unformed 审过却没有形成结论，lapsed 审过之后代码改了，none 从来没有审过。只有 pass 和 waived 算数。
     """
     if not item.get("code"):
@@ -251,9 +251,12 @@ def _review(item: dict, now: dict, records: list[dict]) -> dict:
     if asked and asked[-1]["same"] and asked[-1]["result"] == "open":
         return told("open", f"已经送审，等结论：{asked[-1]['title']}", asked[-1])
     named = next((record for record in reversed(asked) if record["result"] == "fail" and item["id"] in record.get("hits", ())), None)
+    last = next((record for record in reversed(asked) if record["same"]), None)
+    if named and last and last["result"] == "fail" and last["at"] > named["at"]:
+        return told("cleared", f"上次独立审查点过这一项，改过以后又审了一次，没有再点它，那次整体没有通过：{last['title']}", last)
     if named:
         return told("fail", f"独立审查未通过，点了这一项：{named['title']}", named) if named["same"] else told("redo", f"上次独立审查点过这一项，之后改了代码，还没有复核：{named['title']}", named)
-    if last := next((record for record in reversed(asked) if record["same"]), None):
+    if last:
         if last["result"] == "fail":
             # 一次审查没有通过，不等于它看过的每一项都有问题。没有点名的如实写待核。
             return told("unsure", f"那次独立审查没有通过，没有点这一项的名，有没有受影响待核：{last['title']}", last)

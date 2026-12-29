@@ -58,7 +58,7 @@ const when=t=>t?new Date((t+off)*1000).toISOString().slice(5,16).replace('-','/'
 const I=D.indicators,N=D.nodes,byI=Object.fromEntries(I.map(i=>[i.id,i])),byN=Object.fromEntries(N.map(n=>[n.id,n])),W=Object.fromEntries(D.works.map(w=>[w.id,w]));
 const ORDER=['fail','part','none','work','void','pass','na'],name=s=>D.states[s][1],worst=l=>ORDER.find(s=>l.includes(s))||'none';
 const chip=(s,t)=>`<span class="chip ${s}">${esc(t??name(s))}</span>`,dots=l=>`<span class="dots">${l.map(i=>`<i class="dot ${st(i.id).state}" title="${esc(i.id+' '+i.title+'：'+name(st(i.id).state))}"></i>`).join('')}</span>`;
-const REVIEW={pass:'独立审查通过',waived:'用户明确免审',fail:'独立审查点了这一项，还没有改',redo:'审查点过，已改，还没有复核',open:'正在独立审查',unsure:'审查没有通过，没有点这一项',unformed:'审过，没有形成有效结论',lapsed:'审过之后代码改了',none:'还没有独立审查',na:'不涉及代码'},RESULT={pass:'通过',fail:'未通过',waived:'免审',none:'没有结论',open:'正在审'};
+const REVIEW={pass:'独立审查通过',waived:'用户明确免审',fail:'独立审查点了这一项，还没有改',redo:'审查点过，已改，还没有复核',open:'正在独立审查',cleared:'点过，已改，复核没有再点它，整体没有通过',unsure:'审查没有通过，没有点这一项',unformed:'审过，没有形成有效结论',lapsed:'审过之后代码改了',none:'还没有独立审查',na:'不涉及代码'},RESULT={pass:'通过',fail:'未通过',waived:'免审',none:'没有结论',open:'正在审'};
 const last=D.views.length-1;let at=last;const view=()=>D.views[at],isNow=()=>at===last;
 const st=id=>view().found[id]||{state:'none',why:'这个版本没有这项指标',review:'na'};
 const count=l=>ORDER.map(s=>[s,l.filter(i=>st(i.id).state===s).length]).filter(x=>x[1]),tally=l=>`<span class="row">${count(l).map(([s,n])=>chip(s,`${name(s)} ${n}`)).join('')}</span>`;

@@ -165,6 +165,21 @@ class FacetTest(test_share.SummaryTest):
         self.assertIn("请看本机工作台", self.got["told"][0]["a"]["test"][1])
         self.assertEqual([view["a"]["final"][0] for view in self.got["told"]], ["part", "fail", "fail"])
 
+    def test_named_once_and_not_again_is_neither_waiting_nor_passed(self):
+        """甲点过名，改好以后又审了一次，这次只点了乙：甲写复核没有再点它，不说还没有复核，也不变绿；乙是红的。甲以后再改，又要等复核。"""
+        self.test_02_a_blocking_review_names_what_it_hit()
+        self.put("src/a.py", "a = 2\n")
+        self.commit("fixed")
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"), result="fail", hits=["b"])
+        found = self.look()
+        self.assertEqual((found["a"]["review"], found["b"]["review"], found["a"]["final"], self.got["top"]["redo"]), ("part", "fail", "part", 0))
+        self.assertIn("没有再点它", self.why("a", "review"))
+        self.put("src/a.py", "a = 3\n")
+        self.commit("again")
+        self.checked()
+        self.assertEqual((self.look()["a"]["review"], self.got["top"]["redo"]), ("part", 1))
+
     def test_an_old_extra_note_does_not_undo_a_repair(self):
         """修好并测过了，只是另有一条旧版本上的补充证据失效：审查写等复核，不写没有修好；测试照实写部分。"""
         self.recorded("可控", self.git("rev-parse", "HEAD"), ["a"])

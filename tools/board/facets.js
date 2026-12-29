@@ -22,6 +22,7 @@ const facets=(i,r,LATER={})=>{
   const q=(r.review&&r.review.result)||r.review||'na',code=typeof q==='string'?q:'na';
   out.review={na:say('na','不涉及代码'),pass:say('pass','独立审查通过，代码还是审过的样子'),waived:say('pass','用户明确免审'),open:say('work','已经送审，等结论','等结论'),
     fail:say('fail','独立审查点了这一项，还没有改','修复后复核'),redo:out.test.s==='pass'?say('part','审查点过这一项，已经修复，测试通过，等复核','等复核'):out.test.s==='part'?say('part','审查点过这一项，已经修复，现有的测试没有不符，另有旧证据要补，等复核','等复核'):say('fail','审查点过这一项，改了代码，还没有测试说明改好了','修复'),
+    cleared:say('part','审查点过这一项，改过以后又审了一次，没有再点它，但那次整体没有通过','等整体通过'),
     unsure:say('none','那次审查没有通过，没有点这一项，有没有受影响待核','等复核'),unformed:say('none','审过，没有形成有效结论','重新送审'),lapsed:say('none','审过，之后代码改了，原来的结论不再算数','送审'),none:say('none','还没有独立审查','送审')}[code]||say('none','审查结论读不出来');
   // 专业效力：工程对不对不算。证据支持到哪一层就写到哪一层。
   const W=[...REAL,...JUDGED],cases=n(REAL,'pass'),judged=n(JUDGED,'pass'),bad=n(W,'fail'),worn=n(W,'stale'),need=n(W);
@@ -41,7 +42,7 @@ const Facets=(seen,LATER)=>{
     return `<tr><th>${href?link(href,name):esc(name)}${later?`<br><small>最终验收不等 ${later} 项已定后置的</small>`:''}</th>${FACETS.map(([k,t])=>`<td data-f="${t}">${show(cell(l,k))}</td>`).join('')}</tr>`}).join('')}</tbody></table>`);
   // 顶部：每个维度各有各的分母，不合成一个完成度。
   const top=()=>{const all=I.map(i=>[i,of(i)]),c=k=>{const u=all.map(([,f])=>f[k].s).filter(s=>s!=='na');return [u.filter(s=>s==='pass').length,u.length]},word={build:'工程已经实现',test:'必要测试已经通过',review:'独立审查已经通过',worth:'专业效力已经验证',final:'最终验收已经通过'};
-    const stop=all.filter(([,f])=>f.test.s==='fail'||f.review.s==='fail'||f.worth.s==='fail').length,going=all.filter(([,f])=>f.review.s==='work').length,redo=all.filter(([,f])=>f.review.s==='part').length,unsure=all.filter(([,f])=>/受影响待核/.test(f.review.why)).length,worn=all.filter(([,f])=>/失效/.test(f.test.why)&&f.test.s!=='pass'||/失效/.test(f.worth.why)).length;
+    const stop=all.filter(([,f])=>f.test.s==='fail'||f.review.s==='fail'||f.worth.s==='fail').length,going=all.filter(([,f])=>f.review.s==='work').length,redo=all.filter(([,f])=>f.review.s==='part'&&f.review.next==='等复核').length,unsure=all.filter(([,f])=>/受影响待核/.test(f.review.why)).length,worn=all.filter(([,f])=>/失效/.test(f.test.why)&&f.test.s!=='pass'||/失效/.test(f.worth.why)).length;
     return {rows:FACETS.map(([k])=>[k,word[k],...c(k)]),stop,going,redo,unsure,worn,total:I.length}};
   const head=()=>{const t=top();return `<div class="tops">${t.rows.map(([k,w,a,b])=>`<div data-top="${k}"><b>${a}<small> / ${b}</small></b><span>${w}</span></div>`).join('')}</div><p>已经查实、还没有关闭的不符 <b>${t.stop}</b> 项，正在独立审查 <b>${t.going}</b> 项，已经修复等复核 <b>${t.redo}</b> 项，审查没有点名、有没有受影响待核 <b>${t.unsure}</b> 项，证据失效 <b>${t.worn}</b> 项。</p><p class="dim">共 ${t.total} 项指标。分母只算适用的，不适用的不算。五个数各看各的，不加成一个完成度。</p>`};
   const card=i=>{const f=of(i);return `<div class="fours">${FACETS.map(([k,t])=>`<div data-face="${k}"><h3>${t}</h3>${chip(f[k].s,k==='review'&&f[k].why.startsWith('用户明确免审')?'用户免审':SHORT[f[k].s])}<p>${esc(f[k].why)}</p>${f[k].next?`<small>下一步：${esc(f[k].next)}</small>`:''}</div>`).join('')}</div>`};
