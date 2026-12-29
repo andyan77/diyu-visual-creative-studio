@@ -345,7 +345,7 @@ def main(words=None) -> int:
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT)}
     content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
     # 摘要页出不出得来，都不影响本机这一页。
-    content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"))
+    content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"), ROOT)
     page = write(out, content, evidence)
     counted = {}
     for result in content["views"][-1]["found"].values():

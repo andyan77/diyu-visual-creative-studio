@@ -23,7 +23,7 @@ class Swaps:
 
 
 class Need(NamedTuple):
-    """一项约定要几份、可以从哪几份里选。shared 是准许同一份也给别的约定作证。"""
+    """一项约定要几份、可以从哪几份里选。shared 是准许同一份也给别的、同样准许兼证的约定作证。"""
 
     count: int
     options: list[str]
@@ -71,66 +71,38 @@ class Apart:
         return one != two and frozenset((one, two)) not in self.blurred
 
     def surely(self, needs: list[Need]) -> bool:
-        """只认确实不同的，能不能把各项都凑够。同一项里的彼此不同，要单独占一份的不共用方案。"""
-        own = [need for need in needs if not need.shared]
-        return all(self._surely([need]) for need in needs if need.shared) and self._surely(own)
-
-    def _surely(self, needs: list[Need]) -> bool:
-        def pick(at: int, left: int, options: list[str], taken: tuple[str, ...], used: frozenset[str]) -> bool:
-            if not left:
-                return at + 1 == len(needs) or pick(at + 1, *needs[at + 1][:2], (), used)
-            if len(options) < left:
-                return False
-            name, *rest = options
-            return name not in used and all(self.clear(name, other) for other in taken) and pick(
-                at, left - 1, rest, (*taken, name), used | {name}) or pick(at, left, rest, taken, used)
-        return not needs or pick(0, *needs[0][:2], (), frozenset())
+        """只认确实不同的，能不能把各项都凑够。同一项里的彼此不同，要独占的那一份不再抵别的。"""
+        return self._fit(needs, False) is not None
 
     def together(self, needs: list[Need]) -> list[str] | None:
         """能不能由同一组方案把各项都凑够，而且这一组两两确实不同，与分到哪一项无关。凑得出就给出这一组。"""
-        slots = [(number, need) for number, need in enumerate(needs) for _ in range(need.count)]
+        found = self._fit(needs, True)
+        return found and sorted({name for name, _ in found})
+
+    def _fit(self, needs: list[Need], whole: bool) -> tuple[tuple[str, int], ...] | None:
+        """给每个空位各找一份，凑不齐就没有。whole 要整组两两不同，否则只要同一项里的彼此不同。选择少的先找。"""
+        slots = [(number, need) for number, need in sorted(enumerate(needs), key=lambda item: len(item[1].options) - item[1].count) for _ in range(need.count)]
+
+        def right(name: str, number: int, taken) -> bool:
+            for other, holder in taken:
+                if name == other and (holder == number or not (needs[number].shared and needs[holder].shared)):
+                    return False
+                if name != other and (whole or holder == number) and not self.clear(name, other):
+                    return False
+            return True
 
         def pick(at: int, taken: tuple[tuple[str, int], ...]) -> tuple[tuple[str, int], ...] | None:
-            """taken 是（方案，抵的是哪一项）。"""
+            """taken 是（方案，抵的是哪一项）。同一项的几个空位按先后选，不把同一组换个次序再试一遍。"""
             if at == len(slots):
                 return taken
             number, need = slots[at]
-            barred = {name for name, holder in taken if holder == number or not (need.shared or needs[holder].shared)}
-            return next((found for name in need.options if name not in barred and all(name == other or self.clear(name, other) for other, _ in taken)
-                         and (found := pick(at + 1, (*taken, (name, number))))), None)
-        found = pick(0, ())
-        return found and sorted({name for name, _ in found})
+            start = need.options.index(taken[-1][0]) + 1 if taken and taken[-1][1] == number else 0
+            return next((found for name in need.options[start:] if right(name, number, taken) and (found := pick(at + 1, (*taken, (name, number)))) is not None), None)
+        return pick(0, ())
 
     def share(self, needs: list[Need]) -> list[list[str]]:
-        """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，要单独占一份的不共用方案。"""
-        own = iter(self._share([need for need in needs if not need.shared]))
-        return [self._share([need])[0] if need.shared else next(own) for need in needs]
-
-    def _share(self, needs: list[Need]) -> list[list[str]]:
-        given: dict[str, int] = {}
-
-        def place(need: int, seen: set, barred=frozenset()) -> bool:
-            """给这一项再找一份。占着的那份能挪去别处的先挪。barred 是它刚让出的那一份。"""
-            mine = {self.groups[name] for name, holder in given.items() if holder == need}
-            for name in needs[need].options:
-                if (need, name) in seen or name in barred or self.groups[name] in mine:
-                    continue
-                seen.add((need, name))
-                holder = given.get(name)
-                if holder is None:
-                    given[name] = need
-                    return True
-                del given[name]
-                given[name] = need
-                if place(holder, seen, {name}):
-                    return True
-                given[name] = holder
-            return False
-        for need, item in enumerate(needs):
-            for _ in range(item.count):
-                if not place(need, set()):
-                    break
-        return [sorted(name for name, holder in given.items() if holder == need) for need in range(len(needs))]
+        """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，要独占的那一份不再抵别的。"""
+        return [sorted(found) for found in cie.allot(needs, self.groups)]
 
 
 def _able(names, state, relation: str, effect: str) -> list[str]:

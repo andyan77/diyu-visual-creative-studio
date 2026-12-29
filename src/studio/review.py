@@ -355,7 +355,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
     aimed = {(aim.relation, aim.effect) for place in state.progress.values() for aim in state.tasks[place.task_id].fills}
     # 专做它的那一项还在路上，先做完再说，不另占一次机会。
     underway = {(aim.relation, aim.effect) for place in state.progress.values() if place.state not in ("returned", "stopped", "abandoned") for aim in state.tasks[place.task_id].fills}
-    for item in (*account.get("due", ()), *account.get("promised", ())):
+    for item, beside in ((item, account[name]) for name in ("due", "promised") for item in account.get(name, ())):
         key = item["relation"], item["effect"]
         if not (item["short"] or item.get("unclear")) or key in seen:
             continue
@@ -371,10 +371,10 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
                 "why": f"现在合格且实质不同的有 {len(item['have'])} 个：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
                 "next": apart.refill(matrix, state, counted, found.due, musts, item["short"], key)})
             continue
-        steps = first(*key)
+        steps, elsewhere = first(*key), _elsewhere(state, item, beside) if usable else ""
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
-            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}{_unasked(state, item)}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
+            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}{elsewhere}{_unasked(state, item)}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
             "next": f"{'先照各位置的 next 把专做它的那一项做完，不够再接续。接续时' * (key in underway)}{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if late := [name for name in state.unplanned if name not in {item.origin for item in resumed if not item.fills}]:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(late)}", "why": "还没有排进计划", "next": "执行 resume"})
@@ -386,6 +386,16 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         return {"fulfilled": NOTHING_AGREED}
     lacking += left
     return {"fulfilled": not lacking, **({"compared": compared} if compared else {}), **({"lacking": lacking} if lacking else {})}
+
+
+def _elsewhere(state, item: dict, due) -> str:
+    """也做到了这一类、却已经抵了同一张单子上别的约定，而两项里有一项要独占的，写明是哪几份、抵了什么。不写，看着像明明有却说缺。"""
+    told = []
+    for other in due:
+        if other is not item and not (item.get("shared") and other.get("shared")):
+            told += [f"{name} 也做到了这一类，但已经抵了“{other['text']}”，要单独占一份的不能再抵别的" for name in other["have"] if name not in item["have"] and (
+                trait := state.features[name].traits.get(item["relation"])) and (trait.effect, trait.level) == (item["effect"], "confirmed")]
+    return "".join(f"。{line}" for line in dict.fromkeys(told))
 
 
 def _unasked(state, item: dict) -> str:

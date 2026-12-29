@@ -30,7 +30,7 @@ from harness.core import DRAWN
 from studio import adapt, apart, experts, review
 from studio import earlier as past
 from studio.carry import prepare, uses
-from studio.express import FIELDS, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
+from studio.express import FIELDS, FRAME, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
 from studio.intake import freeze
 from studio.judge import ModelJudge
 from studio.receive import CEA, Receiver, cea_id, dossier
@@ -150,10 +150,13 @@ class Weighing:
 
 
 def _asked(task: dict) -> dict:
-    """重出的要求，去掉最后那句固定说法。问题、方案、视图、图和返回约定都相同就是同一笔，固定说法换过字也认得出以前登记的。"""
-    fixed = {part["text"].rpartition("\n")[2] for part in task["segments"] if part["source"] == ISSUE}
-    return {**task, "must_carry": [line for line in task["must_carry"] if line not in fixed],
-            "segments": [{**part, "text": part["text"].rpartition("\n")[0]} if part["source"] == ISSUE else part for part in task["segments"]]}
+    """出图的要求，去掉程序写的固定说法：重出时的最后一句，和全身图以规范为准的那一段。
+
+    问题、方案、视图、图和返回约定都相同就是同一笔，固定说法换过字、后来才有的，也认得出以前登记的。
+    """
+    fixed = {part["text"].rpartition("\n")[2] for part in task["segments"] if part["source"] in (ISSUE, FRAME)}
+    return {**task, "visible": [name for name in task["visible"] if name != FRAME], "must_carry": [line for line in task["must_carry"] if line not in fixed],
+            "segments": [{**part, "text": part["text"].rpartition("\n")[0]} if part["source"] == ISSUE else part for part in task["segments"] if part["source"] != FRAME]}
 
 
 class Studio:
@@ -606,7 +609,7 @@ class Studio:
         if request["task"]["use"] != "preview":
             return None
         try:
-            if self._redone(run_id, request) == request["task"] or not same:
+            if _asked(self._redone(run_id, request)) == _asked(request["task"]) or not same:
                 return None
         except Refused as refusal:
             return refusal.reason
@@ -1403,13 +1406,18 @@ class Studio:
         content = {"question_id": step.question_id, "probe": dump(probe), "base": base.ref}
         key = "P-" + digest(content)[:16]
         self.harness.record(run_id, "probe", key, content)
-        # 上次没有被受理的，现在仍要做，沿用原身份再发。
-        return self._submit(run_id, [ExecutionTask(
+        task = ExecutionTask(
             schema="execution-task/1", run_id=run_id, project=spec.project, operator=self.harness.operator,
             grant_id=self.harness.recorded(run_id, "input")["grant"]["id"], use="probe", executor=self.harness.executor.name,
             task_id=key, version=digest(content), slot=probe.view, segments=segments(wanted),
             visible=(*wanted, *(image.source for image in images)), must_carry=tuple(line for lines in wanted.values() for line in lines),
-            returns=ReturnContract(1, ("caption",), 1), cost={"images": 1}, images=images)], {f"{key}/{probe.view}": {"leave": self._owed(run_id), "resend": True}})
+            returns=ReturnContract(1, ("caption",), 1), cost={"images": 1}, images=images)
+        # 上次没有被受理的，现在仍要做，沿用原身份再发。只差程序的固定说法的，照登记时的正文发。
+        place = f"{key}/{probe.view}"
+        known = next((self.harness.query(run_id, item["requests"][-1]["request_id"])["request"]["task"] for item in self.harness.query(run_id)["positions"] if item["position"] == place), None)
+        if known and _asked(known) == _asked(dump(task)):
+            task = parse(ExecutionTask, known)
+        return self._submit(run_id, [task], {place: {"leave": self._owed(run_id), "resend": True}})
 
     # ---- 预览图 ----
 
@@ -1551,6 +1559,8 @@ class Studio:
                 continue
             request = self.harness.query(run_id, row["request_id"])["request"]
             now = self._redone(run_id, request)
+            # 只差程序的固定说法，就还是登记过的那一笔，照登记时的正文发。
+            now = request["task"] if _asked(now) == _asked(request["task"]) else now
             before = {"predecessor": request["predecessor"], "reason": request["reason"]} if request["predecessor"] else None
             tasks.append(parse(ExecutionTask, now))
             how[key] = {"again": before, "resend": True} if now == request["task"] else {"again": {"predecessor": row["request_id"], "reason": "changed"}}

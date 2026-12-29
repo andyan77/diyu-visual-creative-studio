@@ -1,5 +1,7 @@
 """约定几个实质不同的，就按实质不同的数。已确认可以互换的只算一个，说不清的不报交齐。写出的每一步都照原文执行一遍。"""
 
+import itertools
+import random
 import re
 import unittest
 
@@ -94,6 +96,43 @@ class SharedTest(DistinctCase):
         done = self.now.deliver("r2")
         self.assertEqual((done["fulfilled"], self.got(use="idea")), (True, 4), done.get("lacking"))
 
+    def test_one_that_must_stand_alone_is_not_counted_again(self):
+        """街上或走动改成独占，能做到这两样的只有街上那一份：缺一份，各处说的一样，写明它已经抵了哪一项。另有一份也走动，就重新分开，不缺。"""
+        for alone, spare in ((1, False), (3, False), (1, True), (3, True)):
+            for turned in (False, True):
+                with self.subTest(alone=alone, spare=spare, turned=turned):
+                    self.setUp()
+                    self.three()
+                    self.commission["wanted"][alone]["shared"] = False
+                    if turned:
+                        self.commission["wanted"].reverse()
+                    if spare:
+                        self.moods["studio"] = "active"
+                    done = self.begin()
+                    self.assertEqual((done["amounts"]["distinct"], done["fulfilled"], sum(item["short"] for item in done["due"])), (3, spare, 0 if spare else 1))
+                    self.everywhere(done)
+                    if not spare:
+                        lack, = done["lacking"]
+                        self.assertIn(f"{self.of('street')} 也做到了这一类，但已经抵了", lack["why"])
+
+    def test_filling_what_must_stand_alone_makes_it_whole(self):
+        """缺口写了两种补法，照哪一种补一份都齐了。补来的没有做到，就照旧报缺，不说它抵了自己。"""
+        for step, made, whole in ((0, {"effects": "street"}, True), (1, {"moods": "active"}, True), (0, {"moods": "active"}, False), (0, {}, False)):
+            with self.subTest(step=step, made=made):
+                self.setUp()
+                self.three()
+                self.commission["wanted"][1]["shared"] = False
+                lack, = self.begin()["lacking"]
+                # 街头那项任务再做一次，交回另一份方案，图里也是街头。
+                self.replies["放到街头"] = self.replies["把场景换成舞台"]
+                for name, effect in made.items():
+                    getattr(self, name).update(dict.fromkeys(("stage", "field"), effect))
+                self.assertEqual(self.follow(f"用 extend {lack['next'].split('，或改补 ')[step].partition('（')[0]}")["status"], "OK", lack["next"])
+                done = self.now.deliver("r2")
+                self.assertEqual((done["fulfilled"], self.got(use="idea")), (whole, 4), done.get("lacking"))
+                for item in done.get("lacking", ()):
+                    self.assertNotIn("已经抵了“场景在街头”", item["why"])
+
     def test_enough_schemes_do_not_hide_a_missing_use(self):
         """份数够、彼此也不同，只是没有一份走动的：照样报缺那一项。"""
         self.three()
@@ -110,6 +149,35 @@ class SharedTest(DistinctCase):
         done = self.begin()
         self.assertEqual(([item["short"] for item in done["due"]], done["fulfilled"], [item["kind"] for item in done["lacking"]]), ([0] * 4, False, ["distinct"]))
         self.everywhere(done)
+
+
+class GroupTest(unittest.TestCase):
+    """独占、兼证、可以互换和说不清混在一起时，凑得出几份、凑不凑得成一组，都与逐种列出的一样，换次序不变。"""
+
+    def test_every_way_agrees_with_listing_all(self):
+        pick = random.Random(20261229)
+        for number in range(600):
+            names = "甲乙丙丁"[:pick.randint(1, 4)]
+            groups = {name: frozenset(other for other in names if other in "甲乙") if name in "甲乙" and number % 3 == 0 else frozenset(name) for name in names}
+            apart = Apart.__new__(Apart)
+            apart.groups, apart.blurred = groups, {frozenset((groups[a], groups[b])) for a, b in itertools.combinations(names, 2) if groups[a] != groups[b] and pick.random() < .25}
+            needs = [Need(pick.choice((1, 1, 2)), [name for name in names if pick.random() < .6], pick.random() < .6) for _ in range(pick.randint(1, 4))]
+            slots = [which for which, need in enumerate(needs) for _ in range(need.count)]
+
+            def most(whole, apiece, full=False):
+                """逐种填法：同一份抵两项要两项都准许，同一项里的要过 apiece，whole 时整组都要确实不同。"""
+                best = 0
+                for way in itertools.product(*((() if full else (None,)) + tuple(needs[which].options) for which in slots)):
+                    taken = [(which, name) for which, name in zip(slots, way) if name]
+                    if all((a[0] != b[0] and needs[a[0]].shared and needs[b[0]].shared) if a[1] == b[1] else (a[0] != b[0] or apiece(a[1], b[1])) and (not whole or apart.clear(a[1], b[1]))
+                           for a, b in itertools.combinations(taken, 2)):
+                        best = max(best, len(taken) + 1)
+                return best
+            with self.subTest(needs=needs, groups=groups, blurred=apart.blurred):
+                for order in (needs, needs[::-1]):
+                    self.assertEqual(sum(map(len, apart.share(order))) + 1, most(False, lambda a, b: groups[a] != groups[b]))
+                    self.assertEqual(apart.surely(order), bool(most(False, apart.clear, True)))
+                    self.assertEqual(apart.together(order) is not None, bool(most(True, apart.clear, True)))
 
 
 class DistinctTest(DistinctCase):

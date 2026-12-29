@@ -10,7 +10,7 @@ from visual import Reader, VisualCase
 from contracts.codec import ContractError, dump, parse
 from contracts.review import CandidateVersion
 from contracts.search import Commission, Matrix, Question, SearchSpec
-from studio import experts
+from studio import app, experts
 from studio.express import contrast, picture
 from studio.intake import freeze
 
@@ -149,6 +149,63 @@ class WholeTest(DisplayCase):
         for text in ("上半身构图", "画面从胸口开始", "人物截至膝上", "画面下缘在膝盖处", "头顶到鞋底完整入画但只拍上身", "只拍上身但头顶到鞋底完整入画", "全身入画却截到膝盖", "只拍上身并保证从头到脚完整入画", "不要裁掉头，但只拍上半身", "头到脚完整入画、画面截到大腿"):
             self.assertTrue(experts.cropped(text), text)
 
+    def test_adding_something_else_does_not_excuse_a_cut(self):
+        """同一句里另加配饰、另附局部图，不等于说的是另一张：说这一张只拍一段的照样拦下。真的只说另一张的放行。"""
+        given, whole = dump(experts.assigned(parse(Matrix, self.plain), EXPERT)), experts.WHOLE
+        for text in (f"{whole}，但只拍上身并另加耳环", f"{whole}，只拍上身并另配手提包", f"只拍上身并另附一张领口特写，{whole}"):
+            self.matrix = {**given, "views": [{**view, "text": text} if view["id"] == "full" else view for view in given["views"]]}
+            self.assertEqual((self.start(self.studio())["status"], self.texts()), ("INVALID_INPUT", []), text)
+        for text in ("另加耳环和手提包", "另配一条腰带", "领口特写另拍一张", "全身照另附一张袖口特写", "另拍一张只拍上身的"):
+            self.assertEqual(experts.cropped(f"{whole}。{text}"), (), text)
+
+    def full(self, texts, bound):
+        """执行端实收的全身图请求里，以规范为准的那一句写在其他说法之后，只有返回约定在它后面。局部图没有这一句。"""
+        for text in texts:
+            _, mark, after = text.partition("这一张受展示规范约束：")
+            self.assertEqual(bool(mark), bound, text)
+            if bound:
+                self.assertIn(f"要求只取一段、裁掉或不拍哪里的，这一张都不照做，仍然{experts.WHOLE}。其余要求照旧。", after)
+                self.assertTrue(after.split("\n\n", 1)[1].startswith("返回一个 JSON 列表"), after)
+
+    def test_the_whole_picture_is_whole_however_the_view_is_worded(self):
+        """字面检查认不出的说法，首次送拍时由这一栏定下听规范的，执行端收到的就是定下来的。别的要求一字不少。"""
+        given = dump(experts.assigned(parse(Matrix, self.plain), EXPERT))
+        for text in (f"{experts.WHOLE}，双脚留在画框外", f"镜头只框住肩膀到腰部，{experts.WHOLE}", f"{experts.WHOLE}。大衣长到膝盖以下，另加耳环", NORM.view.text):
+            with self.subTest(text):
+                self.setUp()
+                self.matrix = {**given, "views": [{**view, "text": text} if view["id"] == "full" else view for view in given["views"]]}
+                self.assertEqual(self.start(self.studio())["status"], "OK")
+                drawn = [item for _, item in self.texts() if "这一张的视图" in item]
+                whole = [item for item in drawn if f"这一张的视图：{text}" in item]
+                self.assertEqual((len(whole), len(drawn) > len(whole)), (3, True))
+                self.full(whole, True)
+                self.full([item for item in drawn if item not in whole], False)
+
+    def test_a_first_picture_registered_before_the_line_existed_is_sent_as_registered(self):
+        """以前登记过、从未被收下的首拍，换到现在这版接着做：照登记时的正文发，沿用原来的身份，不当成别的要求。有过锁定的也一样。"""
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                self.setUp()
+                with mock.patch.object(app, "picture", self.unframed):
+                    first = self.studio({"做法：毛衣照常穿在外，左袖翻出两折": "reject"})
+                    self.start(first)
+                    if locked:
+                        first.deliver("r1")
+                        name = self.id_of("衬衫作为外露主层")
+                        relation = next(key for item in first._look("r1")[0].features if item.candidate == name for key, trait in item.traits.items() if trait.level == "confirmed")
+                        self.assertEqual(first.lock("r1", name, relation)["status"], "OK")
+                before = {item["position"]: item["requests"][-1]["request_id"] for item in first.harness.query("r1")["positions"]
+                          if item["use"] == "preview" and not item["requests"][-1]["taken"]}
+                self.assertEqual(self.studio().resume("r1")["status"], "OK")
+                after = {item["position"]: item["requests"] for item in self.studio().harness.query("r1")["positions"] if item["use"] == "preview"}
+                self.assertTrue(before)
+                for place, request in before.items():
+                    self.assertEqual([(row["request_id"], row["taken"]) for row in after[place]], [(request, True)], place)
+
+    @staticmethod
+    def unframed(*given):
+        return {name: lines for name, lines in picture(*given).items() if name != "frame"}
+
     def test_a_redraw_cannot_ask_the_whole_picture_to_be_cut(self):
         """对必有的全身图提出只拍上身：发出去的话里写明规范和视图优先，不再以后面的为准。补充的局部图照旧按要求改。"""
         studio = self.studio()
@@ -210,6 +267,7 @@ class CarriedTest(DisplayCase):
         spec, matrix = (parse(cls, studio.inputs("r1")[name]) for cls, name in ((SearchSpec, "spec"), (Matrix, "matrix")))
         item = parse(CandidateVersion, self.record("candidate", self.id_of("左袖翻出两折")))
         told = contrast(spec, matrix, item, matrix.views[0], "换一处")
+        self.assertEqual(list(told)[-3:], ["contrast", "frame", "returns"], "对照图要改的地方也不能把全身图改成半身")
         self.assertEqual(told["display"][1:], list(NORM.text))
         self.assertIn("现在的图与展示规范不一致的地方，以规范为准。", told["contrast"])
 

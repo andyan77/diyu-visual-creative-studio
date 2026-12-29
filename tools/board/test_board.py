@@ -227,20 +227,57 @@ class RunTest(VisualCase):
         self.assertEqual(self.print_of(), before, "看一遍，运行数据一个字节、一个时间都没变")
 
     def test_what_was_shown_once_is_not_what_was_delivered(self):
-        """看过一次放宽的清单，不算多交；清单上有一条接收核验不过，也不算交出。数目以最后一份清单、逐条核过的为准。"""
-        import share
-        def told():
-            run, = self.read().runs
-            return share._run({**run["case"], "no": "R1", "nature": "可控", "commit": None, "facts": run["facts"], "stages": board.ledger.stages(run["case"])}, "g")
-        self.now.deliver("r1", policy={"total": 1}, stand_in=True)
+        """名额 3、1、再回到 3：同一份清单不会重新登记，账本分不出最后看的是哪一份，写未知，不拿最后登记的那份顶替。选定过就以选稿依据的那一份为准。"""
+        self.assertEqual(self.told()["funnel"]["实际交出"], 3, "只看过一份")
+        for total in (1, 3):
+            self.now.deliver("r1", policy={"total": total}, stand_in=True)
         self.settle()
-        run = told()
-        self.assertEqual((run["funnel"]["列过清单"] > 1, run["funnel"]["实际交出"]), (True, 1), run["funnel"])
-        name, = self.read().runs[0]["case"]["delivery"]["list"]
-        ref = next(iter(self.read().runs[0]["case"]["candidates"][name]["listed"][-1]["images"].values()))
+        run = self.told()
+        self.assertEqual((run["funnel"]["列过清单"], run["funnel"]["实际交出"], run["facts"]["given"]["result"]), (3, None, "none"), run["funnel"])
+        self.assertIn("记为未知", run["facts"]["given"]["actual"])
+        few = self.now.deliver("r1", policy={"total": 1}, stand_in=True)
+        self.assertEqual(self.now.choose("r1", few["delivery"], few["list"][0]["id"], stand_in=True)["status"], "OK")
+        self.settle()
+        run = self.told()
+        self.assertEqual((run["funnel"]["实际交出"], run["facts"]["given"]["result"]), (1, "pass"))
+        self.assertIn("选稿依据的那份清单：列 1 份，交齐 1 份", run["facts"]["given"]["actual"])
+        self.alter(next(iter(few["list"][0]["images"].values())))
+        run = self.told()
+        self.assertEqual((run["funnel"]["实际交出"], run["facts"]["given"]["result"]), (0, "fail"), "图被换过，接收端打不开")
+
+    def told(self):
+        import share
+        run, = self.read().runs
+        return share._run({**run["case"], "no": "R1", "nature": "可控", "commit": None, "facts": run["facts"], "stages": board.ledger.stages(run["case"])}, "g")
+
+    def alter(self, ref):
         (self.home / "originals" / ref).chmod(0o644)
         (self.home / "originals" / ref).write_bytes(b"x")
-        self.assertEqual(told()["funnel"]["实际交出"], 0)
+
+    def test_the_count_is_what_the_receiver_says(self):
+        """每一种坏法都和选稿页的接收核验说的一样。接收端自己都核不了的，写待核，不报交出。"""
+        from studio.receive import Receiver
+        records = self.now.harness.recorded("r1", "rehearsal-delivery")
+        (key, content), = records.items()
+        first = content["list"][0]
+        with self.now.harness.store.read() as db:
+            kept = {(row["kind"], row["key"]): row["ref"] for row in db.execute("SELECT kind, key, ref FROM records WHERE run_id = 'r1'")}
+        source = next(ref for (kind, name), ref in kept.items() if kind == "image" and first["id"] in json.dumps(self.now.harness.recorded("r1", "image")[name]))
+        originals = self.home / "originals"
+        for what, ref, unclear in (("图不在", next(iter(first["images"].values())), False), ("图的来源登记不在", source, True), ("CEA 不在", kept["cea", first["cea"]], True)):
+            with self.subTest(what):
+                text, path = (originals / ref).read_bytes(), originals / ref
+                path.unlink()
+                try:
+                    said = Receiver(self.now.harness, "r1").check(content)["delivered"]
+                except OSError:
+                    said = None
+                run = self.told()
+                self.assertEqual((said, run["funnel"]["实际交出"]), (None if unclear else 2,) * 2)
+                self.assertEqual(run["facts"]["given"]["result"], "none" if unclear else "fail")
+                self.assertNotIn(str(self.home), json.dumps(run["facts"], ensure_ascii=False), "不带本机路径")
+                path.write_bytes(text)
+        self.assertEqual(self.told()["funnel"]["实际交出"], 3)
 
     def test_other_runs_and_other_people_stay_out(self):
         """没有登记的运行不进网页。登记错操作者的读不出来，不给内容。"""

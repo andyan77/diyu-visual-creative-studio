@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import sys
 from pathlib import Path
 
 SUFFIX = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
@@ -59,6 +60,64 @@ class Originals:
         return self.files[ref]
 
 
+class Shelf:
+    """接收核验（studio.receive）要的两样读法，只读这一份账本，不打开 Harness。原件不在的照样报错，不当成没有登记。"""
+
+    def __init__(self, records: list[dict], rows: list[dict], kept: Originals):
+        self.records, self.rows, self.kept = records, rows, kept
+
+    def _fetch(self, ref: str) -> bytes:
+        data = self.kept.raw(ref)
+        if data is None:
+            raise OSError(f"{ref[:12]} {self.kept.lost[ref]}")
+        return data
+
+    def recorded(self, _run: str, kind: str) -> dict:
+        return {row["key"]: json.loads(self._fetch(row["ref"])) for row in self.records if row["kind"] == kind}
+
+    def open_image(self, run_id: str, ref: str) -> dict:
+        known = [*self.recorded(run_id, "image").values(), *(image for row in self.rows for image in (_loads(row["result"]) or {}).get("images", []))]
+        if all(item.get("ref") != ref for item in known):
+            return {"status": "NOT_FOUND"}
+        try:
+            return {"status": "OK", "data": self._fetch(ref)}
+        except OSError:
+            return {"status": "INVALID_INPUT"}
+
+
+def receipts(run_id: str, deliveries: dict[str, dict], shelf: Shelf) -> dict[str, dict]:
+    """每份清单从接收的一侧核一遍。用的就是选稿页那一套，这里不另写一份。核不了的写明原因，不算交出，也不算没有交出。"""
+    found = {}
+    for key, content in deliveries.items():
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+            from studio.receive import Receiver
+            found[key] = Receiver(shelf, run_id).check(content)
+        except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            found[key] = {"listed": len(content["list"]), "unclear": f"接收核验做不了：{error if isinstance(error, OSError) else type(error).__name__}"}
+        finally:
+            sys.path.pop(0)
+    return found
+
+
+def given(told: dict[str, dict], choices: list[dict]) -> dict:
+    """实际交出几份，对的是哪一份清单。count 为空就是未知。
+
+    同一份清单再看一次不会重新登记，所以最后登记的不一定是最后看的。选定过的，以选稿依据的那一份为准；没有选定，几份清单核出来都一样的也说得准；其余分不清。
+    """
+    if not told:
+        return {"key": None, "listed": 0, "count": 0, "why": "还没有清单"}
+    named = {item["content"]["delivery"] for item in choices if item["kind"].endswith("choice") and item["content"] and item["content"].get("chosen")} & told.keys()
+    pool = {key: item for key, item in told.items() if not named or key in named}
+    which = "选稿依据的那份清单" if len(named) == 1 else "唯一的那份清单" if len(told) == 1 else f"看过的 {len(pool)} 份清单，每份都一样"
+    if unclear := [item["unclear"] for item in pool.values() if "unclear" in item]:
+        return {"key": None, "listed": None, "count": None, "why": f"待核，{unclear[0]}"}
+    if len(counts := {(item["listed"], item["delivered"]) for item in pool.values()}) > 1:
+        return {"key": None, "listed": None, "count": None, "why": f"看过 {len(pool)} 份清单，交齐的分别是 {'、'.join(str(item['delivered']) for item in pool.values())} 份。账本没有记最后看的是哪一份，也分不出按哪一份选定，记为未知"}
+    (listed, count), = counts
+    return {"key": list(pool)[-1], "listed": listed, "count": count, "why": f"按{which}：列 {listed} 份，交齐 {count} 份"}
+
+
 def _loads(text):
     return None if text is None else json.loads(text)
 
@@ -94,7 +153,11 @@ def read(home: Path, run_id: str, operator: str) -> dict:
     plan = (held.get("plan") or {}).get("plan") or {}
     candidates = _candidates(held, requests, kept)
     deliveries = {key: content for kind in ("delivery", "rehearsal-delivery") for key, content in held.get(kind, {}).items() if content}
-    last = list(deliveries.items())[-1] if deliveries else None
+    told = receipts(run_id, deliveries, Shelf(records, rows, kept))
+    choices = [{"kind": kind, "key": key, "content": content} for kind in ("choice", "rehearsal-choice", "lock", "rehearsal-lock") for key, content in held.get(kind, {}).items()]
+    settled = given(told, choices)
+    # 分不清是哪一份的，网页照列最后登记的那一份，数目另写未知。
+    last = settled["key"] and (settled["key"], deliveries[settled["key"]]) or (list(deliveries.items())[-1] if deliveries else None)
     for name, item in candidates.items():
         item["listed"], item["left_out"] = [], []
         for key, content in deliveries.items():
@@ -117,7 +180,7 @@ def read(home: Path, run_id: str, operator: str) -> dict:
         "requests": requests, "candidates": candidates, "ceas": {key: _cea(content, refs[("cea", key)], kept) for key, content in held.get("cea", {}).items() if content},
         "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage")},
                               "list": [item["id"] for item in last[1]["list"]], "not_listed": [{"id": item["id"], "reasons": item.get("reasons", [])} for item in last[1]["not_listed"]]},
-        "choices": [{"kind": kind, "key": key, "content": content} for kind in ("choice", "rehearsal-choice", "lock", "rehearsal-lock") for key, content in held.get(kind, {}).items()],
+        "choices": choices, "receipts": told, "given": settled,
         "lost": kept.lost, "files": kept.files}
 
 
@@ -215,25 +278,6 @@ def _phrases(text: str) -> set[str]:
     return {part.strip() for part in re.split(r"[，。；！？\n]", text or "") if len(part.strip()) >= SHORT}
 
 
-def flaws(case: dict, name: str) -> list[str]:
-    """最近一次列进清单的这一版，从接收的一侧逐项打开，有哪些对不上。空的就是真的交得出来。"""
-    scheme = case["candidates"][name]
-    shown = scheme["listed"][-1]
-    cea = case["ceas"].get(shown["cea"])
-    if cea is None:
-        return [f"{name} 的 CEA {shown['cea']} 打不开"]
-    wrong = []
-    if cea["candidate"] != name:
-        wrong.append(f"{name} 配的是 {cea['candidate']} 的 CEA")
-    if _lines(cea["conditions"]) != _lines(scheme["conditions"]) or _lines(cea["conditions"]) != _lines(shown["conditions"]):
-        wrong.append(f"{name} 的成立条件在候选、清单和 CEA 里不一致")
-    if not shown["images"]:
-        wrong.append(f"{name} 没有图")
-    if (shown["images"] or {}) != {image["view"]: image["ref"] for image in cea["images"]}:
-        wrong.append(f"{name} 清单里的图和 CEA 里的图不是同一批")
-    return wrong + [f"{name} 的图 {image['ref'][:12]} 打不开" for image in cea["images"] if image["ref"] in case["lost"] or image["ref"] not in case["files"]]
-
-
 def facts(case: dict) -> dict[str, dict]:
     requests, candidates = case["requests"], case["candidates"]
     known = " ".join([case["commission"]["text"] or "", *(item["text"] for item in case["commission"]["facts"]), *(item["text"] for item in case["commission"]["fixed"])])
@@ -299,9 +343,14 @@ def facts(case: dict) -> dict[str, dict]:
         wrong += [f"{item['id']} 没带 {name} 的：{line}" for line in (*_lines(scheme["proposal"]), *_lines(scheme["key_relations"]), *_lines(scheme["conditions"])) if line not in item["sent"]]
     found["drawn"] = _fact("送拍全文带着同一版的做法、关键关系和成立条件", wrong, count, "出图请求")
 
-    kept = {name: flaws(case, name) for name, scheme in candidates.items() if scheme["listed"]}
-    wrong, count = [line for lines in kept.values() for line in lines], len(kept)
-    found["version"] = _fact("交出的每一版，图、成立条件和 CEA 同版，都能打开", wrong, count, "实交方案")
+    told, last = case["receipts"].values(), case["given"]
+    wrong = [f"{item['candidate']} {reason}" for receipt in told for item in receipt.get("short", ()) for reason in item["reasons"]]
+    wrong += [f"{name} 的成立条件在候选和清单里不一致" for name, scheme in candidates.items() if any(_lines(shown["conditions"]) != _lines(scheme["conditions"]) for shown in scheme["listed"])]
+    found["version"] = _fact("列出的每一版，图、成立条件和 CEA 同版，都能打开", list(dict.fromkeys(wrong)), sum(bool(scheme["listed"]) for scheme in candidates.values()), "列出的方案",
+                             list(dict.fromkeys(receipt["unclear"] for receipt in told if "unclear" in receipt)))
+    found["given"] = {
+        "expect": "实际交出几份，对得上具体哪一份清单，并经接收端同样的核对", "actual": last["why"], "detail": [],
+        "result": "none" if last["count"] is None or not case["receipts"] else "pass" if last["count"] == last["listed"] else "fail"}
 
     roots: dict[str, int] = {}
     for item in requests:

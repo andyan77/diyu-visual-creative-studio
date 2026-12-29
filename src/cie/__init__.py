@@ -25,7 +25,7 @@ from cie.novel import Novel
 from cie.observing import compare, observe
 from cie.planning import brief, holding, inherit, isolated, left, looked, meaning, met, needed, plan, touched, wished
 from cie.recurring import recur, sorted_by_mechanism
-from cie.state import advance, fillable, owing
+from cie.state import advance, allot, fillable, owing
 from cie.tasks import satisfies
 
-__all__ = ["VERSION", "Novel", "advance", "brief", "compare", "deliver", "fillable", "holding", "inherit", "isolated", "left", "looked", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "sorted_by_mechanism", "touched", "usable", "wished"]
+__all__ = ["VERSION", "Novel", "advance", "allot", "brief", "compare", "deliver", "fillable", "holding", "inherit", "isolated", "left", "looked", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "sorted_by_mechanism", "touched", "usable", "wished"]

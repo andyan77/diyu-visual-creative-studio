@@ -42,7 +42,7 @@ class SummaryTest(BoardCase):
         self.now["plan"] = {**self.now["plan"], "node": named, "layers": REAL["layers"], "lines": REAL["lines"]}
         self.now["plan"] |= self.risks
         self.now["plan"]["indicator"] = [{**item, **({"fault": self.faults[item["id"]]} if item["id"] in self.faults else {})} for item in self.now["plan"]["indicator"]]
-        return share.produce(self.now, self.out, consent)
+        return share.produce(self.now, self.out, consent, self.repo)
 
     def test_the_risk_view_travels_with_the_page_not_in_the_summary(self):
         """风险问什么、看哪几项是公开的固定说明，写在页面里；摘要数据里没有它，字段名单不变。"""
@@ -161,6 +161,57 @@ class SummaryTest(BoardCase):
         self.assertEqual(self.produced(self.consent)["action"], "stale", "旧检出后来才重建")
         self.git("checkout", "-q", branch)
         self.commit("newest")
+        self.assertEqual(self.produced(self.consent)["action"], "send")
+
+    def test_the_parent_committed_in_the_same_second_cannot_take_the_page_back(self):
+        """提交时间分不出先后的父子两版：认谁从谁接着提交，不看时间。互不相承又同一秒的，分不清就留着已发布的；确实更晚的可以发。"""
+        self.checked()
+        old, stem = self.git("rev-parse", "HEAD"), self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.clock -= 10
+        same = self.clock + 10
+        self.commit("child")
+        self.git("commit", "-q", "--amend", "--allow-empty", "-m", "child", committed=float(self.git("show", "-s", "--format=%ct", old)))
+        self.clock = same + 10
+        self.sent_now()
+        self.git("checkout", "-q", old)
+        found = self.produced(self.consent)
+        self.assertEqual(found["action"], "stale", found["why"])
+        self.assertIn("之前的", found["why"])
+        self.git("checkout", "-q", "-b", "side", old)
+        self.git("commit", "-q", "--allow-empty", "-m", "side", committed=float(self.git("show", "-s", "--format=%ct", stem)))
+        found = self.produced(self.consent)
+        self.assertEqual(found["action"], "stale", found["why"])
+        self.assertIn("分不清先后", found["why"])
+        self.git("commit", "-q", "--allow-empty", "-m", "later", committed=self.clock + 100)
+        self.assertEqual(self.produced(self.consent)["action"], "send", "互不相承但确实更晚，如合并时压成了一条")
+
+    def test_newer_notes_do_not_make_up_for_a_lost_check(self):
+        """同一版里没过的那次检查不见了，另有一条更晚的记录：最晚的时刻没有变早，也不能把没过盖成待审。放回去就相同，真正新增的照发。"""
+        self.checked()
+        self.checked(a="fail")
+        bad = self.kept / "checks" / f"{int(self.clock)}.json"
+        self.recorded("作者自验", self.git("rev-parse", "HEAD"))
+        self.sent_now()
+        text = bad.read_bytes()
+        bad.unlink()
+        found = self.produced(self.consent)
+        self.assertEqual((found["action"], self.now["views"][-1]["found"]["a"]["state"]), ("stale", "part"))
+        self.assertIn(f"检查 {bad.stem}", found["why"])
+        self.commit("newer code, still without it")
+        self.assertEqual(self.produced(self.consent)["action"], "stale", "换了新提交，丢了的证据还是丢了")
+        bad.write_bytes(text)
+        self.assertEqual(self.produced(self.consent)["action"], "send")
+
+    def test_a_result_written_over_is_a_lost_one(self):
+        """登记的审查结论从没通过改成通过，不当成同一条。另登记一次新的复核才算。"""
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"), result="fail")
+        self.sent_now()
+        was = self.sources
+        self.sources = was.replace('result = "fail"', 'result = "pass"')
+        self.assertEqual(self.produced(self.consent)["action"], "stale")
+        self.sources = was
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
         self.assertEqual(self.produced(self.consent)["action"], "send")
 
     def test_a_past_snapshot_can_be_looked_up(self):

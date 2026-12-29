@@ -154,7 +154,7 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
 
 
 def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Due, ...]:
-    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。按能抵上的最多项数分配，与次序无关。"""
+    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。按能抵上的最多项数分配，缺几份与次序无关。"""
     wanted = state.wanted if wanted is None else wanted
     given = _given(state, wanted)
     return tuple(Due(want.relation, want.effect, want.count, tuple(sorted(given[number])), want.shared) for number, want in enumerate(wanted))
@@ -172,19 +172,52 @@ def gain(state: SearchState, wanted: tuple[Want, ...], more) -> int:
 
 
 def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> list[list]:
-    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数。
-
-    要单独占一份的，一个方案只抵一项。可以兼证的不占份：做到了的方案都能给它作证，已经抵了别的也行。
-    """
+    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数，分法见 allot。more 是假设再有的几份。"""
     # 要用的关系已隔离的，没有方案能抵。
     able = {name: {(key, trait.effect) for key, trait in state.features[name].traits.items() if trait.level == "confirmed"}
             for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"}
     able |= {number: {(item.relation, item.effect)} for number, item in enumerate(more)}
-    slots, given = [want for want in wanted if not want.shared for _ in range(want.count)], {}
+    return allot([(want.count, [name for name, effects in able.items() if (want.relation, want.effect) in effects], bool(want.shared)) for want in wanted])
+
+
+def allot(needs, alike=None) -> list[list]:
+    """每一项约定各由哪几份抵，合起来抵得最多。needs 每项是（要几份，哪几份做得到，准不准许兼证）。结论与次序无关。
+
+    一份方案只有两种用法：单独抵一项要独占的，从此不再抵任何别的；或者给它做到的、准许兼证的各项一起作证。只有一方准许不够，另一方要独占的，这一份就归它一个。
+    同一项要几份的，总是几份不同的方案。alike 给出可以互换的是哪一组，同一项里一组只算一份。
+    """
+    if not alike and not any(shared for *_, shared in needs):
+        return _matching(needs)
+    names = list(dict.fromkeys(name for _, options, _ in needs for name in options))
+    if alike:
+        first = list(dict.fromkeys(alike[name] for name in names))
+        names = sorted(names, key=lambda name: first.index(alike[name]))
+    # 各项已有几份 → 怎样分的。同一组里已经给哪几项作过证，换下一组时清掉。
+    ways, last = {(tuple(0 for _ in needs), frozenset()): ()}, None
+    for name in names:
+        if alike and alike[name] != last:
+            fresh, last = {}, alike[name]
+            for (filled, _), way in ways.items():
+                fresh.setdefault((filled, frozenset()), way)
+            ways = fresh
+        mine = [number for number, (_, options, _) in enumerate(needs) if name in options]
+        together = tuple(number for number in mine if needs[number][2])
+        for (filled, served), way in list(ways.items()):
+            for use in (*((together,) if together else ()), *((number,) for number in mine if not needs[number][2])):
+                if fit := [number for number in use if filled[number] < needs[number][0] and number not in served]:
+                    after = tuple(count + (number in fit) for number, count in enumerate(filled))
+                    ways.setdefault((after, served | {*fit} if alike else served), (*way, (name, fit)))
+    best = max(ways.items(), key=lambda item: sum(item[0][0]))[1]
+    return [[name for name, fit in best if number in fit] for number in range(len(needs))]
+
+
+def _matching(needs) -> list[list]:
+    """各项都要独占时，一份只抵一项，占着的能挪去别处的先挪。"""
+    slots, given = [(number, options) for number, (count, options, _) in enumerate(needs) for _ in range(count)], {}
 
     def place(slot: int, seen: set) -> bool:
-        for name, effects in able.items():
-            if name not in seen and (slots[slot].relation, slots[slot].effect) in effects:
+        for name in slots[slot][1]:
+            if name not in seen:
                 seen.add(name)
                 if name not in given or place(given[name], seen):
                     given[name] = slot
@@ -192,9 +225,7 @@ def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> list[list]:
         return False
     for slot in range(len(slots)):
         place(slot, set())
-    return [
-        [name for name, effects in able.items() if (want.relation, want.effect) in effects][:want.count] if want.shared else
-        [name for name, slot in given.items() if slots[slot] == want] for want in wanted]
+    return [[name for name, slot in given.items() if slots[slot][0] == number] for number in range(len(needs))]
 
 
 def own_work(state: SearchState) -> SearchState:

@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import time
 import tomllib
@@ -181,8 +182,8 @@ def _run(case: dict, group: str) -> dict:
         "funnel": {
             "可选任务": len(case["plan"]["rows"]) + len(case["plan"]["unselected"]), "排上": len(case["plan"]["rows"]), "成方案": len(schemes), "有真图": sum(any(each["pictures"] for each in item["drawn"]) for item in schemes),
             "合格": sum(any(answer.get("verdict") == "qualified" for answer in item["appraisals"]) for item in schemes), "列过清单": sum(bool(item["listed"]) for item in schemes),
-            # 只数最后那份清单，并且从接收的一侧逐项打得开的。看过几份清单、放宽过几次名额，都不算多交。
-            "实际交出": sum(not ledger.flaws(case, name) for name in (case["delivery"] or {"list": ()})["list"])},
+            # 对得上是哪一份清单、并经接收端同样核过的才有数，分不清或核不了的为空。看过几份清单、放宽过几次名额，都不算多交。
+            "实际交出": case["given"]["count"]},
         "cost": {
             "请求": len(requests), "出图": sum(len(item["pictures"]) for item in requests), "token": sum((item["metered"] or {}).get("total_tokens") or 0 for item in requests),
             "分钟": round(max((item["end"] or 0 for item in requests), default=0) / 60, 1)},
@@ -199,6 +200,8 @@ def gain(before: dict, after: dict) -> dict:
         return {**told, "verdict": "不可比", "why": "委托或用量上限不同"}
     if before["shown"] != after["shown"]:
         return {**told, "verdict": "不可比", "why": "清单的展示名额或方向不同，交出几份本来就会不同"}
+    if None in (before["funnel"]["实际交出"], after["funnel"]["实际交出"]):
+        return {**told, "verdict": "不可比", "why": "其中一次实际交出几份还说不准"}
     more = {name: after["funnel"][name] - before["funnel"][name] for name in before["funnel"]}
     if more["实际交出"] > 0:
         return {**told, "verdict": "实际交出多了", "why": f"多 {more['实际交出']} 份，都核过打得开。是不是实质不同没有核，不算有效选择增加。单次运行，不能推断稳定改善"}
@@ -258,10 +261,10 @@ def framed(name: str, plan: dict) -> str:
 
 
 class Outlet:
-    """发布台账，放在证据目录旁边。一个固定入口，一次一版，回读核对过才算发出。"""
+    """发布台账，放在证据目录旁边。一个固定入口，一次一版，回读核对过才算发出。root 是认提交先后用的仓库。"""
 
-    def __init__(self, folder: Path):
-        self.folder, self.path = folder, folder / "outlet.json"
+    def __init__(self, folder: Path, root: Path = HERE.parents[1]):
+        self.folder, self.root, self.path = folder, root, folder / "outlet.json"
         self.held = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {"url": None, "sent": [], "snapshots": []}
 
     def save(self) -> None:
@@ -273,21 +276,36 @@ class Outlet:
     def confirmed(self) -> dict | None:
         return next((item for item in reversed(self.held["sent"]) if item["state"] == "confirmed"), None)
 
-    def keep(self, summary: dict, committed: float) -> None:
-        """每个快照留一行，本机才能按摘要上的编号查回当时的状态。committed 是这一版提交的时间，只留在本机，用来分先后。"""
-        self.held["snapshots"] = [item for item in self.held["snapshots"] if item["id"] != summary["snapshot"] or "committed" in item]
+    def keep(self, summary: dict, committed: float, commit: str, evidence: list[str]) -> None:
+        """每个快照留一行，本机才能按摘要上的编号查回当时的状态。提交、它的时间和用到的每一条证据只留在本机，用来分先后。"""
+        self.held["snapshots"] = [item for item in self.held["snapshots"] if item["id"] != summary["snapshot"] or "evidence" in item]
         if all(item["id"] != summary["snapshot"] for item in self.held["snapshots"]):
             self.held["snapshots"].append({
-                **brief(summary), "at": summary["made"], "label": summary["views"][-1]["label"], "committed": committed, "evidence_at": summary["evidence_at"]})
+                **brief(summary), "at": summary["made"], "label": summary["views"][-1]["label"], "committed": committed, "evidence_at": summary["evidence_at"], "commit": commit, "evidence": evidence})
             self.save()
 
     def behind(self, name: str, done: str) -> str | None:
-        """name 这个快照比 done 旧在哪里。先比代码是哪时提交的，再比证据最晚到哪时。什么时候重建的不算数：旧检出重建得再晚也是旧的。"""
+        """name 这个快照为什么不能盖掉 done。代码须是同一版或它的后代，它用过的证据须一条不少。什么时候重建的不算数。
+
+        提交的时间只在两版互不相承时才看，同一秒或更早的分不清先后，留着已发布的。以前登记的快照没有记证据，只能比最晚的一条。
+        """
         kept = {item["id"]: item for item in self.held["snapshots"] if "committed" in item}
         if name not in kept or done not in kept:
             return None
         mine, theirs = kept[name], kept[done]
-        return "代码比已发布的那一版早" if mine["committed"] < theirs["committed"] else "证据比已发布的那一版少，最晚的一条更早" if mine["evidence_at"] < theirs["evidence_at"] else None
+        if "evidence" not in theirs or "evidence" not in mine:
+            return "代码比已发布的那一版早" if mine["committed"] < theirs["committed"] else "证据比已发布的那一版少，最晚的一条更早" if mine["evidence_at"] < theirs["evidence_at"] else None
+        if mine["commit"] != theirs["commit"] and not self._follows(theirs["commit"], mine["commit"]):
+            if self._follows(mine["commit"], theirs["commit"]):
+                return "代码是已发布的那一版之前的"
+            if mine["committed"] <= theirs["committed"]:
+                return "代码和已发布的那一版互不相承，分不清先后"
+        lost = [item for item in theirs["evidence"] if item not in mine["evidence"]]
+        return f"已发布的那一版用过的证据少了 {len(lost)} 条（{'、'.join(lost[:3])}）" if lost else None
+
+    def _follows(self, early: str, late: str) -> bool:
+        """late 是不是从 early 接着提交出来的。这个仓库里查不到的不算。"""
+        return subprocess.run(["git", "merge-base", "--is-ancestor", early, late], cwd=self.root, capture_output=True).returncode == 0
 
     def decide(self, summary: dict, consent: dict | None) -> tuple[str, str]:
         """这一版现在能不能发。返回（做法，原因）。"""
@@ -336,9 +354,16 @@ def brief(summary: dict) -> dict:
     return {"id": summary["snapshot"], "states": {key: [result["state"], result["review"]] for key, result in now.items()}, "asks": [item["id"] for item in summary["asks"]]}
 
 
-def produce(content: dict, folder: Path, consent: dict | None = None) -> dict:
+def held(content: dict) -> list[str]:
+    """这一版用到的每一条证据叫什么，只留在本机。同一条记录改了结论，算另一条：不能悄悄把没通过的改成通过。标题和引文改字不算。"""
+    return [
+        *(f"检查 {item['id']}" for item in content["checks"]), *(f"运行 {item['run']}@{item['opened']:.0f}" for item in content["cases"]),
+        *(f"{item['kind']} {Path(item['path']).parent.name}/{Path(item['path']).name}@{(item.get('commit') or '')[:7]}@{item['at']:.0f}={item['result'] or 'none'}" for item in content["records"])]
+
+
+def produce(content: dict, folder: Path, consent: dict | None = None, root: Path = HERE.parents[1]) -> dict:
     """写出待发页和本机预览，返回给本机工作台看的同步情况。查不过就撤下待发页。"""
-    outlet = Outlet(folder)
+    outlet = Outlet(folder, root)
     ready, look = folder / "待发.html", folder / "预览.html"
     try:
         summary = summarize(content)
@@ -349,7 +374,7 @@ def produce(content: dict, folder: Path, consent: dict | None = None) -> dict:
         for path in (ready, look):
             path.unlink(missing_ok=True)
         return {"action": "refused", "why": f"没有出摘要页：{error}", "sent": outlet.held["sent"][-5:], "snapshots": outlet.held["snapshots"]}
-    outlet.keep(summary, content["committed"])
+    outlet.keep(summary, content["committed"], content["views"][-1]["commit"], held(content))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     ready.write_text(text, encoding="utf-8")

@@ -22,6 +22,8 @@ WHOLE = "proposal 写成一整段文字，要分点就在文字里换行，不�
 ISSUE = "issue"
 # 专家专属的展示规范单独成段，构思、预览、重出和对照图都原样带着。
 DISPLAY = "display"
+# 规范点名的那张全身图，取景以规范为准的一句单独成段，写在各处说法之后。
+FRAME = "frame"
 
 
 def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
@@ -40,6 +42,16 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
 def norm(matrix: Matrix) -> dict[str, list[str]]:
     """展示规范全文。没有规范的专家什么都不多带，只要文字、不出图的也不带。"""
     return {DISPLAY: ["展示规范，选稿图必须逐条遵守，与别处说法不一致的以它为准：", *matrix.display.text]} if matrix.display and matrix.views else {}
+
+
+def framed(matrix: Matrix, view: View) -> dict[str, list[str]]:
+    """规范点名必须整个人入画的那张图（display.full），写明别处说法与它矛盾时听谁的。
+
+    只看矩阵里的这一栏，不认字句：方案、视图和要改的地方不论怎样说，矛盾都在发出之前定下来。另出的局部图不带这一句。
+    """
+    if not matrix.display or view.id != matrix.display.full:
+        return {}
+    return {FRAME: [f"这一张受展示规范约束：上面各处的话里，要求只取一段、裁掉或不拍哪里的，这一张都不照做，仍然{experts.WHOLE}。其余要求照旧。"]}
 
 
 def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
@@ -103,7 +115,8 @@ def picture(
             "按上面的方案出 1 张选稿预览图，画面以外的内容不要写进图里。", f"这一张的视图：{view.text}",
             *(f"画面里必须看得清：{spot}" for spot in spots)],
         **norm(matrix),
-        **({ISSUE: [f"上一张图有问题：{issue}", change]} if issue else {}),
+        # 重出的，同样的意思已经写在要改正的问题最后一句。
+        **({ISSUE: [f"上一张图有问题：{issue}", change]} if issue else framed(matrix, view)),
         "returns": ["返回一个 JSON 列表，共 1 项，写明 caption（一句话说明画面里实际画出了什么）。"],
     }
 
@@ -111,10 +124,10 @@ def picture(
 def contrast(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: View, change: str) -> dict[str, list[str]]:
     """一张对照图的待发内容：照这一版现在的图，只改一处。不说为什么要改，也不带别的方案。"""
     wanted = picture(spec, matrix, item, view, None)
-    returns = wanted.pop("returns")
+    returns, last = wanted.pop("returns"), {FRAME: wanted.pop(FRAME)} if FRAME in wanted else {}
     return {**wanted, "contrast": [
         f"随附第 {len(spec.images) + 1} 张图：这一版现在的{view.label or view.id}图，照它改画",
-        f"只改这一处，其余与现在的图完全相同：{change}", *(["现在的图与展示规范不一致的地方，以规范为准。"] if matrix.display else [])], "returns": returns}
+        f"只改这一处，其余与现在的图完全相同：{change}", *(["现在的图与展示规范不一致的地方，以规范为准。"] if matrix.display else [])], **last, "returns": returns}
 
 
 def express(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> tuple[Segment, ...]:

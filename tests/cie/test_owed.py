@@ -1,4 +1,7 @@
-"""还缺几份只有一种数法：各要单独一份的，一份方案不同时抵两份；委托准许兼证的，同一份可以一起作证。怎样补看哪一种补法真能多交一份。"""
+"""还缺几份只有一种数法：要独占的那一份，不再抵任何别的；都准许兼证的，同一份可以一起作证。怎样补看哪一种补法真能多交一份。
+
+对照的数法按委托的约定独立列出，不照实现写。
+"""
 
 import itertools
 import unittest
@@ -28,14 +31,14 @@ def most(state, wanted):
 
 
 def listed(state, wanted):
-    """独立列出：每个空位填哪一份或空着，逐种试。同一类的两个空位不能是同一份；各要单独一份的，彼此也不能是同一份。"""
+    """独立列出：每个空位填哪一份或空着，逐种试。同一类的两个空位不能是同一份。同一份抵两项，要两项都准许兼证，有一方要独占就不行。"""
     slots = [(number, want) for number, want in enumerate(wanted) for _ in range(want.count)]
     works = {name: {key: trait.effect for key, trait in state.features[name].traits.items()} for name, verdict in state.verdicts.items() if verdict.verdict == "qualified"}
 
     def right(way):
         filled = [(slot, name) for slot, name in zip(slots, way) if name]
         return all(works[name].get(want.relation) == want.effect for (_, want), name in filled) and not any(
-            one[1] == two[1] and (one[0][0] == two[0][0] or not (one[0][1].shared or two[0][1].shared)) for one, two in itertools.combinations(filled, 2))
+            one[1] == two[1] and (one[0][0] == two[0][0] or not (one[0][1].shared and two[0][1].shared)) for one, two in itertools.combinations(filled, 2))
     return max(sum(map(bool, way)) for way in itertools.product((None, *works), repeat=len(slots)) if right(way))
 
 
@@ -77,8 +80,8 @@ class OwedTest(unittest.TestCase):
                         self.assertEqual((want.relation, want.effect) in fresh, gain)
 
     def test_one_scheme_may_prove_both_when_the_commission_allows(self):
-        """只改一处：两项都写明可以兼证。甲两样都行，就交齐了；只有一项写明的，也够。换次序不变，两处入口说的一样。"""
-        for marks, short in (((True, True), 0), ((True, None), 0), ((None, True), 0), ((None, None), 1), ((False, False), 1)):
+        """只改一处：两项都写明可以兼证，甲两样都行，就交齐了。有一项要独占，甲归了它就不能再抵另一项。换次序不变，两处入口说的一样。"""
+        for marks, short in (((True, True), 0), ((True, None), 1), ((None, True), 1), ((True, False), 1), ((False, True), 1), ((None, None), 1), ((False, False), 1)):
             for order in (1, -1):
                 wanted = [{**item, "shared": mark} for item, mark in zip(BOTH, marks)][::order]
                 with self.subTest(marks=marks, order=order):
@@ -103,6 +106,23 @@ class OwedTest(unittest.TestCase):
                     self.assertEqual(sum(counts) - sum(item.short for item in owing(state, asked)), listed(state, asked))
                     fresh = {(want.relation, want.effect) for want in counting.fillable(state, asked)}
                     self.assertEqual(fresh, {(want.relation, want.effect) for want in asked if listed(self.plus(state, want), asked) > listed(state, asked)})
+
+    def test_one_that_must_stand_alone_takes_its_scheme_away(self):
+        """三份：家里安静、街上走动、棚里安静，四项都要有。只把街上或走动改成独占，唯一做到两样的那一份只能算一次，缺一份。让棚里那份也走动，就能重新分开，不缺。"""
+        works = {"甲": ("home", "calm"), "乙": ("street", "active"), "丙": ("studio", "calm")}
+        keys = (("scene", "home"), ("scene", "street"), ("cast", "calm"), ("cast", "active"))
+        for alone, spare, short in (((), False, 0), ((1,), False, 1), ((3,), False, 1), ((0,), False, 0), ((0, 1, 2, 3), False, 1), ((1,), True, 0), ((3,), True, 0)):
+            made = {**works, **({"丙": ("studio", "active")} if spare else {})}
+            state = SearchState({}, {}, {}, features={
+                name: Feature(name, name, "full", {"scene": Trait(where, "confirmed"), "cast": Trait(mood, "confirmed")}, "主责", True, "看过") for name, (where, mood) in made.items()},
+                verdicts={name: Verdict(name, "qualified", "主责", True, "看过", "p") for name in made})
+            wants = [Want(*key, shared=number not in alone) for number, key in enumerate(keys)]
+            for order in itertools.permutations(wants):
+                with self.subTest(alone=alone, spare=spare, order=order):
+                    due = owing(state, order)
+                    self.assertEqual((sum(item.short for item in due), 4 - listed(state, order)), (short, short))
+                    for one, two in itertools.combinations(due, 2):
+                        self.assertTrue(one.shared and two.shared or not {*one.candidates} & {*two.candidates}, "独占的那一份没有再抵别的")
 
     def test_uses_seen_on_their_own_are_shared_and_never_guessed(self):
         """四份合格方案，另一项依次是 a b c d。甲用途和乙用途各看各的：一份两样都确证，就同时给两样作证。四项约定的 24 种次序，结论都一样，并与逐种列出的相同。"""

@@ -24,7 +24,8 @@ class Norm:
 # 必有的那张图要写明这一句。规范只管头到脚完整，不管从哪个角度拍。背景要求在规范正文里，不靠它认。
 WHOLE = "头顶到鞋底完整入画"
 # 同一张图又说只取一段、裁掉或不拍哪里，照着拍必有一条做不到。只认说取景的话：衣服裁到哪里、裤脚盖住哪里是穿法，不算。
-# 这里只求早一点拦下明显的，认不全。换了说法认不出的，由 prepare 里没有参与起草的一方另看一遍，出了图还要核头顶和双脚在不在画面里。
+# 这里只求早一点拦下明显的，好让人改矩阵，认不全，也不必认全，不要为了漏认的说法往里加词：
+# 真正定下听谁的，是每次出图都写明的那一句（express.framed），它只看 display.full，与字句无关。出了图还要核头顶和双脚在不在画面里。
 PART = "(?:头|脸|面部|上身|上半身|下身|下半身|躯干|胸|腰|臀|大腿|小腿|腿|膝|脚|足|鞋)"
 SHOT = "(?:镜头|取景|构图|景别|入画|拍)"
 CUTS = tuple(re.compile(text) for text in (
@@ -41,8 +42,8 @@ CUTS = tuple(re.compile(text) for text in (
 KEEPS = re.compile(
     "全身|(?:从)?头(?:顶)?(?:拍|画)?到(?:鞋底|脚底|脚|鞋)"
     "|都?(?:不|别|勿|未|没有|避免|禁止|不得|不能|不可|不要|不许)[^，。；]{0,4}(?:裁|截|切|出画|在画外|半身|特写|近景|只|仅)")
-# 说的是另一张图，不归这一张管。
-OTHER = re.compile("另(?:外)?(?:一张|拍|加|附|配)")
+# 说另一张图、另加什么的，只去掉说它的那一段，同一句里说这一张的照核。
+OTHER = re.compile("(?:[^，。；]{0,6}(?:特写|近景))?另(?:外)?(?:一张|拍|加|附|配)[^，。；]*")
 SPLIT = re.compile(r"[，,、。；;！!\n]|但是|但|却|不过|然而|可是")
 NORMS = {
     "搭配专家": Norm(
@@ -80,7 +81,7 @@ def assigned(matrix: Matrix, expert: str) -> Matrix:
 
 def cropped(text: str) -> tuple[str, ...]:
     """整个人都要入画的那张图里，又说只取一段或裁掉哪里的几句。与先写哪一句无关。"""
-    return tuple(clause for clause in SPLIT.split(text) if not OTHER.search(clause) and any(cut.search(KEEPS.sub("", clause)) for cut in CUTS))
+    return tuple(clause for clause in SPLIT.split(text) if any(cut.search(KEEPS.sub("", OTHER.sub("", clause))) for cut in CUTS))
 
 
 def check(matrix: Matrix) -> None:
