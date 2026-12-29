@@ -377,6 +377,22 @@ class BrowserTest(SummaryTest):
         self.assertIn("现在没有实测不符", after)
         self.assertIn("这些是历史记录，不是现在的故障", after)
 
+    def test_the_four_sides_from_the_first_page_to_one_indicator(self):
+        """首页看得到五个各自的分母和十三个环节的表；点环节、点指标，四个维度各写各的理由。"""
+        self.reached = {"src/a.py", "src/b.py"}
+        self.checked(b="fail")
+        self.produced()
+        told = self.see("""const tops=[...document.querySelectorAll('.tops b')].map(x=>x.innerText.replace(/\\s/g,'')),row=[...document.querySelectorAll('.faces tbody tr')][0].innerText;
+            Q('.faces a').click();await wait();const node=T();Q('.faces a').click();await wait();return [tops,row,node,[...document.querySelectorAll('.fours>div')].map(x=>x.innerText)]""")
+        self.assertEqual(told[0], ["2/5", "2/5", "0/4", "0/1", "0/5"])
+        self.assertIn("待验证", told[1])
+        self.assertIn("四个维度", told[2])
+        self.assertEqual(len(told[3]), 5)
+        self.assertIn("从正常入口走得到", told[3][0])
+        self.assertIn("自动用例 1/1 通过", told[3][1])
+        self.assertIn("下一步：送审", told[3][2])
+        self.assertIn("只管工程", told[3][3])
+
     def test_history_goes_back_and_returns(self):
         self.checked()
         self.checked(a="fail")

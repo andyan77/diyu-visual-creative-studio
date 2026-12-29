@@ -255,9 +255,11 @@ def page(summary: dict, base: dict | None, plan: dict) -> str:
 
 
 def framed(name: str, plan: dict) -> str:
-    """网页模板，嵌进两份网页共用的风险视图。风险问什么、看哪几项是公开的固定说明，随模板走，不进摘要，字段名单不变。"""
+    """网页模板，嵌进两份网页共用的风险视图和四个维度的判法。风险问什么、哪几项已定后置是公开的固定说明，随模板走，不进摘要，字段名单不变。"""
     views = json.dumps([plan.get("risk", []), plan.get("path", [])], ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    return (HERE / name).read_text(encoding="utf-8").replace("/*RISKS*/", f"const VIEWS={views};\n" + (HERE / "risks.js").read_text(encoding="utf-8"))
+    later = json.dumps({item["id"]: item["later"] for item in plan.get("indicator", []) if item.get("later")}, ensure_ascii=False).replace("<", "\\u003c")
+    shared = "\n".join((HERE / part).read_text(encoding="utf-8") for part in ("risks.js", "facets.js"))
+    return (HERE / name).read_text(encoding="utf-8").replace("/*RISKS*/", f"const VIEWS={views},LATER={later};\n{shared}")
 
 
 class Outlet:

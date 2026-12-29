@@ -43,7 +43,7 @@ class BoardCase(unittest.TestCase):
         for name, text in {"src/a.py": "a = 1\n", "src/b.py": "b = 1\n", "tests/g/test_a.py": "", "tests/g/test_b.py": "", "tools/x.py": ""}.items():
             self.put(name, text)
         self.git("init", "-q")
-        self.sources = ""
+        self.sources, self.reached = "", None
         self.commit("first")
 
     def put(self, name, text):
@@ -69,19 +69,19 @@ class BoardCase(unittest.TestCase):
             "schema": "check/1", "at": self.clock, "commit": self.git("rev-parse", "HEAD"), "changed": [], "steps": [], "files": board.working_files(self.repo),
             "tests": {name: [result, "" if result == "pass" else "预期 1，实际 2"] for name, result in given.items() if result}}), encoding="utf-8")
 
-    def recorded(self, kind, commit, covers=(), result="pass", quote="审过了", text="审过了，没有阻断", at=None):
+    def recorded(self, kind, commit, covers=(), result="pass", quote="审过了", text="审过了，没有阻断", at=None, hits=()):
         self.clock += 10
         path = self.kept / f"note-{int(self.clock)}.md"
         path.write_text(text, encoding="utf-8")
         self.sources += (f'[[record]]\nkind = "{kind}"\ntitle = "{kind}"\npath = "{path}"\ncommit = "{commit}"\nresult = "{result}"\nquote = "{quote}"\n'
-                         f'covers = {json.dumps(list(covers))}\nat = {at or self.clock}\n')
+                         f'covers = {json.dumps(list(covers))}\nhits = {json.dumps(list(hits))}\nat = {at or self.clock}\n')
 
     def content(self):
         (self.kept / "sources.toml").write_text(self.sources, encoding="utf-8")
         self.evidence = board.Evidence(self.kept, self.repo)
         self.clock += 1
         return board.build(self.evidence, PLAN, {
-            "commit": self.git("rev-parse", "HEAD"), "committed": float(self.git("show", "-s", "--format=%ct", "HEAD")), "changed": False, "at": max(self.clock, time.time()), "files": board.working_files(self.repo), "known": board.symbols(self.repo)})
+            "commit": self.git("rev-parse", "HEAD"), "committed": float(self.git("show", "-s", "--format=%ct", "HEAD")), "changed": False, "at": max(self.clock, time.time()), "files": board.working_files(self.repo), "known": board.symbols(self.repo), "reached": self.reached})
 
     def states(self):
         self.now = self.content()

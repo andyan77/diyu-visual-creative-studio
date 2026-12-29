@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import fnmatch
 import hashlib
 import html
@@ -40,6 +41,8 @@ ORDER = ("fail", "part", "none", "work", "void", "pass", "na")
 INDEPENDENT = {"独立审查", "明确免审"}
 # 专业效果只认这几种依据。可控用例和演练只说明处理得对，照列，不能让效果变绿。
 WORTH = {"真实", "独立评价", "用户决定"}
+# 代码在不在、接没接上。只供“工程实现”那一栏，不参与最终验收。
+LANDED = "代码"
 
 
 class Unreadable(Exception):
@@ -141,8 +144,8 @@ def _stamp(value) -> float:
     return value.timestamp() if hasattr(value, "timestamp") else float(value)
 
 
-def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[dict], runs: list[dict], active: set, known: set[str]) -> dict:
-    """一项指标在 files 这个版本上的状态，只看给出的这些证据。"""
+def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[dict], runs: list[dict], active: set, known: set[str], reached: set[str] | None = None, seen: dict | None = None) -> dict:
+    """一项指标在 files 这个版本上的状态，只看给出的这些证据。reached 是正常入口走得到的源文件，不给就不核接没接上，seen 写明核的是哪一版、什么时候。"""
     if item.get("na"):
         return {"state": "na", "why": item["na"], "proof": []}
     if item.get("build"):
@@ -150,6 +153,8 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
         if path not in files or symbol and symbol not in known:
             return {"state": "void", "why": f"还没有 {item['build']}", "proof": []}
     now, proof = concerning(files, item.get("code", [])), []
+    if item.get("code") and reached is not None:
+        proof.append({**_landed(item, now, reached), **(seen or {})})
     for wanted in item.get("tests", []):
         names = sorted({name for check in checks for name in check["tests"] if fnmatch.fnmatchcase(name, wanted)} or {wanted})
         for name in names:
@@ -190,9 +195,17 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
             # 同一个题目重新核过的，以最近一次为准，早先的照列。
             **({"past": True} if any(other["title"] == record["title"] and other["at"] > record["at"] for other in told) else {})})
     if item.get("layer") == "value":
-        proof = [{**entry, "result": "none", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in WORTH and entry["result"] == "pass" else entry for entry in proof]
+        proof = [{**entry, "result": "handled", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in {*WORTH, LANDED} and entry["result"] == "pass" else entry for entry in proof]
     review = _review(item, now, records)
     return {**_weigh(item, proof, review, active), "proof": proof, "review": review}
+
+
+def _landed(item: dict, now: dict, reached: set[str]) -> dict:
+    """这项能力的代码在不在、从正常入口走不走得到。只说明接上了，不说明做得对，最终验收不看它。"""
+    gone = [wanted for wanted in item["code"] if not concerning(now, [wanted])]
+    loose = sorted(name for name in now if name.startswith("src/") and name.endswith(".py") and name not in reached)
+    why = f"还没有 {'、'.join(gone[:3])}" if gone else f"正常入口走不到 {'、'.join(loose[:3])}" if loose else f"{len(now)} 个文件都在，从正常入口走得到"
+    return {"what": "代码落盘并接上正常入口", "kind": LANDED, "result": "none" if gone or loose else "pass", "why": why}
 
 
 def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
@@ -217,22 +230,41 @@ def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
 
 
 def _review(item: dict, now: dict, records: list[dict]) -> dict:
-    """这项指标依赖的代码，有没有哪次独立审查通过或明确免审时就是现在这样。"""
+    """这项指标依赖的代码，有没有哪次独立审查通过或明确免审时就是现在这样。
+
+    没有的话写明是哪一种：open 正在审，fail 点了这一项的名还没有改，redo 点过名、之后改了代码，unsure 那次没有通过但没有点这一项的名，
+    unformed 审过却没有形成结论，lapsed 审过之后代码改了，none 从来没有审过。只有 pass 和 waived 算数。
+    """
     if not item.get("code"):
         return {"result": "na", "why": "不涉及代码"}
-    held = [record for record in records if record["kind"] in INDEPENDENT and record.get("commit") and concerning(record["files"], item["code"]) == now]
+    ruled = [{**record, "same": concerning(record["files"], item["code"]) == now} for record in records if record["kind"] in INDEPENDENT and record.get("commit")]
+    held = [record for record in ruled if record["same"]]
+
+    def told(result: str, why: str, record: dict) -> dict:
+        return {"result": result, "why": why, "version": record["commit"], "source": record["path"], "at": record["at"], "quote": record["quote"]}
+
     for kind, word in (("独立审查", "pass"), ("明确免审", "waived")):
         for record in reversed(held):
             if record["kind"] == kind and record["result"] == word:
-                return {"result": word, "why": f"{kind}：{record['title']}", "version": record["commit"], "source": record["path"], "at": record["at"], "quote": record["quote"]}
-    failed = next((record for record in reversed(held) if record["kind"] == "独立审查" and record["result"] == "fail"), None)
-    if failed:
-        return {"result": "fail", "why": f"独立审查未通过：{failed['title']}", "version": failed["commit"], "source": failed["path"], "at": failed["at"], "quote": failed["quote"]}
+                return told(word, f"{kind}：{record['title']}", record)
+    asked = [record for record in ruled if record["kind"] == "独立审查"]
+    if asked and asked[-1]["same"] and asked[-1]["result"] == "open":
+        return told("open", f"已经送审，等结论：{asked[-1]['title']}", asked[-1])
+    named = next((record for record in reversed(asked) if record["result"] == "fail" and item["id"] in record.get("hits", ())), None)
+    if named:
+        return told("fail", f"独立审查未通过，点了这一项：{named['title']}", named) if named["same"] else told("redo", f"上次独立审查点过这一项，之后改了代码，还没有复核：{named['title']}", named)
+    if last := next((record for record in reversed(asked) if record["same"]), None):
+        if last["result"] == "fail":
+            # 一次审查没有通过，不等于它看过的每一项都有问题。没有点名的如实写待核。
+            return told("unsure", f"那次独立审查没有通过，没有点这一项的名，有没有受影响待核：{last['title']}", last)
+        return told("unformed", f"审过，没有形成有效结论：{last['title']}", last)
+    if passed := next((record for record in reversed(asked) if record["result"] == "pass" and concerning(record["files"], item["code"])), None):
+        return told("lapsed", f"审过，之后代码改了，原来的结论不再算数：{passed['title']}", passed)
     return {"result": "none", "why": "现在的代码还没有经过独立审查，也没有免审决定"}
 
 
 def _weigh(item: dict, proof: list[dict], review: dict, active: set) -> dict:
-    live = [entry for entry in proof if not entry.get("past") and entry["result"] in ("pass", "fail", "stale", "none") and (entry["kind"] not in ("作者自验", "审核线程", "用户决定") or item.get("layer") == "value" and entry["kind"] == "用户决定")]
+    live = [entry for entry in proof if not entry.get("past") and entry["result"] in ("pass", "fail", "stale", "none", "handled") and entry["kind"] != LANDED and (entry["kind"] not in ("作者自验", "审核线程", "用户决定") or item.get("layer") == "value" and entry["kind"] == "用户决定")]
     if bad := [entry for entry in live if entry["result"] == "fail"]:
         open_ = [entry for entry in bad if not entry.get("moved")]
         return {"state": "fail", "why": f"{len(open_)} 条实测不符" + (f"，另有 {len(bad) - len(open_)} 条改过代码还没有复验" if len(open_) < len(bad) else "") if open_ else f"代码已改，{len(bad)} 条还没有复验"}
@@ -267,14 +299,14 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
         checks = [check for check in evidence.checks if check["at"] <= stop["upto"]]
         records = [record for record in evidence.records if record["at"] <= stop["upto"]]
         runs = [run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]]
-        found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"]) for item in plan["indicator"]}
+        found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"], head.get("reached"), {"version": stop["commit"], "at": stop["at"]}) for item in plan["indicator"]}
         for key, result in found.items():
             trail = past.setdefault(key, [])
             if not trail or trail[-1]["state"] != result["state"]:
                 trail.append({"state": result["state"], "why": result["why"], "at": stop["at"], "version": stop["label"], "was": trail[-1]["state"] if trail else None})
         views.append({
             "id": stop["id"], "label": stop["label"], "at": stop["at"], "commit": stop["commit"],
-            "found": found if stop is now else {key: {"state": result["state"], "why": result["why"], "review": {"result": result.get("review", {}).get("result", "na")}} for key, result in found.items()}})
+            "found": found if stop is now else {key: {"state": result["state"], "why": result["why"], "review": {"result": result.get("review", {}).get("result", "na")}, "rows": _brief(result["proof"])} for key, result in found.items()}})
     return {
         "made": head["at"], "committed": head["committed"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
         "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "tracks": evidence.sources.get("track", []),
@@ -283,6 +315,37 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
         "checks": [{
             "id": check["id"], "at": check["at"], "commit": check["commit"], "changed": check["changed"], "steps": check["steps"], "tests": len(check["tests"]),
             "bad": sum(result in ("fail", "error") for result, _ in check["tests"].values())} for check in evidence.checks]}
+
+
+def _brief(proof: list[dict]) -> list[dict]:
+    """历史版本只留每种依据各有几条、是什么结果，够重算四个维度，不带明细。"""
+    counted: dict = {}
+    for entry in proof:
+        if not entry.get("past"):
+            counted.setdefault(entry["kind"], {}).setdefault(entry["result"], 0)
+            counted[entry["kind"]][entry["result"]] += 1
+    return [{"kind": kind, "count": count} for kind, count in counted.items()]
+
+
+def reach(root: Path, entry: str = "studio.__main__") -> set[str]:
+    """从正常入口顺着 import 走得到的源文件。函数里面才 import 的也算。"""
+    names = {".".join(path.relative_to(root / "src").with_suffix("").parts).removesuffix(".__init__"): path for path in (root / "src").rglob("*.py")}
+    seen, left = set(), [entry]
+    while left:
+        name = left.pop()
+        if name in seen or name not in names:
+            continue
+        seen.add(name)
+        left.append(name.rpartition(".")[0])
+        inside = name if names[name].name == "__init__.py" else name.rpartition(".")[0]
+        for node in ast.walk(ast.parse(names[name].read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                left += [each.name for each in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                above = inside.split(".")[:len(inside.split(".")) - node.level + 1] if node.level else []
+                home = ".".join([*above, *([node.module] if node.module else [])])
+                left += [home, *(f"{home}.{each.name}" for each in node.names)]
+    return {names[name].relative_to(root).as_posix() for name in seen}
 
 
 def symbols(root: Path) -> set[str]:
@@ -342,7 +405,7 @@ def main(words=None) -> int:
     evidence = Evidence(folder)
     head = {
         "commit": git(ROOT, "rev-parse", "HEAD").strip(), "committed": float(git(ROOT, "show", "-s", "--format=%ct", "HEAD")), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
-        "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT)}
+        "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT), "reached": reach(ROOT)}
     content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
     # 摘要页出不出得来，都不影响本机这一页。
     content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"), ROOT)
