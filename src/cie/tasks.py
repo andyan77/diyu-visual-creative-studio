@@ -242,6 +242,15 @@ def aims(task: TaskSpec, want: Want | Aim) -> bool:
     return any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)
 
 
+def toward(task: TaskSpec, want: Want | Aim) -> TaskSpec:
+    """补哪一类，任务就只冲着哪一类去。一个操作写明能做出几类的，正文里要写明这次是哪一类，编号也分开；只有一类的不变。"""
+    mine = tuple(dict.fromkeys(aim for aim in task.fills if (aim.relation, aim.effect) == (want.relation, want.effect)))
+    if {*task.fills} == {*mine}:
+        return task
+    task = replace(task, fills=mine)
+    return replace(task, id=number(task, parted=True))
+
+
 def satisfies(task: TaskSpec, item) -> bool:
     """这项任务能否算作 item 要求的那一项：必保任务、获准补的缺项，或指定续做的任务。"""
     if isinstance(item, Aim):

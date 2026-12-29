@@ -478,10 +478,13 @@ class CheckedTest(PackingCase):
         self.assertIn("照这样至少要 2 份，这次计划最多做到 1 份，全部做完也交不齐", str(self.adapt()["notices"]))
 
     def test_what_changes_between_schemes_is_carried_and_checked(self):
-        """几份之间要变的写进 between，原样进生效委托，不变成某几类必交的作用。写错关系、分不出两类的退回。"""
-        def comparing(*keys, effects=None):
+        """几份之间要变的写进 between，原样进生效委托，不变成某几类必交的作用。写错关系、分不出两类、没有操作能把它做成另一类的退回。"""
+        def comparing(*keys, effects=None, fills=2):
             def change(found):
                 found["requirements"][2].update(fixed=False, between=list(keys))
+                for way in found["directions"]:
+                    seen = next(item["effects"] for item in found["relations"] if item["id"] == way["relation"])
+                    way["operators"][0]["fills"] = [{"relation": way["relation"], "effect": item["id"]} for item in seen[:fills]]
                 if effects:
                     found["relations"][1]["effects"] = found["relations"][1]["effects"][:effects]
             return self.changed("usage", change)
@@ -496,6 +499,10 @@ class CheckedTest(PackingCase):
         self.assertFalse(ran["fulfilled"], "没有判过，不说做到了")
         Scribe.script["usage"], Scribe.asked = [comparing("layout", effects=1)], []
         self.assertIn("分不出两类", str(self.adapt(run_id="a2")["reasons"]))
+        # 成果出来没有变，要能再补一份不同的。只写明能做成一类，两份正好都是那一类时就没有路了。
+        for n, fills in enumerate((0, 1)):
+            Scribe.script["usage"] = [comparing("layout", fills=fills)]
+            self.assertIn("成果没有变时，就没有路再补一份不同的", str(self.adapt(run_id=f"a{n + 3}")["reasons"]))
 
     def rivals(self, *ranks, broken=(), extra=()):
         """只剩一类约定作用没有人做，有两种合法补法，各自都做得到。ranks 依书写次序给出（名字，优先级）。broken 是做不成的那一种。"""

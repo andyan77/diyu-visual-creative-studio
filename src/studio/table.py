@@ -630,6 +630,8 @@ def _requirements(table: Table, requirements: tuple[Requirement, ...], distinct:
                 wrong.append(f"要求 {fate.id} 的 between 写了关系 {name}，relations 里没有")
             elif len(relations[name].effects) < 2:
                 wrong.append(f"要求 {fate.id} 要看几份之间 {name} 变没变，它的 effects 却分不出两类，变了也认不出来")
+            elif len({aim.effect for way in table.directions for use in way.operators if not use.opens for aim in use.fills if aim.relation == name}) < 2:
+                wrong.append(f"要求 {fate.id} 要看几份之间 {name} 变没变，操作的 fills 里却没有写明哪些操作能把它做成哪几类（合起来至少两类）。成果没有变时，就没有路再补一份不同的")
     return wrong + [f"exclusive 写了关系 {item.relation}，relations 里没有" for item in table.exclusive if item.relation not in relations]
 
 

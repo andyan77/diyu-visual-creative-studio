@@ -12,7 +12,7 @@ from cie.matrix import Unsupported, check_effect, frozen, normalize, number
 from cie.questions import Answers
 from cie.state import gain, owing
 from cie.spread import UNSEEN, enough
-from cie.tasks import aims, axes, discover, named, propose, rebound, reserve, satisfies
+from cie.tasks import aims, axes, discover, named, propose, rebound, reserve, satisfies, toward
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
 from contracts.search import (
@@ -308,9 +308,9 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
             fit = [task for task in free if aims(task, item)]
             if not fit and (ways := [rules.touched(task, locks) for task in candidates.tasks if aims(task, item)]):
                 return PlanResult("GAP", used=answers.used, reasons=(f"能补 {item.relation}={item.effect} 的操作{_barred(min(ways, key=len))}",))
-            fresh = [task for task in fit if not {task.id, number(task, parted=True)} & {*spec.tried}]
+            fresh = [task for task in fit if not {task.id, number(task, parted=True), toward(task, item).id} & {*spec.tried}]
             enough = len(fresh) >= Counter(fill)[item]
-            pool |= {task.id: task for task in (fresh if enough else fit)}
+            pool |= {task.id: task for task in (toward(task, item) for task in (fresh if enough else fit))}
     required, kept = (*fill, *resumed), tuple(replace(item.fills, relation=rules.names[item.fills.relation]) for item in resumed if item.fills)
     if len(pool) > MOST_CANDIDATES:
         raise ContractError(f"一次最多接续 {MOST_CANDIDATES} 项，请分批")
