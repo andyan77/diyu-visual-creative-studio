@@ -154,12 +154,10 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
 
 
 def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Due, ...]:
-    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。一个方案只抵一项，按能抵上的最多项数分配，与次序无关。"""
+    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。按能抵上的最多项数分配，与次序无关。"""
     wanted = state.wanted if wanted is None else wanted
-    slots, given = _given(state, wanted)
-    return tuple(
-        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
-        for want in wanted)
+    given = _given(state, wanted)
+    return tuple(Due(want.relation, want.effect, want.count, tuple(sorted(given[number])), want.shared) for number, want in enumerate(wanted))
 
 
 def fillable(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Want, ...]:
@@ -170,17 +168,19 @@ def fillable(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tupl
 
 def gain(state: SearchState, wanted: tuple[Want, ...], more) -> int:
     """假设再有 more 这几份，每份只做到写明的那一类，约定的能多交几份。假设的不算已经有。"""
-    return len(_given(state, wanted, more)[1]) - len(_given(state, wanted)[1])
+    return sum(map(len, _given(state, wanted, more))) - sum(map(len, _given(state, wanted)))
 
 
-def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> tuple[list[Want], dict]:
-    """约定逐份排开，和哪个方案抵哪一份。还缺几份、补哪一类有用，都只从这一处数。"""
+def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> list[list]:
+    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数。
+
+    要单独占一份的，一个方案只抵一项。可以兼证的不占份：做到了的方案都能给它作证，已经抵了别的也行。
+    """
     # 要用的关系已隔离的，没有方案能抵。
     able = {name: {(key, trait.effect) for key, trait in state.features[name].traits.items() if trait.level == "confirmed"}
             for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"}
     able |= {number: {(item.relation, item.effect)} for number, item in enumerate(more)}
-    slots = [want for want in wanted for _ in range(want.count)]
-    given: dict = {}
+    slots, given = [want for want in wanted if not want.shared for _ in range(want.count)], {}
 
     def place(slot: int, seen: set) -> bool:
         for name, effects in able.items():
@@ -192,7 +192,9 @@ def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> tuple[list[
         return False
     for slot in range(len(slots)):
         place(slot, set())
-    return slots, given
+    return [
+        [name for name, effects in able.items() if (want.relation, want.effect) in effects][:want.count] if want.shared else
+        [name for name, slot in given.items() if slots[slot] == want] for want in wanted]
 
 
 def own_work(state: SearchState) -> SearchState:

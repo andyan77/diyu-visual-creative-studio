@@ -83,16 +83,40 @@ class NormTest(unittest.TestCase):
 
 
 class WholeTest(DisplayCase):
-    """必有的那张图真要头到脚。编号叫 full，写的却是局部，不算。"""
+    """必有的那张图真要头到脚。编号叫 full，写的却是局部，不算。规范只管头到脚和白底，从哪个角度拍不归它管。"""
 
-    def test_a_view_that_is_not_head_to_toe_is_put_right_or_stopped(self):
-        plain = parse(Matrix, self.plain)
-        partial = replace(plain, views=tuple(replace(view, text="上身局部") if view.id == "full" else view for view in plain.views))
-        given = experts.assigned(partial, EXPERT)
-        experts.check(given)
-        self.assertEqual({view.id: view.text for view in given.views}["full"], f"{NORM.view.text}。上身局部")
-        self.assertEqual(experts.assigned(given, EXPERT), given, "再写一遍不会越补越长")
+    def framed(self, text):
+        """全身那张换一种写法。"""
+        return replace(parse(Matrix, self.plain), views=tuple(replace(view, text=text) if view.id == "full" else view for view in parse(Matrix, self.plain).views))
+
+    def sent(self, text):
+        """全身那张这样写，走完构思和出图。两处收到的就是写的那一句，不会另添一个角度。"""
+        given = experts.assigned(self.framed(text), EXPERT)
+        self.assertEqual({view.id: view.text for view in given.views}["full"], text, "一字不改")
+        self.matrix = dump(given)
+        self.assertEqual(self.start(self.studio())["status"], "OK")
+        got = [item for _, item in self.texts()]
+        self.assertTrue([item for item in got if text in item and "选稿时按这个视图出图" in item], "构思收到")
+        self.assertTrue([item for item in got if text in item and "这一张的视图" in item], "出图收到")
+        for angle in {"全身正面，", "全身斜正面，"} - {text.partition("，")[0] + "，"}:
+            self.assertFalse([item for item in got if angle in item])
+
+    def test_a_slanted_angle_that_shows_head_to_toe_goes_out_as_written(self):
+        self.sent("全身斜正面，头顶到鞋底完整入画，背景纯白")
+
+    def test_a_front_angle_that_was_asked_for_is_kept(self):
+        self.sent("全身正面，头顶到鞋底完整入画，背景纯白")
+
+    def test_no_angle_is_added_when_none_was_asked_for(self):
+        self.sent(NORM.view.text)
+        self.assertNotIn("正面", NORM.view.text)
+
+    def test_a_view_that_is_not_head_to_toe_is_stopped(self):
+        plain, partial = parse(Matrix, self.plain), self.framed("上身局部")
+        with self.assertRaisesRegex(ContractError, "局部图不能代替"):
+            experts.assigned(partial, EXPERT)
         self.assertEqual(experts.assigned(plain, EXPERT).views, plain.views, "本来就写了头到脚的一字不改")
+        given = experts.assigned(plain, EXPERT)
         # 手写矩阵：全身那张写成局部，或把必有的指到局部图，都不派发，照提示改就能走通。
         detail = next(view.id for view in plain.views if view.id != "full")
         good = dump(given)
@@ -100,7 +124,7 @@ class WholeTest(DisplayCase):
             self.matrix = wrong
             done = self.start(self.studio())
             self.assertEqual((done["status"], self.texts()), ("INVALID_INPUT", []))
-            for part in ("局部图不能代替", "display.full 写成 full", f"从“{experts.WHOLE}”写起"):
+            for part in ("局部图不能代替", "display.full 写成 full", f"写明“{experts.WHOLE}”"):
                 self.assertIn(part, done["reasons"][0])
         self.matrix = good
         self.assertEqual(self.start(self.studio())["status"], "OK")

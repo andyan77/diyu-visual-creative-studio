@@ -102,7 +102,7 @@ states 有几个真正不同的就写几个，至少两个，不为凑数，也�
     "conflicts": """不能同时成立的状态。[{"states":[{"dimension":"变量 id","state":"状态 id"},{"dimension":"变量 id","state":"状态 id"}],"reason":"为什么"}]，没有就写 []""",
     "conditions": """取了一个状态就必须先有另一个的，照原文的成立条件写全。[{"state":{"dimension":"变量 id","state":"状态 id"},"needs":{"dimension":"变量 id","state":"状态 id"},"reason":"为什么"}]，没有就写 []。
 操作的 varies 里写了 state 那个变量的，needs 那个变量也要写进同一个 varies，或者已经写在 settled 里，否则这个状态做不成。""",
-    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。
+    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。同一张的要求彼此不能矛盾。
 写进关系 views 的，每份方案都一定会画，各占一张图的额度，没有“看不清时再补”这种写法。全身图放大就看得清的，只写全身图。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
 effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
@@ -129,7 +129,9 @@ fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"
 fixed 写 true：每份方案都必须守住的条件。
 required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
   每份方案都该守住的写 fixed，不写 required。只是和某个方向有关的，写进那个方向的 serves，也不写 required。
-wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。委托要从几份之间看出变化的，把要对照的几类各写一项。
+wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1,"shared":true}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。委托要从几份之间看出变化的，把要对照的几类各写一项。
+  作用只写到委托要的程度。委托只要看得出变化、没有指定怎样做到的，不把其中一种做法写成必须交的作用。
+  shared 写 true：成果里有这一类就行，同一份方案可以同时做到别的约定作用。委托说了这几样要分开、各出一份的才写 false。只说“都要有”，或另外说了一共要几份的，不算分开。
   required 和 wanted 的每一项，都至少要有一个不写 opens 的操作能去做，wanted 的那一类作用要写进它的 fills。
 open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
@@ -139,7 +141,7 @@ SPACE = """你没有参与起草。对照专业资料原文和这张使用表，
 possibility：原文列了某种可能，表里没有展开成状态，也没有在 unused 或 why 里说明。
 condition：原文写了成立条件、限制或依赖，表里用到这一条，却没有带上。
 relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。kinds 把原文分开的归成一类、把原文同一类的拆成几类，或引的那句说明不了同类不同类，也列在这里。
-forced：任务点名的变量和起点，或者问题、范围、叫法里暗含的唯一主角、固定成员、先后次序，委托和原文都没有要求，却把创作者限在一条路上。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
+forced：任务点名的变量和起点，或者问题、范围、叫法、画面要求里暗含的唯一主角、固定成员、先后次序、固定角度，委托和原文都没有要求，却把创作者限在一条路上。要求里的 wanted 把一种具体做法写成必须交的，或委托没有说要分开交、shared 却写了 false，也算。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
 只有一个状态但理由说得通的，不算。变量和状态都列在 variables 里、只是没有操作去变它的，是留给创作者定，原文会照样附给创作者，不算漏，也不算条件没有带上。原文以外新加的变量和关系，不算。不评价好坏，不建议凑数，不提表里没有打开、理由也成立的条目。没有疑点就写 []。"""
 
 
@@ -183,7 +185,7 @@ class Adapter:
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
-                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.alike,
+                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.vague,
                 *(f"试排的结果：{line}" for line in checked.short)] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
@@ -312,7 +314,7 @@ class Adapter:
         lines += [f"{item.item}｜本次增加｜{item.text}" for item in self.material.adjustments if item.change == "add"]
         told = f"。约定至少 {distinct} 个明显不同的方案，成果判过之后由程序核，这一条不必再写去向"
         view = [
-            f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
+            f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起，后面接着写这张要看清什么。规范不管从哪个角度拍，正面、侧面和站姿，委托或资料定了的才写，没有定的不写死，留给创作者。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
             "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）{told if item.distinct and distinct else ''}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
@@ -414,7 +416,7 @@ class Adapter:
             *([told] if (told := table.few(checked)) else []),
             *(f"约定作用 {want.relation}={want.effect}：{told['next']}" for want in commission.wanted if "next" in (told := table.aimed(checked.plan, want))),
             *([checked.pinned] if checked.pinned else checked.late),
-            *(f"已隔离：{line}" for line in checked.aside), *unread]
+            *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *unread]
         rest = table.leftover(self.text, inventory)
         result = {
             "status": "GAP" if checked.short else "NEEDS" if checked.needs else "OK", "complete": not (checked.short or checked.needs),

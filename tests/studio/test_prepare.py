@@ -12,7 +12,7 @@ from packing import MATERIAL, PackingCase, Scribe
 from support import CASES
 
 from contracts.codec import parse
-from contracts.search import Commission, Matrix, RequiredTask, Want
+from contracts.search import Commission, Matrix, RequiredTask, Requirement, Want
 from studio import table
 from studio.desk import Desk
 
@@ -377,7 +377,7 @@ class CheckedTest(PackingCase):
             for way, own in ((occasion, aim("reach", "seated")), (structure, aim("layout", "apart")), (weight, aim("weight", "steady"))):
                 way["operators"][0]["fills"] = [own, aim("layout", "open_flat")]
             for item, want, way in zip(found["requirements"], (aim("reach", "seated"), aim("layout", "apart"), aim("weight", "steady"), aim("layout", "open_flat")), (occasion, structure, weight, None)):
-                item.update(fixed=False, wanted=[want], required=[{"direction": way["id"], "operator": "Vary"}] if held and way else [])
+                item.update(fixed=False, wanted=[{**want, "shared": False}], required=[{"direction": way["id"], "operator": "Vary"}] if held and way else [])
         return self.changed("usage", change)
 
     def answered(self, done, run_id, answer):
@@ -398,6 +398,39 @@ class CheckedTest(PackingCase):
             with self.subTest(answer):
                 ran, left = self.answered(done, f"r{number}", answer)
                 self.assertEqual((len(ran["plan"]["rows"]), left), (4, []))
+
+    def test_whether_one_scheme_may_prove_two_uses_is_said_and_carried(self):
+        """两类作用能不能由同一份兼证，写表的一方要说。没有说先退回问一次；再不说就按各要单独一份算，写进提醒。说了的原样进生效委托。"""
+        def saying(*marks):
+            made = self.promised(False)
+            for item, mark in zip(made["requirements"], marks):
+                item["wanted"] = [{name: value for name, value in {**item["wanted"][0], "shared": mark}.items() if value is not None}]
+            return made
+        silent = saying(True, None, True, False)
+        Scribe.script["usage"] = [silent, saying(True, True, True, False)]
+        done = self.adapt()
+        again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+        self.assertIn("要求 R2 的约定作用 layout=apart 没有写 shared", again)
+        self.assertNotIn("约定作用 reach=seated 没有写 shared", again)
+        self.assertEqual([item.get("shared") for item in done["files"]["commission"]["wanted"]], [True, True, True, False])
+        Scribe.script["usage"], Scribe.asked = [silent], []
+        done = self.adapt(run_id="a2")
+        self.assertIn("要求 R2 的约定作用 layout=apart 没有写 shared，只能按要单独占一份方案算", str(done["notices"]))
+        self.assertEqual([item.get("shared") for item in done["files"]["commission"]["wanted"]], [True, None, True, False])
+
+    def test_what_the_user_wrote_as_separate_is_never_loosened(self):
+        """两条要求说的是同一类作用：都准许兼证才算准许。用户自己写明的约定没有准许，照旧要单独一份。"""
+        made = table.settle
+        asked = parse(Commission, self.commission)
+        known = [Requirement(name, name, name) for name in ("R1", "R2")]
+
+        def shared(own, *marks):
+            fates = tuple(table.Fate(item.id, wanted=(Want("layout", "apart", shared=mark),)) for item, mark in zip(known, marks))
+            return made(replace(asked, wanted=own), tuple(known), table.Table((), (), (), (), (), fates)).wanted[0].shared
+        self.assertTrue(shared((), True, True))
+        self.assertFalse(shared((), True, False))
+        self.assertFalse(shared((), False, True))
+        self.assertFalse(shared((Want("layout", "apart"),), True, True))
 
     def test_two_of_one_kind_need_two_tasks(self):
         """同一类作用约定要两个的，要两项任务。写成必保的那几项指向用不了的方向，不算有人做。"""

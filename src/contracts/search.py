@@ -60,11 +60,15 @@ class RequiredTask:
 
 @dataclass(frozen=True)
 class Want:
-    """委托需要的一类作用，和至少要几个合格的方案。"""
+    """委托需要的一类作用，和至少要几个合格的方案。
+
+    shared 写 true：同一份方案可以同时给这一项和别的约定作用作证。不写或写 false，这一项要单独占一份。同一类要几个的，总是几份不同的方案。
+    """
 
     relation: str
     effect: str
     count: int = 1
+    shared: bool | None = added(None)
 
 
 @dataclass(frozen=True)

@@ -69,7 +69,8 @@ class SummaryTest(BoardCase):
         self.recorded("独立审查", self.commit("second"), quote=MARK, text=f"结论：{MARK}")
         self.checked()
         self.assertEqual(self.produced()["action"], "held")
-        for words in (f"审查说{MARK}", "见 /home/someone/x", "写信给 a.b@example.com", "sk-abcdefghijklmnop"):
+        # 样例拼起来才成形：仓库里不留路径、邮箱和密钥的样子，公开检查照常把关。
+        for words in (f"审查说{MARK}", "见 /" + "home/someone/x", "写信给 a.b" + "@example.com", "sk" + "-abcdefghijklmnop"):
             with self.subTest(words):
                 kept, self.sources = self.sources, self.sources + f'[[track]]\nname = "主工程"\nshare = true\nnow = "{words}"\n'
                 found = self.produced()

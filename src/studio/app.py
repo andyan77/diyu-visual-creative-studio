@@ -631,7 +631,7 @@ class Studio:
         texts = {(item.id, effect.id): effect.text for item in matrix.relations for effect in item.effects}
         return [
             {"relation": item.relation, "effect": item.effect, "text": texts.get((item.relation, item.effect), item.effect), "count": item.count,
-             "have": list(item.candidates), "short": item.short} for item in due]
+             "have": list(item.candidates), "short": item.short, **({"shared": True} if item.shared else {})} for item in due]
 
     def _account(self, run_id: str, matrix: Matrix, plan: TaskPlan, found, locks=()) -> dict:
         """两个独立的判断，各入口只照写：complete 是这次派出去的收齐了没有，由 CIE 算出，含义不变。fulfilled 是用户约定要的交得出来没有。

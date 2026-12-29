@@ -597,12 +597,13 @@ class Action:
 
 @dataclass(frozen=True)
 class Due:
-    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案，一个方案只抵一项，不因兼有几种作用重复计数。"""
+    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案。要单独占一份的，一个方案只抵一项；可以兼证的（shared），同一份也能给别的作证。"""
 
     relation: str
     effect: str
     count: int
     candidates: tuple[str, ...]
+    shared: bool | None = added(None)
 
     @property
     def short(self) -> int:

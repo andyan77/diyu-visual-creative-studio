@@ -137,7 +137,7 @@ class Checked:
 
     aside 是隔离掉的部分。它不涉及要求，就不拦。needs 是要主责先答的，这时 plan 是都按“未知”试排的。
     pinned 写明为了不让约定作用被挤掉、由程序写成必保的几项，late 是只在主责确认前提之后才排不上的几项，见 _pinned。
-    alike 是只有正文不同、会被当成同一项的几处。
+    vague 是写表的一方要说清的几处：只有正文不同、会被当成同一项的，和没有说能不能兼证的约定作用。
     """
 
     wrong: tuple[str, ...]
@@ -150,7 +150,7 @@ class Checked:
     estimate: str | None = None
     pinned: str | None = None
     late: tuple[str, ...] = ()
-    alike: tuple[str, ...] = ()
+    vague: tuple[str, ...] = ()
 
 
 # ---- 条目清单 ----
@@ -345,9 +345,9 @@ def settle(
             fixed.append(FixedItem(name, item.text))
         required += [(item.id, task) for task in fate.required]
         for want in fate.wanted:
-            # 几条要求要同一类作用的，数量取大的，不重复计。
-            known = wanted.get((want.relation, want.effect))
-            wanted[want.relation, want.effect] = want if not known or want.count > known.count else known
+            # 几条要求要同一类作用的，数量取大的，不重复计。都准许兼证的才算准许，用户写明要单独一份的不放宽。
+            known = wanted.get((want.relation, want.effect), want)
+            wanted[want.relation, want.effect] = replace(known, count=max(want.count, known.count), shared=known.shared and want.shared)
         if fate.open and fate.open not in opened:
             opened.append(fate.open)
         # 写了 why 就是有做不到或不安排的地方，写了别的去向也照留。数目由程序核的那一条不看它。
@@ -401,7 +401,7 @@ def check(
     if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
         return Checked(result.reasons)
     aside = tuple(f"{item.part}：{item.reason}" for item in cie.isolated(matrix))
-    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, pinned, late, _alike(table))
+    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, pinned, late, (*_alike(table), *_apiece(table)))
 
 
 def _alike(table: Table) -> tuple[str, ...]:
@@ -412,6 +412,14 @@ def _alike(table: Table) -> tuple[str, ...]:
         "是同一个问题就只留一处。确实是两个问题的，用 scope、parameters 或 links 写明差在哪里"
         for one, two in combinations(ways, 2) if one[1].text != two[1].text and one[0] == two[0] and all(
             getattr(one[1], name) == getattr(two[1], name) for name in ("op", "varies", "scope", "parameters", "links", "opens", "start")))
+
+
+def _apiece(table: Table) -> tuple[str, ...]:
+    """约定作用不止一项时，能不能由同一份方案兼证，写表的一方要说明。同一关系的两类作用本来就要两份，不用说。没有说的按各要单独一份算。"""
+    wants = [(fate.id, want) for fate in table.requirements for want in fate.wanted]
+    return tuple(
+        f"要求 {name} 的约定作用 {want.relation}={want.effect} 没有写 shared，只能按要单独占一份方案算。委托没有说要分开交的写 true，说了的写 false"
+        for name, want in wants if want.shared is None and any(other.relation != want.relation for _, other in wants))
 
 
 def _tried(commission: Commission, matrix: Matrix) -> tuple[str | None, tuple, tuple]:
@@ -686,7 +694,7 @@ def aimed(plan, want: Want) -> dict:
     tasks = [task.id for task in (plan.tasks if plan else ()) if task.id in rows and any(
         (aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)]
     short = max(want.count - len(tasks), 0)
-    return {"relation": want.relation, "effect": want.effect, "count": want.count, "tasks": tasks,
+    return {"relation": want.relation, "effect": want.effect, "count": want.count, **({"shared": True} if want.shared else {}), "tasks": tasks,
             **({"next": f"这次冲着它去的任务只有 {len(tasks)} 项，还差 {short} 项，要靠接续补"} if short else {})}
 
 

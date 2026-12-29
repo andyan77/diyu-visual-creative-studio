@@ -9,10 +9,10 @@ from packing import PackingCase, Scribe
 from contracts.codec import dump, parse
 from contracts.review import Interchange
 from contracts.search import Commission, Question
-from studio.apart import Apart, Swaps
+from studio.apart import Apart, Need, Swaps
 from studio.desk import Desk
 
-HOME = {"relation": "scene", "effect": "home"}
+HOME, ACTIVE = {"relation": "scene", "effect": "home"}, {"relation": "cast", "effect": "active"}
 
 
 class DistinctCase(CastingCase):
@@ -50,6 +50,66 @@ class DistinctCase(CastingCase):
         """清单、query、resume 和网页说的都一样。"""
         for told in (self.now.query(run_id), self.now.resume(run_id), Desk(self.now, run_id, stand_in=True).state({})):
             self.assertEqual({name: told.get(name) for name in ("complete", "fulfilled", "lacking")}, {name: done.get(name) for name in ("complete", "fulfilled", "lacking")})
+
+
+class SharedTest(DistinctCase):
+    """委托只要三份、两种场景和两种神态都要有，准许同一份兼证：三份就能交齐。只改一个条件，结论跟着变。"""
+
+    def three(self, shared=True, **changes):
+        """三份：家里安静、街上走动、棚里安静。四项约定作用里，一份可以同时做到场景和神态。"""
+        self.effects = {}
+        ways = self.matrix["search_directions"][0]
+        ways["operators"] = ways["operators"][:4]
+        for use in ways["operators"]:
+            use["links"] = ["cast"]
+        ways["operators"][3]["fills"].append(ACTIVE)
+        self.agree([{**want, **({"shared": True} if shared else {})} for want in (
+            HOME, {"relation": "scene", "effect": "street"}, {"relation": "cast", "effect": "calm"}, ACTIVE)],
+            distinct=3, opportunities=3, required=[{"direction": "scene_play", "operator": name} for name in ("Vary", "Invert", "Reframe")], **changes)
+        real = self.lead
+
+        def lead(question):
+            given = real(question)
+            if question.kind == "observation":
+                given["effects"]["cast"] = self.moods.get(self.scheme(question.subject), "calm")
+            return given
+        self.lead, self.moods = lead, {"street": "active"}
+
+    def test_three_that_prove_all_four_between_them_are_enough(self):
+        self.three()
+        done = self.begin()
+        self.assertEqual((len(done["list"]), done["fulfilled"], [item["short"] for item in done["due"]]), (3, True, [0] * 4), done.get("lacking"))
+        self.assertTrue(all(item["shared"] for item in done["due"]))
+        self.everywhere(done)
+
+    def test_the_same_three_fall_one_short_when_each_needs_its_own(self):
+        """只把准许兼证拿掉：同样三份缺一份，补上才齐。各处说的一样，也不多派。"""
+        self.three(shared=False)
+        done = self.begin()
+        self.assertEqual((done["fulfilled"], sum(item["short"] for item in done["due"])), (False, 1))
+        self.everywhere(done)
+        lack, = done["lacking"]
+        self.moods |= {"stage": "active", "field": "active"}
+        self.assertEqual(self.follow(lack["next"].partition("，或改补")[0])["status"], "OK", lack["next"])
+        done = self.now.deliver("r2")
+        self.assertEqual((done["fulfilled"], self.got(use="idea")), (True, 4), done.get("lacking"))
+
+    def test_enough_schemes_do_not_hide_a_missing_use(self):
+        """份数够、彼此也不同，只是没有一份走动的：照样报缺那一项。"""
+        self.three()
+        self.moods = {}
+        done = self.begin()
+        self.assertEqual((done["amounts"]["distinct"], done["fulfilled"]), (3, False))
+        self.assertEqual([item["what"].partition("（")[2] for item in done["lacking"]], ["cast=active）"])
+        self.everywhere(done)
+
+    def test_three_that_can_replace_each_other_do_not_count_as_three(self):
+        """四项作用都证得出，其中两份却可以互换：约定的三个不同的还缺一个。"""
+        self.three()
+        self.effects, self.swaps[frozenset(("home", "studio"))] = {"studio": "home"}, "confirmed"
+        done = self.begin()
+        self.assertEqual(([item["short"] for item in done["due"]], done["fulfilled"], [item["kind"] for item in done["lacking"]]), ([0] * 4, False, ["distinct"]))
+        self.everywhere(done)
 
 
 class DistinctTest(DistinctCase):
@@ -246,13 +306,13 @@ class ShareTest(unittest.TestCase):
 
     def test_shared_out_as_far_as_it_goes(self):
         found = self.made("ab", "c")
-        self.assertEqual([len(mine) for mine in found.share([(2, ["a", "b", "c"]), (1, ["a", "b"])])], [2, 1], "c 和 a 抵前一项，b 抵后一项")
-        self.assertEqual([len(mine) for mine in found.share([(2, ["a", "b"]), (1, ["c"])])], [1, 1])
-        self.assertEqual([len(mine) for mine in self.made("ab", "c", "d").share([(1, ["c", "d"]), (2, ["a", "c"])])], [1, 2], "占着的挪开就够")
-        self.assertTrue(found.surely([(2, ["a", "b", "c"]), (1, ["a", "b"])]))
-        self.assertFalse(found.surely([(2, ["a", "b"])]))
+        self.assertEqual([len(mine) for mine in found.share([Need(2, ["a", "b", "c"]), Need(1, ["a", "b"])])], [2, 1], "c 和 a 抵前一项，b 抵后一项")
+        self.assertEqual([len(mine) for mine in found.share([Need(2, ["a", "b"]), Need(1, ["c"])])], [1, 1])
+        self.assertEqual([len(mine) for mine in self.made("ab", "c", "d").share([Need(1, ["c", "d"]), Need(2, ["a", "c"])])], [1, 2], "占着的挪开就够")
+        self.assertTrue(found.surely([Need(2, ["a", "b", "c"]), Need(1, ["a", "b"])]))
+        self.assertFalse(found.surely([Need(2, ["a", "b"])]))
         found.blurred = {frozenset(map(frozenset, ("ab", "c")))}
-        self.assertFalse(found.surely([(2, ["a", "b", "c"])]), "说不清的不当成不同")
+        self.assertFalse(found.surely([Need(2, ["a", "b", "c"])]), "说不清的不当成不同")
 
 
 if __name__ == "__main__":

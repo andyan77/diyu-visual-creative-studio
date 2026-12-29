@@ -281,7 +281,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
     if unknown := next((item for item in locks if item.relation not in rules.names), None):
         raise ContractError(f"锁定引用了不存在的关系 {unknown.relation}")
     fill = tuple(Aim(rules.names[item.relation], item.effect) for item in spec.fill)
-    # 约定里的按能多交几份核：一份方案不同时抵两份，所以补哪一类都可能有用，不只是现在空着的那一类。
+    # 约定里的按能多交几份核。要单独占一份的，一份方案不同时抵两份，所以补哪一类都可能有用，不只是现在空着的那一类。
     asked, agreed = Counter((item.relation, item.effect) for item in fill), {(item.relation, item.effect) for item in state.wanted}
     counted = [item for item in fill if (item.relation, item.effect) in agreed]
     for (relation, effect), wished in asked.items():
@@ -342,8 +342,9 @@ def _barred(changed) -> str:
 def _targets(state: SearchState, fill) -> tuple[Want, ...]:
     """获准补的各类作用要做到几个：现在已有的，加上这次要补的。约定之外的也一样算。"""
     asked = Counter((item.relation, item.effect) for item in fill)
-    have = owing(state, tuple(Want(*key, len(state.verdicts)) for key in asked))
-    return tuple(Want(item.relation, item.effect, len(item.candidates) + asked[item.relation, item.effect]) for item in have)
+    shared = {(want.relation, want.effect): want.shared for want in state.wanted}
+    have = owing(state, tuple(Want(*key, len(state.verdicts), shared.get(key)) for key in asked))
+    return tuple(Want(item.relation, item.effect, len(item.candidates) + asked[item.relation, item.effect], item.shared) for item in have)
 
 
 def _room_beside(chosen, opens, spec, rules, resources) -> bool:

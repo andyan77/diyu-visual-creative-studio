@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+from typing import NamedTuple
 
 import cie
 from contracts.review import ABSENT, UNKNOWN
@@ -19,6 +20,14 @@ class Swaps:
     answers: dict[tuple[str, str], tuple[str, ...]]
     asked: dict[tuple[str, str], tuple[str, ...]]
     open: frozenset[tuple[str, str]]
+
+
+class Need(NamedTuple):
+    """一项约定要几份、可以从哪几份里选。shared 是准许同一份也给别的约定作证。"""
+
+    count: int
+    options: list[str]
+    shared: bool = False
 
 
 class Apart:
@@ -61,38 +70,49 @@ class Apart:
         one, two = self.groups[a], self.groups[b]
         return one != two and frozenset((one, two)) not in self.blurred
 
-    def surely(self, needs: list[tuple[int, list[str]]]) -> bool:
-        """只认确实不同的，能不能把各项都凑够：每项要几个、可以从哪些方案里选。同一项里的彼此不同，一份方案只抵一项。"""
+    def surely(self, needs: list[Need]) -> bool:
+        """只认确实不同的，能不能把各项都凑够。同一项里的彼此不同，要单独占一份的不共用方案。"""
+        own = [need for need in needs if not need.shared]
+        return all(self._surely([need]) for need in needs if need.shared) and self._surely(own)
+
+    def _surely(self, needs: list[Need]) -> bool:
         def pick(at: int, left: int, options: list[str], taken: tuple[str, ...], used: frozenset[str]) -> bool:
             if not left:
-                return at + 1 == len(needs) or pick(at + 1, *needs[at + 1], (), used)
+                return at + 1 == len(needs) or pick(at + 1, *needs[at + 1][:2], (), used)
             if len(options) < left:
                 return False
             name, *rest = options
             return name not in used and all(self.clear(name, other) for other in taken) and pick(
                 at, left - 1, rest, (*taken, name), used | {name}) or pick(at, left, rest, taken, used)
-        return not needs or pick(0, *needs[0], (), frozenset())
+        return not needs or pick(0, *needs[0][:2], (), frozenset())
 
-    def together(self, needs: list[tuple[int, list[str]]]) -> list[str] | None:
+    def together(self, needs: list[Need]) -> list[str] | None:
         """能不能由同一组方案把各项都凑够，而且这一组两两确实不同，与分到哪一项无关。凑得出就给出这一组。"""
-        slots = [options for count, options in needs for _ in range(count)]
+        slots = [(number, need) for number, need in enumerate(needs) for _ in range(need.count)]
 
-        def pick(at: int, taken: tuple[str, ...]) -> tuple[str, ...] | None:
+        def pick(at: int, taken: tuple[tuple[str, int], ...]) -> tuple[tuple[str, int], ...] | None:
+            """taken 是（方案，抵的是哪一项）。"""
             if at == len(slots):
                 return taken
-            return next((found for name in slots[at] if name not in taken and all(self.clear(name, other) for other in taken)
-                         and (found := pick(at + 1, (*taken, name)))), None)
+            number, need = slots[at]
+            barred = {name for name, holder in taken if holder == number or not (need.shared or needs[holder].shared)}
+            return next((found for name in need.options if name not in barred and all(name == other or self.clear(name, other) for other, _ in taken)
+                         and (found := pick(at + 1, (*taken, (name, number))))), None)
         found = pick(0, ())
-        return found and sorted(found)
+        return found and sorted({name for name, _ in found})
 
-    def share(self, needs: list[tuple[int, list[str]]]) -> list[list[str]]:
-        """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，一份方案只抵一项。"""
+    def share(self, needs: list[Need]) -> list[list[str]]:
+        """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，要单独占一份的不共用方案。"""
+        own = iter(self._share([need for need in needs if not need.shared]))
+        return [self._share([need])[0] if need.shared else next(own) for need in needs]
+
+    def _share(self, needs: list[Need]) -> list[list[str]]:
         given: dict[str, int] = {}
 
         def place(need: int, seen: set, barred=frozenset()) -> bool:
             """给这一项再找一份。占着的那份能挪去别处的先挪。barred 是它刚让出的那一份。"""
             mine = {self.groups[name] for name, holder in given.items() if holder == need}
-            for name in needs[need][1]:
+            for name in needs[need].options:
                 if (need, name) in seen or name in barred or self.groups[name] in mine:
                     continue
                 seen.add((need, name))
@@ -106,8 +126,8 @@ class Apart:
                     return True
                 given[name] = holder
             return False
-        for need, (count, _) in enumerate(needs):
-            for _ in range(count):
+        for need, item in enumerate(needs):
+            for _ in range(item.count):
                 if not place(need, set()):
                     break
         return [sorted(name for name, holder in given.items() if holder == need) for need in range(len(needs))]
@@ -118,23 +138,27 @@ def _able(names, state, relation: str, effect: str) -> list[str]:
     return [name for name in names if (trait := state.features[name].traits.get(relation)) and (trait.effect, trait.level) == (effect, "confirmed")]
 
 
+def _needs(due: list[dict], apart: Apart, state) -> list[Need]:
+    return [Need(item["count"], _able(apart.names, state, item["relation"], item["effect"]), bool(item.get("shared"))) for item in due]
+
+
 def recount(due: list[dict], apart: Apart, state) -> None:
     """约定同一类作用要几个的，可以互换的只算一个。从全部合格的方案里数，不只看分到名下的那几份。
 
     比原来缺得更多的，改写 have 和 short，写明哪几组可以互换（same）。凑不凑得够要看说不清的几对的，写明是哪几对（unclear）。
     """
-    needs = [(item["count"], _able(apart.names, state, item["relation"], item["effect"])) for item in due]
+    needs = _needs(due, apart, state)
     shares = apart.share(needs)
-    for item, (count, options), mine in zip(due, needs, shares):
-        if count - len(mine) > item["short"]:
-            item.update(have=mine, short=count - len(mine), same=apart.same(options))
-    sure = [(len(mine), options) for (_, options), mine in zip(needs, shares)]
+    for item, need, mine in zip(due, needs, shares):
+        if need.count - len(mine) > item["short"]:
+            item.update(have=mine, short=need.count - len(mine), same=apart.same(need.options))
+    sure = [need._replace(count=len(mine)) for need, mine in zip(needs, shares)]
     if apart.surely(sure):
         return
-    doubtful = [n for n, need in enumerate(sure) if need[0] > 1 and not apart.surely([need])] or [n for n, need in enumerate(sure) if need[0] > 1]
+    doubtful = [n for n, need in enumerate(sure) if need.count > 1 and not apart.surely([need])] or [n for n, need in enumerate(sure) if need.count > 1]
     for n in doubtful:
         if not due[n]["short"]:
-            due[n]["unclear"] = [list(pair) for pair in apart.unsure if set(pair) <= set(needs[n][1])]
+            due[n]["unclear"] = [list(pair) for pair in apart.unsure if set(pair) <= set(needs[n].options)]
 
 
 def handed(due: list[dict], apart: Apart, state) -> dict | None:
@@ -145,8 +169,7 @@ def handed(due: list[dict], apart: Apart, state) -> dict | None:
     """
     if any(item["short"] for item in due) or sum(item["count"] for item in due) < 2:
         return None
-    needs = [(item["count"], _able(apart.names, state, item["relation"], item["effect"])) for item in due]
-    if group := apart.together(needs):
+    if group := apart.together(_needs(due, apart, state)):
         return {"candidates": group, "apart": True}
     group = sorted({name for item in due for name in item["have"]})
     pairs = [list(pair) for pair in combinations(group, 2) if not apart.clear(*pair)]
@@ -261,7 +284,7 @@ def lacking(wanted: int, matrix, state, apart: Apart, due, required, done: bool)
     """约定至少几个实质不同的合格方案，现在还差什么。够了为空。"""
     most, told = apart.most(), {"kind": "distinct", "what": f"至少 {wanted} 个实质不同的合格方案", "count": wanted}
     if most >= wanted:
-        return None if apart.surely([(wanted, apart.names)]) else {**told, **unsettled(matrix, state, apart, due, required, apart.unsure)}
+        return None if apart.surely([Need(wanted, apart.names)]) else {**told, **unsettled(matrix, state, apart, due, required, apart.unsure)}
     placed = [name for place in state.progress.values() for name in place.candidates]
     unjudged = [name for name in placed if name not in state.verdicts]
     coming = sum(place.state not in ("returned", "stopped", "abandoned") for place in state.progress.values())
