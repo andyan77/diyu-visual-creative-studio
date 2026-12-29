@@ -11,10 +11,11 @@ from dataclasses import replace
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
+from cie.novel import NEW
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Doubt, Evidence, Feature, Found, Gap, Observation,
+    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Discovery, Doubt, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
 from contracts.search import OPEN, UNSPECIFIED, Lock, Question, SearchSpec, TaskSpec
@@ -222,8 +223,10 @@ def _observation(
         f"在每项关系上起到哪一类作用？只按原件认，不按任务要求推断。{choices}。看不清写 {UNKNOWN}，不涉及写 {ABSENT}，"
         "都不符合的在 temporary 立临时类"
     )
-    if task.direction == OPEN:
-        text += "。这是开放发现：若它靠已列关系之外的新关系成立，在 discovery 写明，只是换了名字的不算。没有新关系就不写"
+    # 哪一种任务都可能带出新关系，不只问开放发现。编号不含提问文字，以前没有这样问过的回答照用，漏报的由 echo 一起核。
+    text += (
+        "。若它还靠已列关系之外的新关系起作用，在 discovery 写明，连同要在哪几个视图里才看得清、看清了没有。"
+        "已列关系上的新作用写在 temporary，不算新关系，只是换了名字的也不算。没有就不写，没有不是缺点")
     only = f"只重核候选 {item.id} 的响应，已认出的作用照旧，不用再答。{response}"
     known = [item.id, [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]]
     if pictures:
@@ -271,7 +274,7 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, ans
         traits[key] = Trait(effect, "confirmed" if proven else "claimed", text)
     return Feature(
         item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence,
-        digest(viewing) if viewing else None, answer.model, _found(rules, task, answer.discovery, evidence, sound))
+        digest(viewing) if viewing else None, answer.model, _found(rules, item.id, task, answer.discovery, evidence))
 
 
 def _displayed(where: str, answer: Observation, viewing: Viewing, pictures, flaws: dict[str, str]) -> dict[str, str]:
@@ -291,14 +294,34 @@ def _displayed(where: str, answer: Observation, viewing: Viewing, pictures, flaw
     return flaws
 
 
-def _found(rules: CanonicalMatrix, task: TaskSpec, new, evidence, sound: set[str]) -> Found | None:
-    """新关系的临时编号、来源和证据级别。矩阵全凭文字确证的看原文即可，否则要有图，且图都没有问题。"""
+def _found(rules: CanonicalMatrix, name: str, task: TaskSpec, new: Discovery | None, evidence) -> Found | None:
+    """新关系的临时编号、来源和证据级别。矩阵全凭文字确证的看原文即可，否则要看得清它的那几个视图都有合格的图，而且看清了确实做到。"""
     if not new:
         return None
     source = "natural" if task.direction != OPEN else "free" if task.operator == UNSPECIFIED else "reserved"
     textual = all(relation.confirmed_by == "text" for relation in rules.key_relations.values())
-    proven = textual or (evidence and len(sound) == len(evidence))
-    return Found("N-" + digest(new)[:8], new.relation, new.subject, new.effect, new.where, source, "confirmed" if proven else "claimed")
+    lack = None if textual and not new.views or not rules.views else _unproven(rules, name, new, evidence)
+    return Found(
+        NEW + digest([new.relation, new.subject, new.effect, new.where])[:8], new.relation, new.subject, new.effect, new.where, source,
+        "confirmed" if (textual or evidence) and not lack else "claimed", lack)
+
+
+def _unproven(rules: CanonicalMatrix, name: str, new: Discovery, evidence) -> str | None:
+    """图为什么还证明不了这处新关系。别的视图再合格也不能代替。"""
+    if not evidence:
+        return "只有文字主张，还没有图"
+    if not new.views or not new.seen:
+        return "没有写明要在哪个视图里看、看清了没有"
+    flaws = {item.view: item.flaw for item in evidence}
+    if absent := [view for view in new.views if view not in rules.looked]:
+        return f"要看{'、'.join(absent)}才看得清，这次选稿没有这个视图"
+    label = {view: rules.views[view].label or view for view in new.views}
+    if missing := [view for view in new.views if view not in flaws]:
+        return (f"要看{'、'.join(label[view] for view in missing)}图才看得清，这一版没有出。要核清它，用 resume "
+                + " ".join(f"--picture {name}/{view}" for view in missing) + " 另出，不会自动补")
+    if flawed := [view for view in new.views if flaws[view]]:
+        return f"要看{'、'.join(label[view] for view in flawed)}图，这张图有问题"
+    return {"no": "在图里看清了，没有做到", "unclear": "在图里看不清"}.get(new.seen)
 
 
 @answered(CompareResult)
@@ -333,9 +356,9 @@ def weakest(*levels: str) -> str:
     return "claimed" if "claimed" in levels else "confirmed"
 
 
-def alike(a: Feature, b: Feature) -> bool:
-    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。一方另有新关系的，有独立价值，不算同向。"""
-    if a.discovery or b.discovery:
+def alike(a: Feature, b: Feature, new: str | None = None) -> bool:
+    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。new 是双方在已列关系之外的比较，有一处只有一方做到或说不清的不算同向。"""
+    if new not in (None, "same"):
         return False
     found = [item for item in (assess(a, b, relation) for relation in a.traits) if item.result != "not_applicable"]
-    return bool(found) and all(item.result == "same" and item.level == "confirmed" for item in found)
+    return bool(found or new) and all(item.result == "same" and item.level == "confirmed" for item in found)

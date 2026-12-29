@@ -268,7 +268,7 @@ def _actions(state: SearchState, responses, cells, aligned):
             if responses[name] == "none":
                 yield Action("keep", name, "没有响应指定的操作，不能据此说该操作无效。方案本身照常参加择优", "unresponsive", (name,))
             if new := item.discovery:
-                sure = "已核" if new.level == "confirmed" else "只有文字主张，图证齐了再算新增"
+                sure = "已核" if new.level == "confirmed" else f"{new.lack or '只有文字主张'}，图证齐了再算新增"
                 yield Action("keep", name, (
                     f"提出了已列关系之外的 {new.id}：{_clause(new.relation)}。{sure}。只在本次参加择优，不写回矩阵"), None, (name,))
             elif state.tasks[item.task_id].direction == OPEN:

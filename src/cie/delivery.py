@@ -9,18 +9,19 @@ from __future__ import annotations
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
+from cie.novel import NEW, Novel, direction as fresh
 from cie.observing import alike, fits, grounds
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, parse, text_digest
 from contracts.review import (
-    ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Entry, Feature, Held,
+    ABSENT, UNKNOWN, USER, Confirmation, DeliverResult, DeliveryList, DeliveryPolicy, DirectionView, Echo, Entry, Feature, Held,
     Interchange, Placement, Ranking, Verdict,
 )
 from contracts.search import OPEN, DeliveryDirection, Question, SearchSpec
 
 
 @answered(DeliverResult)
-def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None, confirmations=()) -> DeliverResult:
+def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), policy=None, confirmations=(), echoes=()) -> DeliverResult:
     """返回交付清单，或还需要主责作出的互换判断与排序。
 
     features 与 verdicts 应出自同一次 observe。判断依据的不是所给特征时返回 INVALID_INPUT，并指明候选。
@@ -44,15 +45,17 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
     merges = Answers(None, parse(tuple[Confirmation, ...], confirmations, "用户确认"))
 
     tops, held, covered = {}, {}, set()
-    directions = _directions(rules, policy, OPEN not in rules.delivery and any(item.discovery for item in features.values()))
+    novel = Novel(spec, features, verdicts, parse(tuple[Echo, ...], echoes, "新关系的核对"))
+    # 同一处新关系还没有核出来时，先问已列的各方向，不必等。
+    directions = _directions(rules, policy, [] if novel.pending else [novel.direction(key, rules.levels[0]) for key in novel.groups], not features or novel.pending)
     for direction in directions:
-        members, held[direction.id] = _members(rules, direction, features, verdicts)
+        members, held[direction.id] = _members(rules, direction, features, verdicts, novel)
         covered |= {*members, *held[direction.id]}
         eligible = [name for name in members if verdicts[name].verdict == "qualified"]
-        joined = _joined(spec, direction, eligible, features, swaps, merges)
+        joined = _joined(spec, direction, eligible, features, swaps, merges, novel)
         ranking = ranks.get(_ranking(spec, direction, eligible, features)) if eligible else None
         tops[direction.id] = _top(direction, eligible, joined, ranking, policy, held[direction.id]) if ranking else []
-    needs, used = (*swaps.needs, *ranks.needs), (*swaps.used, *ranks.used, *merges.used)
+    needs, used = (*novel.answers.needs, *swaps.needs, *ranks.needs), (*novel.answers.used, *swaps.used, *ranks.used, *merges.used)
     if needs:
         return DeliverResult("NEEDS", needs=needs, used=used)
     entries = _fill(directions, tops, held, policy)
@@ -62,7 +65,7 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
         tuple(
             DirectionView(
                 d.id, d.level, tuple(name for name, _ in tops[d.id] if name in shown),
-                tuple(Held(name, reason) for name, reason in sorted(held[d.id].items())),
+                tuple(Held(name, reason) for name, reason in sorted(held[d.id].items())), None if d.id in rules.delivery else d.label,
             ) for d in directions
         ),
         tuple(Held(name, "不涉及所列的任何交付方向") for name in sorted(set(features) - covered)),
@@ -78,12 +81,12 @@ def _order(policy: DeliveryPolicy, names) -> list[str]:
     return sorted(names, key=lambda name: text_digest(f"delivery:{policy.seed}:{name}"))
 
 
-def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool) -> list[DeliveryDirection]:
+def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, new: list[DeliveryDirection], unsettled: bool) -> list[DeliveryDirection]:
     """该层的方向，加上没有更细划分的上层方向。指定上级方向时展开到该层。
 
-    有方案提出了矩阵外的新关系时，另列一个只在本次使用的方向，让它按同样的规则择优，不因目录里没有就落选。
+    new 是矩阵外的新关系，一处一个，只在本次使用，与已列的各方向一起按展示种子排次序，不固定压后，也不保送。指定 OPEN 就是全部各处。
+    unsettled 为真时还不知道有哪几处，点名的先不核。
     """
-    new = DeliveryDirection(OPEN, policy.level, (), label="已列关系之外的新发现")
     known = rules.delivery
     if not known:
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
@@ -99,10 +102,18 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
     split = {name for item in known.values() if item.level <= policy.level for name in path(item)[1:]}
     found = {key: path(item) for key, item in known.items() if item.level <= policy.level and key not in split}
     if not policy.directions:
-        return [*(known[key] for key in _order(policy, found)), *([new] if discovered else [])]
-    chosen, lost = [], []
+        every = {**{key: known[key] for key in found}, **{item.id: item for item in new}}
+        return [every[key] for key in _order(policy, every)]
+    known, chosen, lost = {**known, **{item.id: item for item in new}}, [], []
     for wanted in policy.directions:
-        if wanted == OPEN and discovered:
+        if wanted not in rules.delivery and wanted != OPEN and not wanted.startswith(NEW):
+            pass
+        elif mine := [key for key in _order(policy, [item.id for item in new]) if wanted in (OPEN, key)]:
+            chosen += [key for key in mine if key not in chosen]
+            continue
+        elif wanted not in rules.delivery:
+            if not unsettled:
+                raise ContractError("这一批没有已列关系之外的新发现" if wanted == OPEN else f"这一批没有新发现 {wanted}")
             continue
         inside = [key for key in _order(policy, found) if wanted in found[key]]
         if not inside and wanted in rules.aside.delivery:
@@ -112,22 +123,18 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
         if not inside:
             raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
         chosen += [key for key in inside if key not in chosen]
-    new = [new] if discovered and OPEN in policy.directions else []
-    if lost and not chosen and not new:
+    if lost and not chosen:
         raise ContractError("；".join(lost))
-    return [*(known[key] for key in chosen), *new]
+    return [known[key] for key in chosen]
 
 
-def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str, str]]:
+def _members(rules, direction, features, verdicts, novel: Novel) -> tuple[list[str], dict[str, str]]:
     """按实际作用归属，与来自哪项任务无关。返回归入的候选，和不参加排序的候选及原因。"""
     members, held = [], {}
+    if direction.id not in rules.delivery:
+        members, held = novel.members(direction.id)
+        return members, held | {name: _unfit(verdicts[name]) for name in members if verdicts[name].verdict != "qualified"}
     for name, item in sorted(features.items()):
-        if direction.id == OPEN and not direction.relations:
-            if item.discovery:
-                members.append(name)
-                if verdicts[name].verdict != "qualified":
-                    held[name] = _unfit(verdicts[name])
-            continue
         effects = {key: item.traits[key].effect for key in direction.relations}
         sound = {found.view for found in item.evidence if not found.flaw}
         blind = [key for key, effect in effects.items() if effect != ABSENT and not set(rules.relations[key].views) <= sound]
@@ -147,19 +154,19 @@ def _unfit(verdict: Verdict) -> str:
     return f"{'未达底线' if verdict.verdict == 'rejected' else '待核'}：{verdict.basis}"
 
 
-def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers) -> dict[str, tuple[str, ...]]:
+def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers, novel: Novel) -> dict[str, tuple[str, ...]]:
     """候选 → 可以共用一个展示代表的全组。只有同向成员才问能否互换，组内必须两两确认，否则整组都不合并。
 
     有图的一组还要用户看图确认，按组只问一次。
     """
     links = {name: {name} for name in eligible}
     for a, b in combinations(eligible, 2):
-        if not alike(features[a], features[b]):
+        if not alike(features[a], features[b], new := novel.pair(a, b)):
             continue
-        # 没有图时双方作用相同，写一方即可。有图时双方的图各自成为依据。
-        basis = {name: grounds(features[name]) for name in (a, b) if name == a or features[name].evidence}
+        # 没有图时双方作用相同，写一方即可。有图或有新关系时，双方的各自成为依据。
+        basis = {name: grounds(features[name]) for name in (a, b) if name == a or new or features[name].evidence}
         answer = swaps.get(question("interchange", f"{direction.id}:{a}:{b}", (
-            f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} 作用相同。用于这份委托时能否互换，"
+            f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} 作用相同{"，已列关系之外的那一处也都做到了" if new else ""}。用于这份委托时能否互换，"
             "即条件相容，且都没有独立价值或必须保留的差异？"), spec, _premise(direction, basis), a, b))
         if answer and answer.answer == "confirmed":
             links[a].add(b)
@@ -193,7 +200,8 @@ def _merging(spec, direction, group: tuple[str, ...], features) -> Question:
 def merging(spec, matrix, asked, features) -> bool:
     """请用户确认的这一组合并，按现在的特征重新问，还是不是同一个问题。作用或图有一处变了、打不开，就不是。"""
     spec, asked, features = parse(SearchSpec, spec), parse(Question, asked), {item.candidate: item for item in features}
-    direction, group = frozen(matrix, spec.matrix_ref).delivery.get(asked.subject.partition(":")[0]), asked.materials[2:]
+    (key, *_), group, rules = asked.subject.partition(":"), asked.materials[2:], frozen(matrix, spec.matrix_ref)
+    direction = rules.delivery.get(key) or (fresh(key, rules.levels[0]) if key.startswith(NEW) else None)
     return bool(direction) and set(group) <= set(features) and _merging(spec, direction, group, features).id == asked.id
 
 

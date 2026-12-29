@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
+from itertools import combinations
 
 import cie
 from cie.observing import FLAWS
@@ -19,7 +20,7 @@ from cie.planning import ALGORITHM
 from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import Decision, ExecutionTask, Grant, ImageInput, ReturnContract, SearchSource
 from contracts.review import (
-    ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Clash, Confirmation, Continuation, DeliveryPolicy, Finding, Habit, Interchange, Locking,
+    ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Clash, Confirmation, Continuation, DeliveryPolicy, Echo, Finding, Habit, Interchange, Locking,
     Observation, ObserveResult, Origin, ProbeResult, Ranking, ReassignResult, Reviews, Viewing,
 )
 from contracts.search import LOCK, Aim, Commission, Judgment, Lock, Matrix, PlanResult, SearchSpec, TaskPlan
@@ -40,6 +41,7 @@ ANSWERS = {
     "appraisal": ("appraisal", Appraisal), "interchange": ("interchange", Interchange), "ranking": ("ranking", Ranking),
     "viewing": ("viewing", Viewing), "finding": ("finding", Finding), "response": ("observation", Observation),
     "habit": ("habit", Habit), "origin": ("origin", Origin), "clash": ("clash", Clash),
+    "echo": ("echo", Echo),
 }
 KIND_OF = {cls: kind for kind, cls in ANSWERS.values()}
 
@@ -254,7 +256,7 @@ class Studio:
             wanted = parse(DeliveryPolicy, {} if policy is None else policy)
             given = parse(Reviews, {"schema": "reviews/1"} if reviews is None else reviews)
             supplied = [
-                *given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings, *given.findings]
+                *given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings, *given.echoes, *given.findings]
             with self.harness.lead(run_id, alone=True):
                 return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in or self.rehearsal(run_id))
         return self._guard(run_id, work)
@@ -278,14 +280,17 @@ class Studio:
             return self._guard(run_id, lambda: accepted(self.harness.query(run_id, request_id)))
         return self._guard(run_id, lambda: self._report(run_id, []))
 
-    def resume(self, run_id: str, request_id: str | None = None, decision=None) -> dict:
+    def resume(self, run_id: str, request_id: str | None = None, decision=None, pictures=()) -> dict:
         """只凭运行 ID 恢复：先对账和安全重试，再提交计划中尚未提交的行。
 
         反馈模式下，留下的机会也由它处理：依据齐全就换任务再派发，已有结论或等到时限就按原计划派发。
         指明请求号时只处理那一笔：先对账，没有条件的照常重试，发不发有条件的留给不带请求号的 resume 和 deliver --judge 决定。
+        pictures 是用户另要的图，写“方案/视图”，用来看清必要视图里看不到的新关系。只出这几张，照常占额度。
         """
         def work():
             with self.harness.lead(run_id, alone=True):
+                if pictures:
+                    return self._report(run_id, self._submit(run_id, self._extra(run_id, pictures)))
                 if not request_id:
                     # 还没有对账和重试之前就拒绝，不留下做了一半的。指明请求号的只处理那一笔，两种运行都行。
                     self.inputs(run_id)
@@ -658,8 +663,10 @@ class Studio:
         """合格的方案里哪些实质不同。互换判断按现在的特征重新对一遍，过时的不用，与清单按哪一层、看哪几个方向无关。"""
         spec, saved = self._saved(run_id)[0], self.harness.recorded(run_id, "interchange")
         judged, answers, asked, waiting = [features[name] for name in verdicts], {}, {}, set()
+        echoes = parse(tuple[Echo, ...], tuple(self.harness.recorded(run_id, "echo").values()), "新关系的核对")
+        novel = cie.Novel(spec, {item.candidate: item for item in judged}, verdicts, echoes)
         for level in sorted({item.level for item in matrix.delivery_directions}):
-            for question in cie.deliver(spec, matrix, judged, tuple(verdicts.values()), policy={"level": level}).needs:
+            for question in cie.deliver(spec, matrix, judged, tuple(verdicts.values()), policy={"level": level}, echoes=echoes).needs:
                 if question.kind != "interchange":
                     continue
                 pair = tuple(sorted(question.materials[-2:]))
@@ -668,8 +675,13 @@ class Studio:
                 else:
                     waiting.add(pair)
         asked = {pair: tuple(found) for pair, found in answers.items()}
+        # 有没有同一处新关系还没核的，要先答那一问。核过还说不清的，更正的也是那一问。
+        for pair in combinations(sorted(name for name, item in verdicts.items() if item.verdict == "qualified"), 2):
+            if novel.pair(*pair) == "unknown" and novel.asked:
+                waiting |= {pair} if novel.pending else set()
+                asked |= {} if novel.pending else {pair: (novel.asked,)}
         return apart.Apart(judged, verdicts.values(), apart.Swaps(
-            {pair: tuple(found.values()) for pair, found in answers.items()}, asked, frozenset(waiting - set(answers))))
+            {pair: tuple(found.values()) for pair, found in answers.items()}, asked, frozenset(waiting - set(answers))), novel)
 
     def _agreed(self, run_id: str) -> dict:
         """还没有计划时的两个判断，连同要求有没有确认列全。"""
@@ -875,7 +887,7 @@ class Studio:
         places = self._places(run_id, matrix, candidates)
         plain = spec.bound([item.id for item in spec.fixed if not item.id.startswith(LOCK)])
         checks = {item.id: told for item in candidates if (told := review.unsaid(item, pool["positions"]))}
-        model = ModelJudge(self.harness, run_id, plain, matrix, plan.tasks, candidates, places.usable(), self._owed(run_id), checks) if judge else None
+        model = ModelJudge(self.harness, run_id, plain, matrix, candidates, places.usable(), self._owed(run_id), checks) if judge else None
 
         def observe(answers):
             return self._observe(run_id, spec, matrix, plan, candidates, places, answers)
@@ -895,7 +907,7 @@ class Studio:
             judged = {item.candidate for item in seen.verdicts}
             found = cie.deliver(
                 spec, matrix, [item for item in seen.features if item.candidate in judged], seen.verdicts,
-                *(pick(answers, cls) for cls in (Interchange, Ranking)), policy, pick(answers, Confirmation))
+                *(pick(answers, cls) for cls in (Interchange, Ranking)), policy, pick(answers, Confirmation), pick(answers, Echo))
             return replace(found, used=(*seen.used, *found.used))
 
         saved = dict(places.looks)
@@ -963,7 +975,7 @@ class Studio:
         seen, places, _ = self._look(run_id)
         candidates, state = parse(tuple[CandidateVersion, ...], accepted(self.harness.candidates(run_id))["candidates"], "候选"), self._followed(run_id, seen).state
         plain, pictures = spec.bound([item.id for item in spec.fixed if not item.id.startswith(LOCK)]), places.usable()
-        model = ModelJudge(self.harness, run_id, plain, matrix, plan.tasks, candidates, pictures, self._owed(run_id), {}) if judge else None
+        model = ModelJudge(self.harness, run_id, plain, matrix, candidates, pictures, self._owed(run_id), {}) if judge else None
         result, _ = self._resolve(run_id, {"habit": Habit, "origin": Origin, "clash": Clash}, lambda answers: cie.recur(
             spec, matrix, state, candidates, pictures, *(pick(answers, cls) for cls in (Habit, Origin, Clash))), supplied, model)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
@@ -1411,6 +1423,18 @@ class Studio:
             how[f"{gap.candidate}/{gap.view}"] = {"again": follow}
         others += self._retry(run_id) if resend and self._decided(run_id) else []
         return others + self._submit(run_id, tasks, how)
+
+    def _extra(self, run_id: str, pictures) -> list[ExecutionTask]:
+        """用户另要的几张图。已经出过的改用 redo，没有关系用得到的视图出了也没有人看。"""
+        spec, matrix, *_ = self._saved(run_id)
+        (seen, places, _), views = self._look(run_id), cie.looked(matrix)
+        wanted = [tuple(key.partition("/")[::2]) for key in dict.fromkeys(pictures)]
+        for name, view in wanted:
+            if name not in places.parents or view not in views:
+                raise Refused("NOT_FOUND", f"没有 {name}/{view} 这张图可出。写成 方案/视图，这次看图用得到的视图是 {'、'.join(views)}")
+            if places.chain(name, view):
+                raise Refused("CONFLICT", f"{name}/{view} 已经出过，要重出用 redo")
+        return [self._preview(run_id, spec, matrix, name, view) for name, view in wanted]
 
     def _redone(self, run_id: str, request: dict) -> dict:
         """同一张图按现在的锁定写出来是什么样。要改正的问题和照着改的那张图照旧。"""

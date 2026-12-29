@@ -430,6 +430,11 @@ def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
     return normalize(parse(Matrix, matrix)).needed(task)
 
 
+def looked(matrix) -> tuple[str, ...]:
+    """看图判断用得到的全部视图。"""
+    return normalize(parse(Matrix, matrix)).looked
+
+
 def left(matrix, task: TaskSpec) -> tuple[str, ...]:
     """这项任务指定了状态之后，同一关系里还有哪些变量留给创作者定。"""
     return normalize(parse(Matrix, matrix)).left(task)

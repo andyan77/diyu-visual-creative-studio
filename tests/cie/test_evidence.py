@@ -58,10 +58,7 @@ class Eyes(Desk):
         assert found.status == "OK", found
         ready = {item.candidate for item in found.verdicts}
         given = [item for item in found.features if item.candidate in ready], found.verdicts
-        first = deliver(self.spec, self.rules, *given, policy=policy, confirmations=self.confirms)
-        answers = [(q.kind, self.answer(q)) for q in first.needs]
-        return deliver(self.spec, self.rules, *given, *([a for k, a in answers if k == kind] for kind in ("interchange", "ranking")),
-                       policy, self.confirms)
+        return self.settle(*given, policy, self.confirms)
 
 
 class EvidenceTest(unittest.TestCase):

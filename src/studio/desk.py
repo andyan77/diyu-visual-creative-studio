@@ -72,9 +72,10 @@ class Desk:
                 raise Refused(found["status"], found["reasons"][0])
         listed, rest = found.get("list", []), found.get("not_listed", found.get("candidates", []))
         chosen = found["choices"] if "choices" in found else self.studio.choices(self.run_id, self.stand_in)
-        if any(item["direction"] == OPEN for item in found.get("directions", [])) and OPEN not in {d["id"] for d in common["directions"]}:
-            common["directions"].append({
-                "id": OPEN, "level": found["policy"]["level"], "parent": None, "label": "已列关系之外的新发现", "views": list(common["views"])})
+        # 一处新关系一个方向，名字写在清单里。以前的清单合成一个，没有写。
+        common["directions"] += [
+            {"id": item["direction"], "level": levels[0], "parent": None, "label": item.get("label", "已列关系之外的新发现"), "views": list(common["views"])}
+            for item in found.get("directions", []) if item["direction"] not in {d["id"] for d in common["directions"]}]
         short = {item["candidate"]: item["reasons"] for item in found.get("receipt", {}).get("short", [])}
         return {
             **common, "status": found["status"], "delivery": found.get("delivery"), "saved": bool(key), "policy": found.get("policy"),

@@ -116,12 +116,18 @@ class Shown:
 
 @dataclass(frozen=True)
 class Discovery:
-    """已列关系之外的一项新关系：靠什么成立、作用于什么、相对已有方向新在哪里、在哪里看到。只在本次使用，不写回矩阵。"""
+    """已列关系之外的一项新关系：靠什么成立、作用于什么、相对已有方向新在哪里、在哪里看到。只在本次使用，不写回矩阵。
+
+    views 是要在哪几个视图里才看得清，这次没有那张图也照写。seen 是在这些图里看清了没有：yes 确实做到，no 看清了却没有做到，unclear 看不清、
+    被挡住、裁掉了或没有那张图。两项都写明、图也都合格，才有图证。
+    """
 
     relation: str
     subject: str
     effect: str
     where: str
+    views: tuple[str, ...] = added(())
+    seen: Literal["yes", "no", "unclear"] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -284,6 +290,19 @@ class Clash:
 
 
 @dataclass(frozen=True)
+class Echo:
+    """主责对一批合格方案里各处新关系的核对。also 是提出它的方案 → 也做到同一处的几份，unsure 是说不清的几份，没有列出的就是没有做到。"""
+
+    question_id: str
+    also: dict[str, tuple[str, ...]]
+    unsure: dict[str, tuple[str, ...]]
+    by: str
+    stand_in: bool
+    basis: str
+    model: str | None = None
+
+
+@dataclass(frozen=True)
 class Reviews:
     schema: Literal["reviews/1"]
     observations: tuple[Observation, ...] = ()
@@ -295,6 +314,7 @@ class Reviews:
     habits: tuple[Habit, ...] = added(())
     origins: tuple[Origin, ...] = added(())
     clashes: tuple[Clash, ...] = added(())
+    echoes: tuple[Echo, ...] = added(())
 
 
 # ---- 接续 ----
@@ -381,7 +401,10 @@ class Doubt:
 
 @dataclass(frozen=True)
 class Found:
-    """一项新关系和它的来源：reserved 按专业方声明的操作主动寻找，free 出自不指定做法的机会，natural 是别的任务自然带出的。"""
+    """一项新关系和它的来源：reserved 按专业方声明的操作主动寻找，free 出自不指定做法的机会，natural 是别的任务自然带出的。
+
+    lack 是图还证明不了它的原因。有这一项的不算新增，也不凭它判同判异。
+    """
 
     id: str
     relation: str
@@ -390,6 +413,7 @@ class Found:
     where: str
     source: Literal["reserved", "free", "natural"]
     level: Level
+    lack: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -750,10 +774,13 @@ class Held:
 
 @dataclass(frozen=True)
 class DirectionView:
+    """label 只给矩阵里没有的方向写，说明是哪一处新关系。"""
+
     direction: str
     level: str
     shown: tuple[str, ...]
     held: tuple[Held, ...]
+    label: str | None = added(None)
 
 
 @dataclass(frozen=True)

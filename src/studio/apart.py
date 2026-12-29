@@ -1,6 +1,6 @@
 """合格的方案里，实质不同的有几个。约定几个不同的、约定同一类作用要两个以上的，和数量说明，都从这里数。
 
-两份至少在一项关系上确证不同，或主责判定不能互换，才算不同。已确认可以互换的算一个。其余都是说不清，既不当成不同，也不当成相同。
+两份至少在一项关系上确证不同，或有一处新关系确证只有一方做到，或主责判定不能互换，才算不同。只是有没有报新关系，不算。已确认可以互换的算一个。其余都是说不清，既不当成不同，也不当成相同。
 """
 
 from __future__ import annotations
@@ -22,21 +22,21 @@ class Swaps:
 
 
 class Apart:
-    """features 和 verdicts 是现在的特征与合格判断。groups 是方案 → 与它可以互换的一组，unsure 是说不清的几对。"""
+    """features 和 verdicts 是现在的特征与合格判断，novel 是各份在已列关系之外的比较。groups 是方案 → 与它可以互换的一组，unsure 是说不清的几对。"""
 
-    def __init__(self, features, verdicts, swaps: Swaps):
-        self.names, self.swaps = sorted(item.candidate for item in verdicts if item.verdict == "qualified"), swaps
+    def __init__(self, features, verdicts, swaps: Swaps, novel: cie.Novel | None = None):
+        self.names, self.swaps, self.novel = sorted(item.candidate for item in verdicts if item.verdict == "qualified"), swaps, novel
         judged = [item for item in features if item.candidate in self.names]
-        novel, sure = {item.candidate for item in judged if item.discovery}, set()
+        sure = set()
         for item in cie.compare(judged).assessments:
             if item.result == "different" and item.level == "confirmed":
                 sure.add(tuple(sorted(item.pair)))
         self.groups, self.unsure = {name: frozenset([name]) for name in self.names}, []
         for pair in combinations(self.names, 2):
-            given = swaps.answers.get(pair, ())
-            if pair in sure or novel & set(pair) or "rejected" in given:
+            given, new = swaps.answers.get(pair, ()), novel and novel.pair(*pair)
+            if pair in sure or new == "different" or "rejected" in given:
                 continue
-            if not given or set(given) != {"confirmed"}:
+            if new == "unknown" or not given or set(given) != {"confirmed"}:
                 self.unsure.append(pair)
                 continue
             merged = self.groups[pair[0]] | self.groups[pair[1]]
@@ -156,7 +156,7 @@ def handed(due: list[dict], apart: Apart, state) -> dict | None:
 def between(apart: Apart, features, clash) -> list[dict]:
     """合格的方案两两之间：interchangeable 可互换，complementary 互补，conflict 不能同时采用，different 有差别，unknown 说不清。
 
-    按双向替换算：去掉其中一份，另一份给不了的确证作用写进 gives。各有对方给不了的，又核过可以同时采用，才算互补，只有一方多出的算有差别。
+    按双向替换算：去掉其中一份，另一份给不了的确证作用写进 gives，已列关系之外的也算，双方都做到的不算。各有对方给不了的，又核过可以同时采用，才算互补，只有一方多出的算有差别。
     clash 是主责核过的哪几对不能同时采用，没有核过为空。
     """
     held = {item.candidate: item for item in features if item.candidate in apart.names}
@@ -169,7 +169,8 @@ def between(apart: Apart, features, clash) -> list[dict]:
     found = []
     for a, b in combinations(apart.names, 2):
         key, mine = f"{a}、{b}", gives.get((a, b), {})
-        mine |= {name: [*mine.get(name, []), f"新关系：{new.effect}{'（只有文字主张）' if new.level == 'claimed' else ''}"] for name in (a, b) if (new := held[name].discovery)}
+        mine |= {name: [*mine.get(name, []), f"新关系：{new.effect}"] for name, other in ((a, b), (b, a))
+                 if (new := held[name].discovery) and new.level == "confirmed" and apart.novel and apart.novel.shares(name, other) is False}
         told = {"pair": [a, b], **({"gives": mine} if mine else {})}
         if apart.groups[a] == apart.groups[b]:
             found.append({**told, "relation": "interchangeable", "why": "主责确认用于这份委托时可以互换"})

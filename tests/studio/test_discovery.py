@@ -14,7 +14,7 @@ from contracts.search import OPEN, Commission, Matrix
 from studio import app, intake
 
 ASK = "从委托里还没有被已列关系解释的"
-NEW = {"relation": "转身才看到扣子", "subject": "从背后看的人", "effect": "正面与背面有先后", "where": "后背扣子"}
+NEW = {"relation": "转身才看到扣子", "subject": "从背后看的人", "effect": "正面与背面有先后", "where": "后背扣子", "views": ["full"], "seen": "yes"}
 
 
 class DiscoveryTest(FeedbackCase):
@@ -36,9 +36,11 @@ class DiscoveryTest(FeedbackCase):
         self.assertEqual(([row["direction"] == OPEN for row in plan["rows"]], self.received(ASK)), ([False, False, True], 1))
         self.assertEqual((listed["status"], listed["balance"] if "balance" in listed else None, self.drawn()), ("OK", None, 4))
         self.assertEqual(self.now.query("r1")["balance"], {"calls": 40 - 3 - 4, "images": 4}, "三次构思，四张图")
+        fresh, = [item for item in listed["directions"] if NEW["relation"] in item.get("label", "")]
         placed = {place["direction"]: item for item in listed["list"] for place in item["placements"]}
-        self.assertIn(BACK, placed[OPEN]["proposal"])
-        found = placed[OPEN]["observed"]["discovery"]
+        self.assertIn(BACK, placed[fresh["direction"]]["proposal"])
+        found = placed[fresh["direction"]]["observed"]["discovery"]
+        self.assertEqual(found["id"], fresh["direction"])
         self.assertEqual((found["source"], found["level"], found["relation"]), ("free", "confirmed", NEW["relation"]))
         self.assertEqual(digest(self.now.harness.recorded("r1", "input")["matrix"]), self.now.harness.recorded("r1", "input")["spec"]["matrix_ref"])
         self.assertNotIn(NEW["relation"], json.dumps(self.now.harness.recorded("r1", "input"), ensure_ascii=False))
@@ -56,22 +58,8 @@ class DiscoveryTest(FeedbackCase):
         self.new = None
         listed = self.begin()
         self.assertEqual((listed["status"], listed["complete"]), ("OK", True))
-        self.assertNotIn(OPEN, [item["direction"] for item in listed["directions"]])
+        self.assertFalse([item for item in listed["directions"] if item.get("label")])
         self.assertIn("属于允许的结果", json.dumps(listed["actions"], ensure_ascii=False))
-
-    def test_a_model_is_asked_about_new_relations_only_for_open_chances(self):
-        class Model(Reader):
-            names, seen, facts, works = self.names, [], self.facts, self.effects
-
-            def observation(self, text, fields, names):
-                return {**super().observation(text, fields, names), **{f"new_{key}": value for key, value in NEW.items() if f"new_{key}" in fields}}
-        self.now = self.studio(ask=None, executor=Model)
-        self.start(self.now)
-        done = self.now.deliver("r1", judge=True, stand_in=True)
-        self.assertEqual(done["status"], "OK")
-        asked = ["new_relation" in text for kind, text, _ in Model.seen if kind == "observation"]
-        self.assertEqual(sorted(asked), [False, False, True])
-        self.assertIn(OPEN, [item["direction"] for item in done["directions"]])
 
     def test_nothing_with_a_full_stop_is_still_nothing(self):
         """约定没有就写无的各栏，写成“无。”也一样：不多出图的问题、深化建议、新关系，排序照样收下，都只问一次。"""

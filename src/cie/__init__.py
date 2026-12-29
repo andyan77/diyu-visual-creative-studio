@@ -1,8 +1,8 @@
 """CIE：创意搜索引擎。纯计算，不访问模型、文件或宿主，相同输入得到相同结果。
 
 plan 规划任务，inherit 给出接续的起点，observe 认出实际作用，compare 比较候选，advance 更新搜索状态并建议下一步，
-reassign 判断留下的机会要不要换任务，recur 找出成果里反复出现的地方并核它的来源，deliver 组织清单，merging 核对一组合并还是不是请用户确认的那一组，
-needed 列出看清一项任务的结果要哪些视图，brief 列出一项任务要求做什么，left 列出同一关系里留给创作者定的变量。
+reassign 判断留下的机会要不要换任务，recur 找出成果里反复出现的地方并核它的来源，deliver 组织清单，Novel 核各份在已列关系之外的新关系是不是同一处，merging 核对一组合并还是不是请用户确认的那一组，
+needed 列出看清一项任务的结果要哪些视图，looked 列出看图判断用得到的全部视图，brief 列出一项任务要求做什么，left 列出同一关系里留给创作者定的变量。
 holding 把一项锁定写成任务要守的要求，meaning 给出一类作用在一份矩阵里的含义，供核对锁定是否还是原来的意思。
 touched 列出一项任务会改动哪几项锁定，规划时的拒绝和给用户的提示都取它。
 usable 给出去掉已隔离部分的矩阵，供展示和表达用。wished 按状态数估算要几次机会。
@@ -21,10 +21,11 @@ for _name, _version in NEEDS.items():
 from cie.delivery import deliver, merging
 from cie.feedback import reassign
 from cie.matrix import usable
+from cie.novel import Novel
 from cie.observing import compare, observe
-from cie.planning import brief, holding, inherit, isolated, left, meaning, met, needed, plan, touched, wished
+from cie.planning import brief, holding, inherit, isolated, left, looked, meaning, met, needed, plan, touched, wished
 from cie.recurring import recur
 from cie.state import advance, fillable, owing
 from cie.tasks import satisfies
 
-__all__ = ["VERSION", "advance", "brief", "compare", "deliver", "fillable", "holding", "inherit", "isolated", "left", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "touched", "usable", "wished"]
+__all__ = ["VERSION", "Novel", "advance", "brief", "compare", "deliver", "fillable", "holding", "inherit", "isolated", "left", "looked", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "touched", "usable", "wished"]

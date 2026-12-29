@@ -12,7 +12,7 @@ from harness import Refused
 from harness.core import DRAWN
 
 # 带来的回答和用户决定。演练的另有一份，各自原样带来。
-ANSWERED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "merge", "rehearsal-merge")
+ANSWERED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "echo", "merge", "rehearsal-merge")
 CHOSEN, LOCKED = ("choice", "rehearsal-choice"), ("lock", "rehearsal-lock")
 
 

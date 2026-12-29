@@ -154,4 +154,4 @@ def traced(found: dict, inputs: dict, plan, content_of) -> dict:
 
 
 # 清单依据的判断和用户确认，各存在这些种类里。
-JUDGED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "finding", "merge", "rehearsal-merge", "reassign", "rehearsal-reassign")
+JUDGED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "echo", "finding", "merge", "rehearsal-merge", "reassign", "rehearsal-reassign")

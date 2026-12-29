@@ -101,12 +101,13 @@ class Desk:
     """冻结的一次搜索回放。候选和主责判断用简写给出，依次走真实的 observe、advance、deliver。
 
     works：候选名 → {task: (方向, 操作), effects: {关系: 作用}, response, verdict, develop}，缺省为合格的完整响应。
-    swaps：（交付方向，候选对）→ 互换判断。ranks：交付方向 → 排序，缺省按候选名依次排列。
+    swaps：（交付方向，候选对）→ 互换判断，只写候选对的各方向都用它。ranks：交付方向 → 排序，缺省按候选名依次排列。
+    echo、unsure：提出新关系的一版 → 也做到的、说不清的几版，缺省别的都没有做到。
     """
 
-    def __init__(self, works, rules=None, swaps=None, ranks=None, temporary=(), **changes):
+    def __init__(self, works, rules=None, swaps=None, ranks=None, temporary=(), echo=None, unsure=None, **changes):
         self.works, self.rules, self.swaps, self.ranks = works, rules or review_rules(), swaps or {}, ranks or {}
-        self.temporary = temporary
+        self.temporary, self.echo, self.unsure = temporary, echo or {}, unsure or {}
         used = sorted({work.get("task", ("ra", "Vary")) for work in works.values()} - {("open", "unspecified")})
         required = [{"direction": name, "operator": operator} for name, operator in used]
         self.spec = spec(self.rules, **{"opportunities": 4, "required": required, **changes})
@@ -142,7 +143,9 @@ class Desk:
             return {**base, "basis": "看过", "verdict": work.get("verdict", "qualified"), "develop": work.get("develop")}
         if question.kind == "interchange":
             where, a, b = question.subject.split(":")
-            return {**base, "basis": "看过", "answer": self.swaps.get((where, a + b), "unknown")}
+            return {**base, "basis": "看过", "answer": self.swaps.get((where, a + b), self.swaps.get("".join(sorted(a + b)), "unknown"))}
+        if question.kind == "echo":
+            return {**base, "basis": "逐份看过", "also": self.echo, "unsure": self.unsure}
         names = question.materials[2:]
         order = self.ranks.get(question.subject, [[name] for name in sorted(names)])
         return {**base, "order": order, "reasons": {name: f"{name} 的理由" for name in names}}
@@ -163,12 +166,18 @@ class Desk:
     def deliver(self, **policy):
         seen = self.observe()
         assert seen.status == "OK", seen.reasons
-        first = deliver(self.spec, self.rules, seen.features, seen.verdicts, policy=policy)
-        if first.status != "NEEDS":
-            return first
-        answers = [(question.kind, self.answer(question)) for question in first.needs]
-        return deliver(self.spec, self.rules, seen.features, seen.verdicts, [a for kind, a in answers if kind == "interchange"],
-                       [a for kind, a in answers if kind == "ranking"], policy)
+        return self.settle(seen.features, seen.verdicts, policy)
+
+    def settle(self, features, verdicts, policy, confirms=()):
+        """答完组织清单要问的。有新关系的先核是不是同一处，再问互换和排序。"""
+        answers = {"interchange": [], "ranking": [], "echo": []}
+        for _ in range(4):
+            found = deliver(self.spec, self.rules, features, verdicts, answers["interchange"], answers["ranking"], policy, confirms, answers["echo"])
+            if found.status != "NEEDS":
+                break
+            for question in found.needs:
+                answers[question.kind].append(self.answer(question))
+        return found
 
     def start(self):
         return advance(None, {"start": {"plan": self.plan, "matrix": self.rules}})

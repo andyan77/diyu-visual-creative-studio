@@ -309,7 +309,7 @@ async function view(id, showing) {
             return h("button", {"aria-pressed": String(on), onclick: () => hold(id, key, !on, () => view(id, now?.ref))}, (on ? "已锁定：" : "锁定：") + data.relations[key]);
           }))) : null,
         cea.observed?.discovery && block("已列关系之外的新发现", h("p", {}, `${cea.observed.discovery.relation}。作用于${cea.observed.discovery.subject}，${cea.observed.discovery.effect}。在${cea.observed.discovery.where}看到`),
-          h("p", {class: "soft"}, cea.observed.discovery.level === "confirmed" ? "有图为证" : "只有文字，没有图证")),
+          h("p", {class: "soft"}, cea.observed.discovery.level === "confirmed" ? "有图为证" : `没有图证：${cea.observed.discovery.lack || "只有文字"}`)),
         cea.verdict && block("是否合格", h("p", {}, ANSWERS[cea.verdict.verdict], "。", cea.verdict.basis), cea.verdict.develop && h("p", {class: "soft"}, "还可深化：", cea.verdict.develop), who(cea.verdict)),
         card.placements.length ? block("在哪些方向入选", card.placements.map(place => h("p", {}, h("button", {class: "link", onclick: () => { box.close(); change({direction: [place.direction]}); }}, `${title(place.direction)} 第 ${place.rank} 名`), "　", place.reason))) : null,
         cea.images.some(item => item.issue || item.reused || item.visibility !== "confirmed") ? block("图片说明", list(cea.images.flatMap(item => [
