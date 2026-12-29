@@ -599,8 +599,8 @@ def _explain_gap(tasks, spec, resources, spend=need) -> list[str]:
     if missing:
         return [
             " ".join(filter(None, [f"必保任务 {r.direction}", r.operator, "、".join(f"{c.dimension}={c.state}" for c in r.states)])) + " 没有可用备选" for r in missing]
-    # 多带几行只会用得更多，正好各占一行的就是最省的。
-    enough = [c for c in itertools.combinations(tasks, len(spec.required)) if _covers_required(c, spec.required)]
+    # 多带几行只会用得更多，正好各占一行的就是最省的。没有必保的也至少要排一行。
+    enough = [c for c in itertools.combinations(tasks, len(spec.required) or 1) if _covers_required(c, spec.required)]
     reasons = [
         f"{name}至少需要 {least}，可用 {available}"
         for name, available, amount in _limits(tasks, spec, resources, spend)

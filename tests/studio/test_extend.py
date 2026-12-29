@@ -47,6 +47,25 @@ class GapTest(CastingCase):
         after = self.studio().query("r1")
         self.assertEqual((after["records"], after["positions"], after["plan"]), (before["records"], before["positions"], before["plan"]))
 
+    def test_nothing_judged_or_chosen_reaches_a_new_scheme(self):
+        """父运行判过、排过、选过之后再补：新方案的实收正文里没有别的方案、评语和选定。"""
+        mark, lead = "评语标记-紫檀木匣", self.lead
+
+        def marked(question):
+            given = lead(question)
+            return {name: mark if name == "basis" else dict.fromkeys(value, mark) if name == "reasons" else value for name, value in given.items()}
+        self.lead = marked
+        first = self.begin()
+        self.ok(self.now.choose("r1", first["delivery"], self.of("home")))
+        self.assertIn(mark, str(self.now.harness.recorded("r1", "observation")))
+        others = [item["proposal"] for item in self.now.harness.recorded("r1", "candidate").values()]
+        self.ok(self.extend(fill=WANTED))
+        mine = {row["request_id"] for row in self.mine("r2")}
+        sent = [text for key, text in self.texts() if key in mine and "选稿预览图" not in text]
+        self.assertEqual((len(sent), len(others)), (3, 2))
+        for text in sent:
+            self.assertEqual([words for words in (mark, *map(self.of, ("home", "street")), first["delivery"], *others) if words in text], [])
+
     def test_a_scheme_counts_for_one_promise_only(self):
         """同一方案兼有几种作用，也只抵一项。"""
         self.commission["wanted"] = [*self.commission["wanted"], {"relation": "cast", "effect": "calm", "count": 2}]

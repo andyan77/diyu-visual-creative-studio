@@ -69,6 +69,7 @@ class Requirement:
 
     quote 是委托里的原话。alone 表示两次互不相见的列举里只有一次列出它。
     required 管哪些任务必须派出去，派发前核。wanted 管成果里哪类作用至少要几个合格的，成果判过之后核。
+    distinct 是这句原话里写明的数目：至少要几个明显不同的方案。原话没有写数目的不填。
     """
 
     id: str
@@ -80,6 +81,7 @@ class Requirement:
     wanted: tuple[Want, ...] = ()
     open: str | None = None
     why: str | None = None
+    distinct: int | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,7 @@ class Commission:
     反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
     opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
     separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
+    distinct 是至少要几个合格且实质不同的方案，只由应用入口在成果判过之后核。它不是机会数，不会因此多派。
     """
 
     schema: Literal["commission/1"]
@@ -137,6 +140,7 @@ class Commission:
     opportunity_limit: int | None = added(None)
     separate: bool | None = added(None)
     prepared: Prepared | None = added(None)
+    distinct: int | None = added(None)
 
 
 @dataclass(frozen=True)

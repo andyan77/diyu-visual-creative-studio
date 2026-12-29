@@ -187,11 +187,7 @@ class CanonicalMatrix:
         lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
         lines += [f"本次已定，不再改变：{self._said(Chosen(*item))}" for item in sorted(self.rules.settled)]
         lines += [f"成立条件：{line}" for line in self._bound(task)]
-        for item in task.states if quoted else ():
-            variable = self.variables[item.dimension]
-            lines += [f"专业依据（{found.id}）：{found.text}" for found in variable.basis]
-            lines += [f"“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
-        lines += self._loose(task) if quoted else []
+        lines += self._sources(task) if quoted else []
         lines += [f"沿用默认前提：{self.defaults[name].text}" for name in task.keeps]
         if task.opens:
             lines.append(f"本任务开放：不再要求“{self.defaults[task.opens].text}”，可以改变它")
@@ -209,14 +205,22 @@ class CanonicalMatrix:
         taken = {item.dimension for item in task.states} | {name for name, _ in self.rules.settled}
         return tuple(name for name in self.relations[task.relation].dimensions if self.variables[name].states and name not in taken)
 
-    def _loose(self, task: TaskSpec) -> list[str]:
-        """留给创作者定的变量的专业资料。同一条原文只附一次，已经作为依据附过的不重复。"""
-        told, lines = {found.id for item in task.states for found in self.variables[item.dimension].basis}, []
-        for name in self.left(task):
-            variable = self.variables[name]
-            lines += [f"{LOOSE}（{found.id}）：{found.text}" for found in variable.basis if found.id not in told]
-            told |= {found.id for found in variable.basis}
-            lines += [f"{LOOSE}：“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
+    def _sources(self, task: TaskSpec) -> list[str]:
+        """指定的变量的专业依据，和留给创作者定的变量的参考资料。同一段原文只附一次，写明是哪几条、用于哪几个变量。"""
+        named, loose, uses, told, lines = [item.dimension for item in task.states], self.left(task), {}, set(), []
+        # 原文 → 引用它的条目编号，和用到它的变量。
+        for name in (*named, *loose):
+            for found in self.variables[name].basis:
+                ids, labels = uses.setdefault(found.text, ({}, {}))
+                ids[found.id], labels[f"“{self.variables[name].label}”"] = None, None
+        for name in (*named, *loose):
+            variable, free = self.variables[name], name in loose
+            for found in variable.basis:
+                if found.text not in told:
+                    told.add(found.text)
+                    ids, labels = uses[found.text]
+                    lines.append(f"{LOOSE if free else '专业依据'}（{'、'.join(ids)}{'，用于' + '、'.join(labels) if len(labels) > 1 else ''}）：{found.text}")
+            lines += [f"{f'{LOOSE}：' if free else ''}“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
         return lines
 
     def _bound(self, task: TaskSpec) -> list[str]:

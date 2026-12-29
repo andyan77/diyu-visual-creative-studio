@@ -26,7 +26,7 @@ from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResul
 from contracts.versions import loaded
 from harness import Harness, Moved, Refused
 from harness.core import DRAWN
-from studio import adapt, experts, review
+from studio import adapt, apart, experts, review
 from studio.carry import prepare, uses
 from studio.express import FIELDS, ISSUE, NOTE, contrast, express, picture, returns, segments, statements
 from studio.intake import freeze
@@ -617,7 +617,28 @@ class Studio:
         due, promised = self._owing(matrix, found.due), self._owing(matrix, found.promised)
         account = {"complete": found.complete, **({"due": due} if due else {}), **({"promised": promised} if promised else {})}
         given = self.harness.recorded(run_id, "input").get("commission")
-        return {**account, **review.fulfilled(given and parse(Commission, given), matrix, plan, found, account)}
+        commission, counted = given and parse(Commission, given), None
+        if commission and (commission.distinct or any(item["count"] > 1 for item in due)):
+            counted = self._apart(run_id, matrix, found.state.features, found.state.verdicts)
+            apart.recount(due, counted, found.state)
+        return {**account, **review.fulfilled(commission, matrix, plan, found, account, counted)}
+
+    def _apart(self, run_id: str, matrix: Matrix, features: dict, verdicts: dict) -> apart.Apart:
+        """合格的方案里哪些实质不同。互换判断按现在的特征重新对一遍，过时的不用，与清单按哪一层、看哪几个方向无关。"""
+        spec, saved = self._saved(run_id)[0], self.harness.recorded(run_id, "interchange")
+        judged, answers, asked, waiting = [features[name] for name in verdicts], {}, {}, set()
+        for level in sorted({item.level for item in matrix.delivery_directions}):
+            for question in cie.deliver(spec, matrix, judged, tuple(verdicts.values()), policy={"level": level}).needs:
+                if question.kind != "interchange":
+                    continue
+                pair = tuple(sorted(question.materials[-2:]))
+                if question.id in saved:
+                    answers.setdefault(pair, {})[question.id] = saved[question.id]["answer"]
+                else:
+                    waiting.add(pair)
+        asked = {pair: tuple(found) for pair, found in answers.items()}
+        return apart.Apart(judged, verdicts.values(), apart.Swaps(
+            {pair: tuple(found.values()) for pair, found in answers.items()}, asked, frozenset(waiting - set(answers))))
 
     def _agreed(self, run_id: str) -> dict:
         """还没有计划时的两个判断，连同要求有没有确认列全。"""
@@ -900,14 +921,9 @@ class Studio:
                 "receipt": Receiver(self.harness, run_id).check(content), "choices": self.choices(run_id, stand_in, ceas),
                 "offers": [{"question_id": q.id, "direction": q.subject.partition(":")[0], "text": q.text, "members": list(q.materials[2:])}
                            for q in result.offers]}
-        swaps: dict[tuple, list[str]] = {}
-        for item in used:
-            if isinstance(item, Interchange):
-                pair = self.harness.recorded(run_id, "question")[item.question_id]["materials"][-2:]
-                swaps.setdefault(tuple(sorted(pair)), []).append(item.answer)
         report["amounts"] = review.tally(
             plan, accepted(self.harness.query(run_id))["positions"], pool, run_id,
-            review.distinct(seen.features, seen.verdicts, comparisons, swaps), len(content["list"]))
+            self._apart(run_id, matrix, features, verdicts).exact(), len(content["list"]))
         return {**report, "delivery": key, **content}
 
     def _known_limits(self, executors) -> tuple[str, ...]:

@@ -1,0 +1,189 @@
+"""合格的方案里，实质不同的有几个。约定几个不同的、约定同一类作用要两个以上的，和数量说明，都从这里数。
+
+两份至少在一项关系上确证不同，或主责判定不能互换，才算不同。已确认可以互换的算一个。其余都是说不清，既不当成不同，也不当成相同。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import combinations
+
+import cie
+
+
+@dataclass(frozen=True)
+class Swaps:
+    """已有的互换判断。answers 是一对方案在各交付方向上的回答，asked 是同一对的问题编号，open 是还没有回答的几对。"""
+
+    answers: dict[tuple[str, str], tuple[str, ...]]
+    asked: dict[tuple[str, str], tuple[str, ...]]
+    open: frozenset[tuple[str, str]]
+
+
+class Apart:
+    """features 和 verdicts 是现在的特征与合格判断。groups 是方案 → 与它可以互换的一组，unsure 是说不清的几对。"""
+
+    def __init__(self, features, verdicts, swaps: Swaps):
+        self.names, self.swaps = sorted(item.candidate for item in verdicts if item.verdict == "qualified"), swaps
+        judged = [item for item in features if item.candidate in self.names]
+        novel, sure = {item.candidate for item in judged if item.discovery}, set()
+        for item in cie.compare(judged).assessments:
+            if item.result == "different" and item.level == "confirmed":
+                sure.add(tuple(sorted(item.pair)))
+        self.groups, self.unsure = {name: frozenset([name]) for name in self.names}, []
+        for pair in combinations(self.names, 2):
+            given = swaps.answers.get(pair, ())
+            if pair in sure or novel & set(pair) or "rejected" in given:
+                continue
+            if not given or set(given) != {"confirmed"}:
+                self.unsure.append(pair)
+                continue
+            merged = self.groups[pair[0]] | self.groups[pair[1]]
+            self.groups.update(dict.fromkeys(merged, merged))
+        self.blurred = {frozenset(self.groups[name] for name in pair) for pair in self.unsure}
+
+    def most(self) -> int:
+        """说不清的都算不同，最多有几个。"""
+        return len(set(self.groups.values()))
+
+    def exact(self) -> int | None:
+        """有说不清的就是未知。"""
+        return None if self.unsure else self.most()
+
+    def same(self, names=None) -> list[list[str]]:
+        """已确认可以互换的各组。names 限定只看哪些方案。"""
+        within = set(self.names if names is None else names)
+        return sorted(sorted(group & within) for group in set(self.groups.values()) if len(group & within) > 1)
+
+    def clear(self, a: str, b: str) -> bool:
+        """确实不同。"""
+        one, two = self.groups[a], self.groups[b]
+        return one != two and frozenset((one, two)) not in self.blurred
+
+    def surely(self, needs: list[tuple[int, list[str]]]) -> bool:
+        """只认确实不同的，能不能把各项都凑够：每项要几个、可以从哪些方案里选。同一项里的彼此不同，一份方案只抵一项。"""
+        def pick(at: int, left: int, options: list[str], taken: tuple[str, ...], used: frozenset[str]) -> bool:
+            if not left:
+                return at + 1 == len(needs) or pick(at + 1, *needs[at + 1], (), used)
+            if len(options) < left:
+                return False
+            name, *rest = options
+            return name not in used and all(self.clear(name, other) for other in taken) and pick(
+                at, left - 1, rest, (*taken, name), used | {name}) or pick(at, left, rest, taken, used)
+        return not needs or pick(0, *needs[0], (), frozenset())
+
+    def share(self, needs: list[tuple[int, list[str]]]) -> list[list[str]]:
+        """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，一份方案只抵一项。"""
+        given: dict[str, int] = {}
+
+        def place(need: int, seen: set, barred=frozenset()) -> bool:
+            """给这一项再找一份。占着的那份能挪去别处的先挪。barred 是它刚让出的那一份。"""
+            mine = {self.groups[name] for name, holder in given.items() if holder == need}
+            for name in needs[need][1]:
+                if (need, name) in seen or name in barred or self.groups[name] in mine:
+                    continue
+                seen.add((need, name))
+                holder = given.get(name)
+                if holder is None:
+                    given[name] = need
+                    return True
+                del given[name]
+                given[name] = need
+                if place(holder, seen, {name}):
+                    return True
+                given[name] = holder
+            return False
+        for need, (count, _) in enumerate(needs):
+            for _ in range(count):
+                if not place(need, set()):
+                    break
+        return [sorted(name for name, holder in given.items() if holder == need) for need in range(len(needs))]
+
+
+def _able(names, state, relation: str, effect: str) -> list[str]:
+    """哪几份确证做到了这一类作用。"""
+    return [name for name in names if (trait := state.features[name].traits.get(relation)) and (trait.effect, trait.level) == (effect, "confirmed")]
+
+
+def recount(due: list[dict], apart: Apart, state) -> None:
+    """约定同一类作用要几个的，可以互换的只算一个。从全部合格的方案里数，不只看分到名下的那几份。
+
+    比原来缺得更多的，改写 have 和 short，写明哪几组可以互换（same）。凑不凑得够要看说不清的几对的，写明是哪几对（unclear）。
+    """
+    needs = [(item["count"], _able(apart.names, state, item["relation"], item["effect"])) for item in due]
+    shares = apart.share(needs)
+    for item, (count, options), mine in zip(due, needs, shares):
+        if count - len(mine) > item["short"]:
+            item.update(have=mine, short=count - len(mine), same=apart.same(options))
+    sure = [(len(mine), options) for (_, options), mine in zip(needs, shares)]
+    if apart.surely(sure):
+        return
+    doubtful = [n for n, need in enumerate(sure) if need[0] > 1 and not apart.surely([need])] or [n for n, need in enumerate(sure) if need[0] > 1]
+    for n in doubtful:
+        if not due[n]["short"]:
+            due[n]["unclear"] = [list(pair) for pair in apart.unsure if set(pair) <= set(needs[n][1])]
+
+
+def unsettled(matrix, state, apart: Apart, due, required, pairs, only=None) -> dict[str, str]:
+    """有几对说不清能不能互换：为什么，怎样核清。作用没有确证的不一定核得清，另写怎样再补一份。"""
+    said, steps = "、".join(f"{a} 与 {b}" for a, b in pairs), []
+    if waiting := [pair for pair in map(tuple, pairs) if pair in apart.swaps.open]:
+        steps.append(f"执行 deliver，答完 {'、'.join(f'{a} 与 {b}' for a, b in waiting)} 能不能互换")
+    if vague := [key for pair in map(tuple, pairs) if pair not in apart.swaps.open for key in apart.swaps.asked.get(pair, ())]:
+        steps.append(f"看清以后用 deliver --reviews 更正互换判断 {'、'.join(vague)}")
+    if blind := [pair for pair in map(tuple, pairs) if pair not in apart.swaps.open and pair not in apart.swaps.asked]:
+        steps.append(f"{'、'.join(f'{a} 与 {b}' for a, b in blind)} 的作用还没有都确证，执行 deliver，照 actions 核。核不清的另补一份：{refill(matrix, state, apart, due, required, 1, only, blind)}")
+    return {"why": f"{said} 是不是实质不同还说不清", "next": "。".join(steps)}
+
+
+def refill(matrix, state, apart: Apart, due, required, count: int, only=None, doubtful=()) -> str:
+    """怎样再补 count 份。only 是只补这一类作用，不写就优先补还没有合格方案的作用。doubtful 是说不清同不同的几对。
+
+    已经够数的作用，接续时不会再补。因为可以互换或说不清才不够的，接续时只带其中一份，缺口就露出来了，才补得了。
+    必保任务只有那一份方案的，不能不带。这样还露不出缺口的，接续补不了。
+    """
+    same = {item.id: item.same_as or item.id for item in matrix.relations}
+    ways = sorted((bool(use.opens), way.priority) + ((same.get(aim.relation, aim.relation), aim.effect),)
+                  for way in cie.usable(matrix).search_directions for use in way.operators for aim in use.fills)
+    has = {(key, trait.effect) for name in apart.names for key, trait in state.features[name].traits.items()}
+    aims = [only] if only else sorted(dict.fromkeys(aim for *_, aim in ways), key=lambda aim: aim in has)
+    every, extra = {name: state.tasks[place.task_id] for place in state.progress.values() for name in place.candidates}, set()
+
+    def kept_all(gone: set[str]) -> bool:
+        return sum(cie.met(matrix, required, [task for name, task in every.items() if name not in gone])) == sum(cie.met(matrix, required, list(every.values())))
+    for group in (*apart.same(), *doubtful):
+        for name in reversed(group):
+            if len(set(group) - extra) > 1 and name not in extra and kept_all({*extra, name}):
+                extra.add(name)
+    for spare in (set(), extra) if extra else (set(),):
+        kept = [name for name in apart.names if name not in spare]
+        room = {(item.relation, item.effect): item.count - len(_able(kept, state, item.relation, item.effect)) if spare else item.short for item in due}
+        picked = []
+        for turn in range(count):
+            picked += [aim for aim in aims if turn < room.get(aim, count)][:count - len(picked)]
+        if len(picked) == count:
+            only_these = "".join(f" --candidate {name}" for name in every if name not in spare) if spare else ""
+            told = "接续时可以互换或说不清的只带一份，" if spare else ""
+            return f"{told}用 extend{only_these}{''.join(f' --fill {relation}={effect}' for relation, effect in picked)} 补，每补一个占一次机会，仍在授权和余额之内"
+    return "接续补不了，另开一次运行，把 opportunities 写大"
+
+
+def lacking(wanted: int, matrix, state, apart: Apart, due, required, done: bool) -> dict | None:
+    """约定至少几个实质不同的合格方案，现在还差什么。够了为空。"""
+    most, told = apart.most(), {"kind": "distinct", "what": f"至少 {wanted} 个实质不同的合格方案", "count": wanted}
+    if most >= wanted:
+        return None if apart.surely([(wanted, apart.names)]) else {**told, **unsettled(matrix, state, apart, due, required, apart.unsure)}
+    placed = [name for place in state.progress.values() for name in place.candidates]
+    unjudged = [name for name in placed if name not in state.verdicts]
+    coming = sum(place.state not in ("returned", "stopped", "abandoned") for place in state.progress.values())
+    merged = "，".join(f"{'、'.join(group)} 已确认可以互换，只算一个" for group in apart.same())
+    why = f"现在合格且实质不同的最多 {most} 个" + (f"：{merged}" if merged else "")
+    if (limit := most + len(unjudged) + coming) < wanted and (coming or unjudged):
+        why += f"。这次计划全部做完也最多 {limit} 个，不会自动加机会"
+    if not done:
+        step = "先照各位置的 next 把这次运行做完，不够再接续"
+    elif unjudged:
+        step = "先执行 deliver，把还没有判的方案判完，不够再接续"
+    else:
+        step = refill(matrix, state, apart, due, required, wanted - most)
+    return {**told, "short": wanted - most, "why": why, "next": step}

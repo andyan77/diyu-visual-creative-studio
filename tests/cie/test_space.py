@@ -236,6 +236,35 @@ class StandingTest(unittest.TestCase):
         self.assertIn("本次不许", " ".join(found.reasons))
 
 
+class SharedThingsTest(unittest.TestCase):
+    """实物、时间和数量，CIE 不认识。写成不能同时成立的才拦得住，没有写的照排，靠专业核对去查。"""
+
+    def taken(self, space, **extra):
+        return [dict(row) for row in picked(solve(rules({"甲": space}, **extra), 9, max_candidates=16))]
+
+    def test_one_spare_scarf_for_two_people(self):
+        space = {"左边的人": ["自己的", "备用围巾"], "右边的人": ["自己的", "备用围巾"]}
+        both = {name: "备用围巾" for name in space}
+        self.assertIn(both, self.taken(space), "没有写，程序推不出来")
+        told = self.taken(space, conflicts=[{"states": [pick(*item) for item in both.items()], "reason": "备用围巾只有一条"}])
+        self.assertNotIn(both, told)
+        self.assertEqual(len(told), 3, "各自换照常排")
+
+    def test_taking_turns_is_fine_at_the_same_time_is_not(self):
+        space = {"左边的人用灯": ["上午", "下午"], "右边的人用灯": ["上午", "下午"]}
+        given = [{"states": [pick(name, when) for name in space], "reason": "灯只有一盏"} for when in ("上午", "下午")]
+        self.assertEqual(sorted(tuple(row.values()) for row in self.taken(space, conflicts=given)), [("上午", "下午"), ("下午", "上午")])
+        self.assertEqual(len(self.taken(space)), 4)
+
+    def test_two_chairs_for_three_people(self):
+        space = {f"第{n}人": ["坐", "站"] for n in "一二三"}
+        everyone = {name: "坐" for name in space}
+        told = self.taken(space, conflicts=[{"states": [pick(*item) for item in everyone.items()], "reason": "椅子只有两把"}])
+        self.assertNotIn(everyone, told)
+        self.assertEqual(max(list(row.values()).count("坐") for row in told), 2, "两个人坐照常排")
+        self.assertIn(everyone, self.taken(space))
+
+
 class PremiseTest(unittest.TestCase):
     """要解除一条前提的任务，不能再取仍在保留它的状态。"""
 
@@ -314,6 +343,14 @@ class AmountsTest(unittest.TestCase):
         told = found.amounts
         self.assertEqual((told.variables, told.states, told.combinations, told.counted, told.opportunities, told.arranged), (2, 5, 6, True, 2, 2))
         self.assertEqual([(item.dimension, item.reason) for item in told.untried], [("a", "机会、方案份数已经用完")])
+
+    def test_a_shortage_is_named_with_or_without_must_haves(self):
+        """缺哪一项就说哪一项，没有写必保任务的也一样，不说成“单独都够”。"""
+        given = rules({"甲": {"a": ["一", "二"]}})
+        given["search_directions"][0]["operators"][0]["cost"] = {"打样": 2}
+        for asked in ((), [must("甲", a="一")]):
+            with self.subTest(asked):
+                self.assertEqual(plan(spec(given, opportunities=1, required=asked), given, {}, {"calls": 9, "打样": 1}).reasons, ("打样至少需要 2，可用 1",))
 
     def test_what_blocked_a_state_is_named(self):
         given = rules({"甲": {"a": ["一", "二", "三"]}}, conflicts=[{"states": [pick("a", "三")], "reason": "本次不许"}])
@@ -454,6 +491,19 @@ class WordsTest(unittest.TestCase):
         self.assertEqual((bare.states, left(given, bare)), ((), ()))
         for words in (REST, LOOSE):
             self.assertNotIn(words, str(brief(given, bare)))
+
+    def test_a_source_shared_by_several_variables_is_sent_once(self):
+        """三个变量共用一条原文，其中一个没有指定：只附一次，写明用于哪三个。两个编号引的是同一段的也只附一次，两个编号都写。不同的原文一条不少，同号不同文的也算不同。"""
+        given = self.given(varies=["松紧", "明暗"])
+        shared = {"id": "K7", "text": "原文：松紧看外沿"}
+        given["relations"][0]["dimensions"] = ["松紧", "明暗", "层次"]
+        given["dimensions"][2]["basis"] = [shared, {"id": "K8", "text": "原文：明暗看交界"}, {"id": "K7", "text": "原文：同号的另一段"}]
+        given["dimensions"].append({"id": "层次", "type": "open", "label": "层次多少", "basis": [{"id": "K9", "text": "原文：层次看重叠"}, {"id": "K10", "text": "原文：层次看重叠"}, shared],
+                                    "states": [{"id": name, "text": name} for name in ("单", "叠")]})
+        lines = [line for line in brief(given, next(task for task in solve(given, 4).plan.tasks if task.direction == "甲")) if "原文：" in line]
+        self.assertEqual(sorted(lines), sorted([
+            "专业依据（K7，用于“明暗”、“松紧程度”、“层次多少”）：原文：松紧看外沿", "专业依据（K8）：原文：明暗看交界", "专业依据（K7）：原文：同号的另一段",
+            f"{LOOSE}（K9、K10）：原文：层次看重叠"]))
 
     def test_inverting_reads_differently_from_varying(self):
         vary_, invert = self.given(), self.given(op="Invert")

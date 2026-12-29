@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 import cie
+from cie.matrix import PARAMETERS
 from contracts.codec import ContractError, added, digest, parse, text_digest
 from contracts.search import (
     Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Judgment, Material, Matrix, OperatorUse, Prepared,
@@ -185,10 +186,11 @@ def adjusted(inventory: Inventory, changes: tuple[Adjustment, ...]) -> list[str]
 
 @dataclass(frozen=True)
 class Asked:
-    """一次列举里的一条要求。quote 是委托里的原话。"""
+    """一次列举里的一条要求。quote 是委托里的原话。distinct 是原话里写明要几个明显不同的方案。"""
 
     quote: str
     text: str
+    distinct: int | None = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,42 @@ class Said:
 
     quote: str
     apart: bool
+
+
+NUMBER = re.compile(r"\d+|[零一二两三四五六七八九十]+")
+DIGITS = {**{name: n for n, name in enumerate("零一二三四五六七八九")}, "两": 2}
+
+
+def _numbers(text: str) -> set[int]:
+    """一句话里写出来的数目，认阿拉伯数字和一百以内的中文数字。"""
+    found = set()
+    for word in NUMBER.findall(text):
+        if word.isdigit():
+            found.add(int(word))
+        elif word.count("十") == 1 and len(word) <= 3:
+            tens, _, ones = word.partition("十")
+            if len(tens) < 2 and len(ones) < 2:
+                found.add(DIGITS.get(tens, 1) * 10 + DIGITS.get(ones, 0))
+        elif len(word) == 1 and word in DIGITS:
+            found.add(DIGITS[word])
+    return found
+
+
+def miscounted(items: tuple[Asked, ...]) -> list[str]:
+    """要几个不同的，只能照抄原话里的数目。"""
+    return [f"“{item.quote}”里没有写要 {item.distinct} 个。distinct 只照抄原话里两个以上的数目，没有写就不写这一项"
+            for item in items if item.distinct is not None and (item.distinct < 2 or item.distinct not in _numbers(item.quote))]
+
+
+def counted(commission: Commission, requirements: tuple[Requirement, ...], listed: tuple[Asked, ...]) -> tuple[int | None, str | None]:
+    """委托约定至少几个明显不同的方案，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。"""
+    if commission.distinct is not None:
+        return commission.distinct, None
+    said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {item.distinct for item in requirements if item.distinct}
+    if len(agreed) == 1:
+        return agreed.pop(), None
+    why = "不止一处写了数目" if agreed else "两次读法不一致"
+    return None, f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None
 
 
 def misquoted(commission: Commission, items: tuple[Asked | Said, ...]) -> list[str]:
@@ -236,7 +274,8 @@ def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked
     found.sort(key=lambda pair: (_spot(commission, pair[0].quote), pair[0].text))
     return tuple(
         Requirement(
-            f"R{number}", item.quote, item.text if not other or other.text == item.text else f"{item.text.rstrip('。')}（另一次列成：{other.text}）", other is None)
+            f"R{number}", item.quote, item.text if not other or other.text == item.text else f"{item.text.rstrip('。')}（另一次列成：{other.text}）", other is None,
+            distinct=item.distinct if other and other.distinct == item.distinct else None)
         for number, (item, other) in enumerate(found, 1))
 
 
@@ -264,10 +303,12 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
         settled=tuple(Chosen(item.id, item.settled) for item in table.variables if item.settled), material=material)), expert)
 
 
-def settle(commission: Commission, requirements: tuple[Requirement, ...], table: Table, separate: Said | None = None) -> Commission:
+def settle(
+    commission: Commission, requirements: tuple[Requirement, ...], table: Table, separate: Said | None = None, distinct: int | None = None,
+) -> Commission:
     """生效委托：原委托加上落实后的固定条件、必保任务、约定作用和开放项，写明来自哪份委托、每条要求去了哪里。用户已写明的一字不改。
 
-    separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。
+    separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。distinct 是约定至少几个明显不同的方案，见 counted。
     """
     fates, found, fixed, required, opened = {item.id: item for item in table.requirements}, [], [], list(commission.required), list(commission.open)
     wanted = {(item.relation, item.effect): item for item in commission.wanted}
@@ -283,11 +324,11 @@ def settle(commission: Commission, requirements: tuple[Requirement, ...], table:
             wanted[want.relation, want.effect] = want if not known or want.count > known.count else known
         if fate.open and fate.open not in opened:
             opened.append(fate.open)
-        placed = name or fate.required or fate.wanted or fate.open
+        placed = name or fate.required or fate.wanted or fate.open or item.distinct and distinct
         found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, why=None if placed else fate.why))
     return replace(
         commission, fixed=(*commission.fixed, *fixed), required=tuple(required), wanted=tuple(wanted.values()), open=tuple(opened),
-        separate=commission.separate if commission.separate is not None or not separate else separate.apart,
+        distinct=distinct, separate=commission.separate if commission.separate is not None or not separate else separate.apart,
         prepared=Prepared(digest(commission), tuple(found), separate=separate.quote if separate and commission.separate is None else None))
 
 
@@ -296,17 +337,17 @@ def settle(commission: Commission, requirements: tuple[Requirement, ...], table:
 
 def check(
     table: Table, inventory: Inventory, material: Material, commission: Commission, requirements: tuple[Requirement, ...], expert: str,
-    separate: Said | None = None,
+    separate: Said | None = None, distinct: int | None = None,
 ) -> Checked:
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
-        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements), *_directions(table, commission, requirements),
+        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements, distinct), *_directions(table, commission, requirements),
         *_dependent(table, commission), *_premises(table), *_needed(table)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
     try:
-        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate)
+        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate, distinct)
         spec = freeze(effective, matrix)
         costs = {name for item in table.directions for use in item.operators for name in use.cost}
         ample = dict.fromkeys({"calls", "images", *costs}, AMPLE)
@@ -397,12 +438,14 @@ def _needed(table: Table) -> list[str]:
     return wrong
 
 
-def _requirements(table: Table, requirements: tuple[Requirement, ...]) -> list[str]:
+def _requirements(table: Table, requirements: tuple[Requirement, ...], distinct: int | None = None) -> list[str]:
     known, fates = {item.id: item for item in requirements}, {item.id: item for item in table.requirements}
     wrong = _twice((item.id for item in table.requirements), "要求")
     wrong += [f"要求 {name} 不在清单里" for name in sorted(set(fates) - set(known))]
     for name, item in known.items():
         fate = fates.get(name)
+        if item.distinct and distinct:
+            continue
         if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.why):
             wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用或开放项，或说明这次为什么不安排")
     return wrong
@@ -478,6 +521,9 @@ def _directions(table: Table, commission: Commission, requirements: tuple[Requir
             at = f"{where} 的 {use.op}"
             if not use.start:
                 wrong.append(f"{at} 没有写明这项关系原来是什么（start）")
+            if strange := sorted(set(use.parameters) - set(PARAMETERS)):
+                wrong.append(f"{at} 的方法参数 {'、'.join(strange)} 本版不支持，只能用 {'、'.join(PARAMETERS)}。不需要就不写 parameters")
+            wrong += [f"{at} 的方法参数 {name} 没有写取值" for name, values in sorted(use.parameters.items()) if not values]
             if not use.varies and use.op != "Relax":
                 wrong.append(f"{at} 没有写明变化哪个变量（varies）")
             if relation and (outside := sorted(set(use.varies) - set(relation.dimensions))):
@@ -515,6 +561,8 @@ def downward(checked: Checked, table: Table) -> list[dict]:
         line = {"id": item.id, "quote": item.quote, "text": item.text, **({"listed_once": True} if item.alone else {})}
         if item.fixed:
             line["fixed"] = item.fixed
+        if item.distinct:
+            line["distinct"] = item.distinct
         if item.open:
             line["open"] = item.open
         if item.why:
@@ -530,6 +578,13 @@ def downward(checked: Checked, table: Table) -> list[dict]:
             line["wanted"] = [aimed(checked, want) for want in item.wanted]
         lines.append(line)
     return lines
+
+
+def few(checked: Checked) -> str | None:
+    """约定几个明显不同的，这次计划全部做完也不够时，派发前先写明最多能做到几个。"""
+    wanted, tasks = checked.commission.distinct, {task.id: task for task in checked.plan.tasks} if checked.plan else {}
+    most = sum(tasks[row.task_id].outputs for row in checked.plan.rows) if checked.plan else 0
+    return f"委托约定至少 {wanted} 个明显不同的方案，这次计划最多做到 {most} 个，不会自动加机会。要做够，请把委托的 opportunities 写大" if wanted and most < wanted else None
 
 
 def aimed(checked: Checked, want: Want) -> dict:

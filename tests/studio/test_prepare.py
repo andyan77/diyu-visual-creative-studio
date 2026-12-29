@@ -306,6 +306,52 @@ class CheckedTest(PackingCase):
         self.assertIn("参考资料，没有指定状态（K2）：", structure)
         self.assertIn("上面没有指定的，由你按委托和专业判断决定", structure)
 
+    def test_method_parameters_are_optional_and_reach_the_creator_word_for_word(self):
+        """方法参数：没写不算缺，正文也没有这一句。写了的逐字送到。写了不支持的名字、没有取值的，带原因退回。"""
+        def told(text):
+            return [line for line in text.splitlines() if line.startswith(("视角：", "领域距离："))]
+
+        def sent(done, run_id):
+            studio = self.studio()
+            self.go(done, run_id, studio)
+            mine = {request["request_id"] for place in studio.harness.query(run_id)["positions"] for request in place["requests"]}
+            return sum((told(text) for key, text in self.texts() if key in mine and "换一种开口和分格来组织物品" in text), [])
+        self.assertEqual(sent(self.made(), "r1"), [])
+        self.assertIn('"viewpoint" 视角', next(text for name, text in Scribe.asked if name == "usage"))
+        value = "站在旁边等他的人看：东西一件件拿出来时乱不乱"
+
+        def given(parameters):
+            return self.changed("usage", lambda found: found["directions"][1]["operators"][0].update(parameters=parameters))
+        Scribe.script["usage"], Scribe.asked = [given({"viewpoint": [value]})], []
+        done = self.made(run_id="a2")
+        self.assertEqual(self.steps().count("usage"), 1)
+        lines = sent(done, "r2")
+        self.assertTrue(lines)
+        self.assertEqual(set(lines), {f"视角：{value}"})
+        for number, (wrong, reason) in enumerate((({"mood": ["安静"]}, "方法参数 mood 本版不支持，只能用 viewpoint、"), ({"viewpoint": [" "]}, "parameters.viewpoint[0] 应为非空文本"), ({"viewpoint": []}, "方法参数 viewpoint 没有写取值"))):
+            with self.subTest(reason):
+                Scribe.script["usage"], Scribe.asked = [given(wrong), given({"viewpoint": [value]})], []
+                self.assertNotIn("isolated", str(self.made(run_id=f"b{number}")["files"]["matrix"]))
+                self.assertIn(reason, next(text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text))
+
+    def test_five_ways_a_part_of_the_material_can_reach_the_creator(self):
+        """看执行端实收的全文：指定了的写要变成什么，留给专家的标参考，没启用的不出现，受限的连限制和前置条件一起，有冲突的写明不能同时成立。"""
+        def change(found):
+            found["directions"][1]["operators"][0].update(varies=["opening"])
+            found["conflicts"] = [{"states": [{"dimension": "opening", "state": name}, {"dimension": "cells", "state": "wet_dry"}], "reason": "湿格会漏到下面"} for name in ("top", "side", "front")]
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.go(self.made())
+        mine = [text for _, text in self.texts() if "本次任务：换一种开口和分格来组织物品" in text]
+        self.assertTrue(mine)
+        lines = MATERIAL.splitlines()
+        for text in mine:
+            self.assertRegex(text, "要变成：开口——")
+            self.assertIn(f"参考资料，没有指定状态（K2）：{lines[7]}", text)
+            self.assertIn("这次只在这个范围里可用：只在用到可拆内袋时起作用", text)
+            self.assertIn("不能同时成立，湿格会漏到下面", text)
+            for absent in (lines[10], "单手半分钟内能取到最常用的一件", lines[8]):
+                self.assertNotIn(absent, text, "没启用的，和别的方向才用的")
+
     def test_a_state_that_needs_another_is_never_lost_quietly(self):
         """变到的状态要先有另一个的，那一个没有写进同一个操作、也没有定下：带原因退回，不悄悄少一个状态。"""
         def only(settled=None):

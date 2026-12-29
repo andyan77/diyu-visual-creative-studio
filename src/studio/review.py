@@ -8,6 +8,7 @@ import cie
 from contracts.codec import digest, dump, parse
 from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
 from contracts.search import LOCK
+from studio import apart
 
 # Harness 的请求状态 → 搜索看到的进展。
 STATES = {
@@ -245,8 +246,9 @@ def owed(account: dict) -> list[str]:
     due = {(item["relation"], item["effect"]): item for item in account.get("due", []) if item["short"]}
     more = [item for item in account.get("promised", []) if item["short"] and (item["relation"], item["effect"]) not in due]
     return [
-        f"{word}要 {item['count']} 个“{item['text']}”，现在合格的有 {len(item['have'])} 个，还缺 {item['short']} 个"
-        for word, items in (("约定", due.values()), ("这次接续答应", more)) for item in items]
+        *(f"{word}要 {item['count']} 个“{item['text']}”，现在合格{'且实质不同' if 'same' in item else ''}的有 {len(item['have'])} 个，还缺 {item['short']} 个"
+          for word, items in (("约定", due.values()), ("这次接续答应", more)) for item in items),
+        *(f"约定要{item['what']}，{item['why']}" for item in account.get("lacking", ()) if item.get("kind") == "distinct" or "count" in item and "short" not in item)]
 
 
 def reassigned(item: dict) -> str:
@@ -262,11 +264,11 @@ def reassigned(item: dict) -> str:
 NOTHING_AGREED, UNKNOWN_AGREED = "没有约定", "未知"
 
 
-def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
+def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None) -> dict:
     """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
 
-    约定只有两种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案。两种都没有就是没有约定，不写成已交齐。
-    found 是现在的搜索状态。lacking 逐条写明缺什么、为什么、怎样补。
+    约定有三种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案。都没有就是没有约定，不写成已交齐。
+    found 是现在的搜索状态。counted 是实质不同的怎样数，只在约定了数目时才有。lacking 逐条写明缺什么、为什么、怎样补。
     """
     if commission is None:
         return {"fulfilled": UNKNOWN_AGREED, "lacking": [{"what": "没有留下当时的委托，说不清约定了什么"}]}
@@ -284,17 +286,29 @@ def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
     known, seen = {item.id for item in cie.usable(matrix).relations}, set()
     for item in (*account.get("due", ()), *account.get("promised", ())):
         key = item["relation"], item["effect"]
-        if not item["short"] or key in seen:
+        if not (item["short"] or item.get("unclear")) or key in seen:
             continue
         seen.add(key)
         usable = item["relation"] in known
+        if not item["short"]:
+            lacking.append({"kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"],
+                            **apart.unsettled(matrix, state, counted, found.due, commission.required, item["unclear"], key)})
+            continue
+        if usable and "same" in item:
+            lacking.append({
+                "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
+                "why": f"现在合格且实质不同的有 {len(item['have'])} 个：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
+                "next": apart.refill(matrix, state, counted, found.due, commission.required, item["short"], key)})
+            continue
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
             "why": f"现在合格的有 {len(item['have'])} 个" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
             "next": f"用 extend --fill {item['relation']}={item['effect']} 补，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if state.unplanned:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
-    if not (commission.required or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
+    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, commission.required, done)):
+        lacking.append(gap)
+    if not (commission.required or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     if not done and not lacking:
         lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
@@ -303,7 +317,7 @@ def fulfilled(commission, matrix, plan, found, account: dict) -> dict:
 
 def unstarted(commission) -> dict:
     """还没有计划时，约定交齐没有。"""
-    if not (commission.required or commission.wanted):
+    if not (commission.required or commission.wanted or commission.distinct):
         return {"fulfilled": NOTHING_AGREED}
     return {"fulfilled": False, "lacking": [{"kind": "run", "what": "还没有计划，什么都还没有派出", "next": "照返回的原因和问题处理，再执行 run 或 resume"}]}
 
@@ -337,29 +351,6 @@ def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None,
         "calls": sum(row["attempts"] for place in positions for row in place["requests"] if row["run_id"] == run_id),
         "candidates": len(pool["candidates"]), "distinct": distinct, "delivered": delivered,
         "untried": [{"reason": reason, "states": states} for reason, states in waiting.items()]}
-
-
-def distinct(features, verdicts, comparisons, swaps) -> int | None:
-    """合格且实质不同的有几个。两案至少在一项关系上确证不同，或主责判定不能互换，才算不同，两两确证可互换的只算一个，说不清的就是未知。
-
-    swaps 是（候选甲，候选乙）→ 各交付方向上的互换判断。
-    """
-    names, novel = [item.candidate for item in verdicts if item.verdict == "qualified"], {item.candidate for item in features if item.discovery}
-    apart, same = set(), {name: {name} for name in names}
-    for item in comparisons:
-        if item.result == "different" and item.level == "confirmed":
-            apart.add(tuple(sorted(item.pair)))
-    for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            pair = tuple(sorted((a, b)))
-            answers = swaps.get(pair, ())
-            if pair in apart or novel & {a, b} or "rejected" in answers:
-                continue
-            if not answers or set(answers) != {"confirmed"}:
-                return None
-            merged = same[a] | same[b]
-            same.update(dict.fromkeys(merged, merged))
-    return len({frozenset(group) for group in same.values()})
 
 
 def snapshot_id(content: dict) -> str:

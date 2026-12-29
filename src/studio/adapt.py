@@ -109,11 +109,14 @@ effects 写成果里看得出来的作用，彼此不同，不写任务名。要
 states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
 一个方向只改一项关系，varies 只能写这项关系 dimensions 里的变量，会同时改到的另一项关系写进 links。
-varies 只写这个任务非由你定不可的变量：换掉其中任何一个，这个任务就成了另一件事。只是跟着调、怎样配都还是同一件事的不写，留给创作者按委托和专业判断定。各个操作该写几个就写几个，不求一样多，也不为凑数增减。要求里点名了状态的、必须同时成立才有意义的几样，照样写全。
+varies 只写这个任务非由你定不可的变量：换掉其中任何一个，这个任务就成了另一件事。只是跟着调、怎样配都还是同一件事的不写，留给创作者按委托和专业判断定。几个变量要一起变、互相配合，才形成另一种完整做法的，写进同一个操作；只变一个就足够的，仍只写一个。各个操作该写几个就写几个，不求一样多，也不为凑数增减。要求里点名了状态的、必须同时成立才有意义的几样，照样写全。
 priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。
 op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的，也不能靠它独自承担 required 和 wanted；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
-每个操作都写 start 和 varies。Relax 可以不写 varies。fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"作用 id"}]，说不准写 []。""",
+每个操作都写 start 和 varies。Relax 可以不写 varies。
+parameters 可选，写这个操作从什么角度去找办法，例如 "parameters":{"viewpoint":["具体取值"]}。用得上、说得出对这个任务有什么用才写，不需要就整项不写，不为写全而写。写了几个取值就各排一次，一般只写一个。取值用一句具体的话，会原样交给创作者。它不能代替 varies，也不能放宽事实和必须保持的。名字只能用这八个：
+"viewpoint" 视角，从谁的位置或立场看，不换服务的对象；"domain_distance" 领域距离，到同一领域、相邻领域还是很远的领域去借办法，写明是哪个领域；"abstraction" 抽象层级，在细节、关系还是系统这一层找原理；"mechanism" 目标机制，靠什么原理起作用；"open_value" 开放项取值，在准许的范围里取哪一端，或先固定哪个开放项；"radicality" 变化幅度，保守、显著还是突破；"temporal_shift" 时间尺度，看一瞬间、使用过程还是长期；"system_boundary" 系统边界，只看单件、看整体，还是连使用环境一起看。
+fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"作用 id"}]，说不准写 []。""",
     "delivery": """清单按什么分组给人看。[{"id":"英文短名","label":"叫法","level":"L2","relations":["关系 id"]}]。每个搜索方向用的关系都要进某一组。要再细分的写 L3 并写 "parent":"上一级 id"。""",
     "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"open":null,"why":null}]，至少写一种去向：
 fixed 写 true：每份方案都必须守住的条件。
@@ -164,11 +167,12 @@ class Adapter:
         # 两次读到的一样才算委托说了。只有一次读到、或读法相反的，请用户说清楚。
         agreed = said if said and again and said.apart == again.apart else None
         unsure = (said or again) if not agreed and self.commission.separate is None else None
-        wanted = self._materials(inventory, requirements)
+        distinct, vague = table.counted(self.commission, requirements, (*one, *two))
+        wanted = self._materials(inventory, requirements, distinct)
 
         def read(answer: dict):
             made, wrong = _table(answer)
-            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed) if made else None
+            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *(f"试排的结果：{line}" for line in checked.short)] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
@@ -204,7 +208,7 @@ class Adapter:
             "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "material": dump(self.material),
             "table": dump(made), "doubts": doubts, "inventory": dump(inventory)}
         self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
-        return self._finished(made, checked, inventory, usage, unsure, unread)
+        return self._finished(made, checked, inventory, usage, unsure, [*([vague] if vague else []), *unread])
 
     def _inventory(self):
         """同一版资料只列一次，同项目的别的委托直接取用。资料方自己给的，核过再用。"""
@@ -241,9 +245,9 @@ class Adapter:
             said = _loaded(answer["separate"], "separate", wrong) if answer["separate"].strip().strip("。") not in ("无", "null", "") else None
             if isinstance(said, dict):
                 said = _one(Said, said, "separate", wrong)
-            return (found, said), [*wrong, *table.misquoted(self.commission, (*found, *([said] if said else ())))], []
+            return (found, said), [*wrong, *table.misquoted(self.commission, (*found, *([said] if said else ()))), *table.miscounted(found)], []
         return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []',
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了要几个明显不同的方案的那一条，再加 "distinct":数目，只照抄原话里的数目；没有写数目、或数目说的不是不同方案有几个的，不加',
             "separate": '委托明说各项可以分开交，或须一起交的，写 {"quote":"原话，逐字照抄","apart":true 或 false}，true 是可以分开。没有说就写 无'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:
@@ -284,7 +288,7 @@ class Adapter:
             return []
         return ["这位专家的图必须遵守下面的展示规范。它只管画面怎样呈现，不能因为它就把条目写成不适用、少展开状态，要专门查这一点：", *self.norm.text]
 
-    def _materials(self, inventory: Inventory, requirements) -> dict[str, list[str]]:
+    def _materials(self, inventory: Inventory, requirements, distinct: int | None = None) -> dict[str, list[str]]:
         changes = {item.item: item for item in self.material.adjustments}
         lines = []
         for item in inventory.entries:
@@ -296,11 +300,12 @@ class Adapter:
             end = start + item.quote.count("\n")
             lines.append(f"{item.id}｜{item.name or ''}｜第 {start}{f' 至 {end}' if end > start else ''} 行" + (f"｜本次调整：{change.text}" if change else ""))
         lines += [f"{item.item}｜本次增加｜{item.text}" for item in self.material.adjustments if item.change == "add"]
+        told = f"。约定至少 {distinct} 个明显不同的方案，成果判过之后由程序核，这一条不必再写去向"
         view = [
             f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
-            "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
+            "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）{told if item.distinct and distinct else ''}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
             "question": [*USAGE.splitlines(), chances(self.commission), *self._frame(), *view]}
 
     # ---- 发问 ----
@@ -396,6 +401,7 @@ class Adapter:
             *([f"委托里“{unsure.quote}”是不是说各项{'可以分开交' if unsure.apart else '须一起交'}，两次读法不一致，没有采用。请在委托写明 separate"] if unsure else []),
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
+            *([told] if (told := table.few(checked)) else []),
             *(f"约定作用 {want.relation}={want.effect}：{told['next']}" for want in commission.wanted if "next" in (told := table.aimed(checked, want))),
             *(f"已隔离：{line}" for line in checked.aside), *unread]
         rest = table.leftover(self.text, inventory)
