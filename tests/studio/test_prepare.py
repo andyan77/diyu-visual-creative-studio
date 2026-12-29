@@ -388,24 +388,16 @@ class CheckedTest(PackingCase):
         return ran, sorted(item["what"].partition("=")[2].rstrip("）") for item in ran["lacking"] if "没有排到专做它的任务" in item.get("why", ""))
 
     def test_what_was_agreed_is_never_crowded_out(self):
-        """四次机会放得下，主责一确认前提，约定作用却被解除前提和开放发现挤掉：带着写法退回一次。改后主责怎样答都有任务去做。"""
-        loose, held = self.promised(False), self.promised(True)
-        Scribe.script["usage"] = [loose, held]
+        """四次机会放得下，主责一确认前提，约定作用却会被解除前提和开放发现挤掉：程序把能做的几项写成必保，不再退回请模型改。主责怎样答都有任务去做。"""
+        Scribe.script["usage"] = [self.promised(False)]
         done = self.adapt()
-        first, again = [text for name, text in Scribe.asked if name == "usage"]
-        self.assertNotIn("排得下，却没有排上", first)
-        self.assertIn("主责确认要解除的前提以后，机会先给了别的任务。把 occasion 的 Vary、structure 的 Vary、weight 的 Vary 写进对应要求的 required", again)
-        self.assertNotIn("却没有排上", str(done["notices"]))
+        self.assertEqual((done["status"], self.steps().count("usage")), ("NEEDS", 1))
+        self.assertIn("已在生效委托里把 occasion 的 Vary、structure 的 Vary、weight 的 Vary 写成必保，机会数不变", str(done["notices"]))
+        self.assertNotIn("要靠接续补", str(done["notices"]))
         for number, answer in enumerate(("confirmed", "rejected", "unknown")):
             with self.subTest(answer):
                 ran, left = self.answered(done, f"r{number}", answer)
-                self.assertEqual((len(ran["plan"]["rows"]), left), (4, []), "机会数不变")
-        # 退回之后仍不改的，照样往下走，写给人看。
-        Scribe.script["usage"], Scribe.asked = [loose], []
-        done = self.adapt(run_id="a2")
-        self.assertEqual((done["status"], self.steps().count("usage")), ("NEEDS", 2), "只退回一次")
-        self.assertIn("写进对应要求的 required", str(done["notices"]))
-        self.assertEqual(len(self.answered(done, "r9", "confirmed")[1]), 1, "没有改就仍会挤掉，派发之前写得出是哪一项")
+                self.assertEqual((len(ran["plan"]["rows"]), left), (4, []))
 
     def test_two_of_one_kind_need_two_tasks(self):
         """同一类作用约定要两个的，要两项任务。写成必保的那几项指向用不了的方向，不算有人做。"""
@@ -414,14 +406,15 @@ class CheckedTest(PackingCase):
         asked, broken = parse(Commission, files["commission"]), copy.deepcopy(files["matrix"])
         next(item for item in broken["relations"] if item["id"] == "reach")["dimensions"] = ["missing"]
 
-        def told(matrix=files["matrix"], **changes):
+        def held(matrix=files["matrix"], **changes):
             commission, matrix = replace(asked, **changes), parse(Matrix, matrix)
             _, _, (result, opened) = table._tried(commission, matrix)
-            return table._crowded(commission, matrix, result.plan, opened.plan)[0]
-        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(required=(), wanted=(Want("weight", "steady", 2),)))
-        self.assertIsNone(told(required=(RequiredTask("weight", "Vary"),) * 2, wanted=(Want("weight", "steady", 2),)))
-        self.assertIsNone(told(wanted=(Want("weight", "steady", 4),)), "加上另外两项必保放不下，不提")
-        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)))
+            return [(item.direction, item.operator) for item in table._pinned(commission, matrix, result.plan, opened.plan)[0]]
+        twice = [("weight", "Vary")] * 2
+        self.assertEqual(held(required=(), wanted=(Want("weight", "steady", 2),)), twice)
+        self.assertEqual(held(required=(RequiredTask("weight", "Vary"),) * 2, wanted=(Want("weight", "steady", 2),)), [])
+        self.assertEqual(held(wanted=(Want("weight", "steady", 4),)), [], "加上另外两项必保放不下，不写")
+        self.assertEqual(held(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)), twice)
 
     def test_too_few_chances_for_what_was_agreed_is_told_not_sent_back(self):
         """真的放不下的，再问也没有用：不退回，写明哪几项没有任务。"""

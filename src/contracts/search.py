@@ -38,20 +38,24 @@ class Chosen:
 
 
 @dataclass(frozen=True)
-class RequiredTask:
-    """必保任务。不写 operator 时，该方向任一操作都算满足。写了 states 的，任务须正好取了点名的这几个状态。"""
-
-    direction: str
-    operator: str | None = None
-    states: tuple[Chosen, ...] = added(())
-
-
-@dataclass(frozen=True)
 class Aim:
     """某项关系上的一类作用。"""
 
     relation: str
     effect: str
+
+
+@dataclass(frozen=True)
+class RequiredTask:
+    """必保任务。不写 operator 时，该方向任一操作都算满足。写了 states 的，任务须正好取了点名的这几个状态。
+
+    aim 写明要冲着哪一类作用去。同一方向、同一操作有几项只给问题的任务时，靠它分清是哪一项。
+    """
+
+    direction: str
+    operator: str | None = None
+    states: tuple[Chosen, ...] = added(())
+    aim: Aim | None = added(None)
 
 
 @dataclass(frozen=True)

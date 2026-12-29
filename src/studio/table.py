@@ -136,7 +136,7 @@ class Checked:
     """对账的结果。wrong 是使用表自己的错，改对之前不写文件。short 是要人拿主意的缺口，矩阵和委托没有错。
 
     aside 是隔离掉的部分。它不涉及要求，就不拦。needs 是要主责先答的，这时 plan 是都按“未知”试排的。
-    crowded 是约定作用排得下却没排上时怎样写就排得上，late 是只在主责确认前提之后才排不上的几项，见 _crowded。
+    pinned 写明为了不让约定作用被挤掉、由程序写成必保的几项，late 是只在主责确认前提之后才排不上的几项，见 _pinned。
     alike 是只有正文不同、会被当成同一项的几处。
     """
 
@@ -148,7 +148,7 @@ class Checked:
     matrix: Matrix | None = None
     plan: object = None
     estimate: str | None = None
-    crowded: str | None = None
+    pinned: str | None = None
     late: tuple[str, ...] = ()
     alike: tuple[str, ...] = ()
 
@@ -392,12 +392,16 @@ def check(
     try:
         matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate, distinct)
         estimate, needs, (result, opened) = _tried(effective, matrix)
+        held, pinned, late = _pinned(effective, matrix, result.plan, opened.plan)
+        if held:
+            effective = replace(effective, required=(*effective.required, *held))
+            estimate, needs, (result, _) = _tried(effective, matrix)
     except ContractError as error:
         return Checked((str(error),))
     if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
         return Checked(result.reasons)
     aside = tuple(f"{item.part}：{item.reason}" for item in cie.isolated(matrix))
-    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, *_crowded(effective, matrix, result.plan, opened.plan), _alike(table))
+    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, pinned, late, _alike(table))
 
 
 def _alike(table: Table) -> tuple[str, ...]:
@@ -423,34 +427,37 @@ def _tried(commission: Commission, matrix: Matrix) -> tuple[str | None, tuple, t
         cie.plan(spec, matrix, None, ample(matrix), [Judgment(item.id, answer, item.answer_by, "还没有答") for item in first.needs]) for answer in ("unknown", "confirmed"))
 
 
-def _crowded(commission: Commission, matrix: Matrix, plan, opened) -> tuple[str | None, tuple[str, ...]]:
-    """约定作用排得下，机会却先给了解除前提、开放发现或别的任务：写明把哪几项操作写成必保就都排得上。
+def _pinned(commission: Commission, matrix: Matrix, plan, opened) -> tuple[tuple[RequiredTask, ...], str | None, tuple[str, ...]]:
+    """约定作用排得下，机会却先给了解除前提、开放发现或别的任务：由程序把能做它的几项写成必保，机会数不变。
 
-    规划先排必保任务，之后的比较不看约定作用，所以要靠必保守住。真的放不下的不提，返回只在主责确认前提之后才排不上的几项。
+    规划先排必保任务，之后的比较不看约定作用，所以要靠必保守住。真的放不下的不写，返回只在主责确认前提之后才排不上的几项。
     """
     def missed(plan) -> list[Want]:
         return [want for want in commission.wanted if "next" in aimed(plan, want)] if plan else []
     late = tuple(f"约定作用 {want.relation}={want.effect}：主责确认要解除的前提以后，{aimed(opened, want)['next']}" for want in missed(opened) if want not in missed(plan))
     if not (late or missed(plan)):
-        return None, ()
+        return (), None, ()
     ways = [(way.id, use) for way in cie.usable(matrix).search_directions for use in way.operators]
 
     def sure(task: RequiredTask, want: Want) -> bool:
         """这项必保任务不论由哪个操作去做，都冲着这一类作用。方向已被隔离、没有操作能做的不算。"""
-        found = [use.fills for name, use in ways if name == task.direction and task.operator in (None, use.op)]
+        found = [use.fills for name, use in ways if name == task.direction and task.operator in (None, use.op) and (task.aim is None or task.aim in use.fills)]
         return bool(found) and all(any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in fills) for fills in found)
-    able, added = [RequiredTask(name, use.op) for name, use in ways if not use.opens], []
+    # 同一方向、同一操作有几项的，只写方向和操作分不清是哪一项，另写冲着哪一类去。
+    able, added = [made for name, use in ways if not use.opens for made in (
+        RequiredTask(name, use.op), *(RequiredTask(name, use.op, aim=aim) for aim in use.fills))], []
     while lack := [want for want in commission.wanted if sum(sure(task, want) for task in (*commission.required, *added)) < want.count]:
         best = max(able, key=lambda task: sum(sure(task, want) for want in lack), default=None)
         if not best or not any(sure(best, want) for want in lack):
-            return None, late
+            return (), None, late
         added.append(best)
     _, _, tried = _tried(replace(commission, required=(*commission.required, *added)), matrix)
     if any(not result.plan or missed(result.plan) for result in tried):
-        return None, late
+        return (), None, late
     names = "、".join(dict.fromkeys(f"{want.relation}={want.effect}" for want in (*missed(plan), *missed(opened))))
-    return (f"约定作用 {names} 排得下，却没有排上够数的任务{'：主责确认要解除的前提以后，机会先给了别的任务' if late else '，机会先给了别的任务'}。"
-            f"把 {'、'.join(f'{task.direction} 的 {task.operator}' for task in added)} 写进对应要求的 required，写明 direction 和 operator，就都排得上"), late
+    told = "、".join(f"{task.direction} 的 {task.operator}{f'（冲着 {task.aim.relation}={task.aim.effect}）' if task.aim else ''}" for task in added)
+    return tuple(added), (
+        f"约定作用 {names} 排得下，{'主责确认要解除的前提以后，' if late else ''}机会却会先给别的任务。已在生效委托里把 {told} 写成必保，机会数不变"), late
 
 
 def unmatched(names, known, what: str) -> list[str]:

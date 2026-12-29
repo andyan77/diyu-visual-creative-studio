@@ -122,7 +122,7 @@ APART = {
 
 
 def _place(item: RequiredTask) -> str:
-    return f"{item.direction} 的 {item.operator}" if item.operator else item.direction
+    return f"{item.direction}{f' 的 {item.operator}' if item.operator else ''}{f'（冲着 {item.aim.relation}={item.aim.effect}）' if item.aim else ''}"
 
 
 def _harmed(spec, rules) -> dict[RequiredTask, str]:

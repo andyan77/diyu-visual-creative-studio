@@ -184,7 +184,7 @@ class Adapter:
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.alike,
-                *(f"试排的结果：{line}" for line in (*checked.short, *filter(None, [checked.crowded])))] if checked else []
+                *(f"试排的结果：{line}" for line in checked.short)] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
             return self._stopped("使用表两次都没有通过核对", wrong, requirements)
@@ -413,7 +413,7 @@ class Adapter:
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
             *([told] if (told := table.few(checked)) else []),
             *(f"约定作用 {want.relation}={want.effect}：{told['next']}" for want in commission.wanted if "next" in (told := table.aimed(checked.plan, want))),
-            *([checked.crowded] if checked.crowded else checked.late),
+            *([checked.pinned] if checked.pinned else checked.late),
             *(f"已隔离：{line}" for line in checked.aside), *unread]
         rest = table.leftover(self.text, inventory)
         result = {

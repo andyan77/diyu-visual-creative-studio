@@ -89,7 +89,7 @@ def named(required, direction, use: OperatorUse) -> list[tuple[Held, ...]]:
     """必保任务在这项操作上点名的各组状态。"""
     return [
         tuple((item.dimension, item.state) for item in want.states) for want in required
-        if want.states and want.direction == direction.id and want.operator in (None, use.op)]
+        if want.states and want.direction == direction.id and want.operator in (None, use.op) and (want.aim is None or want.aim in use.fills)]
 
 
 def _rows(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, first: bool) -> Spread:
@@ -248,4 +248,5 @@ def satisfies(task: TaskSpec, item) -> bool:
         return aims(task, item)
     if isinstance(item, Resumed):
         return task.id == item.task.id
-    return task.direction == item.direction and item.operator in (None, task.operator) and set(item.states) <= set(task.states)
+    return task.direction == item.direction and item.operator in (None, task.operator) and set(item.states) <= set(task.states) and (
+        item.aim is None or item.aim in task.fills)

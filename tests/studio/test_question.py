@@ -80,6 +80,26 @@ class QuestionTest(PackingCase):
                 self.go(done)
                 self.assertEqual((len(self.sent(ASK)), any("唯一主角" in body or "先放水杯" in body for _, body in self.texts() if "本次任务：" in body)), (1, False))
 
+    def test_two_questions_of_one_kind_can_each_be_held(self):
+        """同一方向、同一操作的两个问题各冲着约定的一类：没有人要的探索不把其中一项挤掉，写成必保时分得清是哪一项。机会真的不够才写还缺。"""
+        aims = [{"relation": "layout", "effect": name} for name in ("apart", "open_flat")]
+
+        def change(found):
+            found["directions"][1]["operators"][0]["fills"] = []
+            for item, aim in zip(found["requirements"], aims):
+                item.update(fixed=False, required=[], wanted=[{**aim, "count": 1}])
+        asks = [{"op": "Reframe", "text": text, "scope": scope, "fills": [aim]} for text, scope, aim in zip((ASK, OTHER), ("包内格局", "两人轮流时的格局"), aims)]
+        made = self.ask(*asks, change=change)
+        self.assertTrue(made["complete"])
+        for run_id, most, told in (("a3", 3, False), ("a4", 1, True)):
+            self.commission["opportunities"] = most
+            done = self.adapt(run_id=run_id)
+            self.assertEqual("要靠接续补" in str(done["notices"]), told)
+        self.commission["opportunities"] = 3
+        done = self.made(run_id="a3")
+        self.go(done)
+        self.assertEqual((len(self.sent(ASK)), len(self.sent(OTHER))), (1, 1))
+
     def test_another_wording_is_not_another_chance(self):
         self.assertEqual(self.rows({"op": "Reframe", "text": ASK}, {"op": "Reframe", "text": SAME}), [ASK])
         self.assertIn("写法不同", [text for step, text in Scribe.asked if step == "usage"][-1], "先退回一次，请它说清是不是同一个问题")
