@@ -169,7 +169,7 @@ def between(apart: Apart, features, clash) -> list[dict]:
     found = []
     for a, b in combinations(apart.names, 2):
         key, mine = f"{a}、{b}", gives.get((a, b), {})
-        mine |= {name: [*mine.get(name, []), "资料里没有的新关系"] for name in (a, b) if held[name].discovery}
+        mine |= {name: [*mine.get(name, []), f"新关系：{new.effect}{'（只有文字主张）' if new.level == 'claimed' else ''}"] for name in (a, b) if (new := held[name].discovery)}
         told = {"pair": [a, b], **({"gives": mine} if mine else {})}
         if apart.groups[a] == apart.groups[b]:
             found.append({**told, "relation": "interchangeable", "why": "主责确认用于这份委托时可以互换，合并展示还要用户看图同意"})

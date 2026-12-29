@@ -102,7 +102,8 @@ states 有几个真正不同的就写几个，至少两个，不为凑数，也�
     "conflicts": """不能同时成立的状态。[{"states":[{"dimension":"变量 id","state":"状态 id"},{"dimension":"变量 id","state":"状态 id"}],"reason":"为什么"}]，没有就写 []""",
     "conditions": """取了一个状态就必须先有另一个的，照原文的成立条件写全。[{"state":{"dimension":"变量 id","state":"状态 id"},"needs":{"dimension":"变量 id","state":"状态 id"},"reason":"为什么"}]，没有就写 []。
 操作的 varies 里写了 state 那个变量的，needs 那个变量也要写进同一个 varies，或者已经写在 settled 里，否则这个状态做不成。""",
-    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。委托只要文字的写 []""",
+    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。
+写进关系 views 的，每份方案都一定会画，各占一张图的额度，没有“看不清时再补”这种写法。全身图放大就看得清的，只写全身图。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
 effects 写成果里看得出来的作用，彼此不同，不写任务名。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
     "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"],"states":[{"dimension":"变量 id","state":"状态 id"}]}]，没有就写 []。

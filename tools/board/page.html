@@ -48,7 +48,7 @@ th,td{padding:9px 12px;border-top:1px solid var(--line);text-align:left;vertical
 thead th{border-top:0;font-size:13px;color:var(--dim);font-weight:600;background:var(--bg)}
 .grid td,.grid th{text-align:center;padding:6px}.grid th:first-child{text-align:left;min-width:190px}
 .grid a{display:inline-flex;gap:3px;flex-wrap:wrap;justify-content:center}
-.dot{width:13px;height:13px;border-radius:50%;background:var(--c);display:inline-block}
+.dot{width:13px;height:13px;border-radius:50%;background:var(--c);display:inline-block}.part.dot,.part i{background:#e3a008}
 dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;margin:0}dt{color:var(--dim)}dd{margin:0}
 details{border-top:1px solid var(--line);padding:9px 0}details:first-of-type{border-top:0}summary{cursor:pointer}
 details[open]>summary{margin-bottom:8px}
@@ -162,7 +162,7 @@ function chain(c,cur,R,back){
   return `${cur.why?`<p class="new" style="margin-bottom:14px">到选行为止。没有选中的原因：${esc(cur.why)}</p>`:cut>=0?`<p class="new" style="margin-bottom:14px">最早缺原件的一步是“${steps[cut][1]}”。${cut?`在它之前的“${steps[cut-1][1]}”有原件。`:''}这一段之后没有原件的，都按未知看。</p>`:''}<div class="chain">${list.map(s=>`<div class="link ${s[2]?'pass':'none'}"><h3>${s[1]} <small>节点 ${s[0]}　${s[2]?'有原件':'没有原件，未知'}</small></h3><div class="body">${s[2]?s[3]:''}</div></div>`).join('')}</div>`}
 
 function log(){
-  const moves=Object.entries(D.trail).flatMap(([id,l])=>l.filter(t=>t.was).map(t=>({...t,id}))).sort((a,b)=>b.at-a.at);
+  const moves=Object.entries(D.trail).flatMap(([id,l])=>l.filter(t=>t.was&&t.state!=='work'&&t.was!=='work').map(t=>({...t,id}))).sort((a,b)=>b.at-a.at);
   return `<section><h1>故障与历史</h1></section><section><h2>现在的故障</h2>${lines(I.filter(i=>st(i).state==='fail'),'没有。')}</section>
   <section><h2>由证据更新引起的状态变化</h2>${moves.length?`<div class="list">${moves.map(t=>`<a class="item" href="#/i/${t.id}"><span class="row">${chip(t.was)} → ${chip(t.state)}</span><span><b>${esc((byId[t.id]||{}).title)}</b> <small>${esc(t.version)}　${when(t.at)}</small></span><p><small>${esc(t.why)}</small></p></a>`).join('')}</div>`:'<p class="dim">还没有变化。</p>'}</section>
   <section><h2>统一检查</h2><div class="scroll"><table><thead><tr><th>时间</th><th>版本</th><th>用例</th><th>不符</th><th>各步</th></tr></thead><tbody>${[...D.checks].reverse().map(c=>`<tr><td>${when(c.at)}</td><td>${short(c.commit)}${c.changed.length?`<br><small>另有未提交：${c.changed.map(esc).join('、')}</small>`:''}</td><td>${c.tests}</td><td>${c.bad}</td><td>${c.steps.map(s=>`${s.ok?'通过':'<b>失败</b>'} ${esc(s.name)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div></section>

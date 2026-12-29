@@ -630,6 +630,12 @@ class InterruptedTest(PackingCase):
         for step, text in Scribe.asked:
             self.assertEqual("随附第 1 张图" in text, step == "usage", step)
 
+    def test_who_drafts_is_told_that_every_listed_view_is_drawn(self):
+        """关系里列的视图每份都必画。真实模型写过“看不清时再补”的局部图，结果每份多占一张额度。"""
+        self.made()
+        text = next(text for step, text in Scribe.asked if step == "usage")
+        self.assertIn("写进关系 views 的，每份方案都一定会画", text)
+
     def test_the_same_material_is_listed_once(self):
         self.made()
         self.made(run_id="a2", commission={**self.commission, "id": "another"})
