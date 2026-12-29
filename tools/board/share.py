@@ -111,7 +111,8 @@ def inspect(text: str, summary: dict, content: dict, public: str) -> None:
     # 编号只验格式：没有空白，也没有整句话。
     found += [f"编号写法不对 {code[:20]}" for code in _codes(summary) if not re.fullmatch(r"[\w./–-]{0,48}", code)]
     for item in set(_texts({**summary, "tracks": [{**track, "said": track["version"]} for track in summary["tracks"]]}, CODES)):
-        if item in public:
+        # 用例的名字本来就在公开仓库里。
+        if item in public or re.fullmatch(r"[a-z]+\.test_\w+\.\w+\.test_\w+", item):
             continue
         hit = next((part for part in _grams(squeeze(item)) if part in known and part not in squeeze(public)), None)
         if hit:
@@ -355,7 +356,8 @@ def main(words=None) -> int:
     outlet, summary = Outlet(options.share), json.loads((options.share / "summary.json").read_text(encoding="utf-8"))
     registry = options.share.parent / "evidence" / "sources.toml"
     consent = tomllib.loads(registry.read_text(encoding="utf-8")).get("upload") if registry.exists() else None
-    action, why = outlet.decide(summary, consent)
+    # 没有出成待发页时，留着的 summary 是上一份的，不能拿它说可以发。
+    action, why = outlet.decide(summary, consent) if (options.share / "待发.html").exists() else ("refused", "没有待发页，原因看刷新时写的那一行")
     if options.command == "next":
         print(f"{action}　{why}　快照 {summary['snapshot']}")
         return 0 if action in ("send", "same") else 1

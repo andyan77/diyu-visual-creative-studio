@@ -157,6 +157,10 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
             if last is None:
                 proof.append({"what": name, "kind": "可控", "result": "none", "why": "没有这条用例的结果"})
                 continue
+            if any(name not in check["tests"] and any(test_file(other) == test_file(name) for other in check["tests"]) for check in checks[checks.index(last) + 1:]):
+                # 同一个文件后来又跑过，里面已经没有它：删了或改了名。照列给人看，不再算数。
+                proof.append({"what": name, "kind": "可控", "result": "none", "why": "这条用例后来删了或改了名", "at": last["at"], "version": last["commit"], "source": last["path"], "no": last["id"], "past": True})
+                continue
             result, detail = last["tests"][name]
             before = {**concerning(last["files"], item.get("code", [])), test_file(name): last["files"].get(test_file(name))}
             after = {**now, test_file(name): files.get(test_file(name))}

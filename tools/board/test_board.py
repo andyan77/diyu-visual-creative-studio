@@ -145,6 +145,19 @@ class StateTest(BoardCase):
         self.assertEqual([step["state"] for step in self.now["trail"]["a"]], ["part", "fail", "part", "pass"], "每次变化都由证据更新引起，历史照留")
         self.assertEqual([step["state"] for step in self.now["trail"]["b"]], ["part", "pass"])
 
+    def test_a_case_that_was_renamed_no_longer_counts_but_is_still_listed(self):
+        """同一个文件后来又跑过、里面没有它了：照列，不算缺证。整个文件都没再跑的，照旧算原来的。"""
+        self.checked()
+        kept = next(iter((self.kept / "checks").glob("*.json")))
+        found = json.loads(kept.read_text(encoding="utf-8"))
+        found["tests"]["g.test_a.T.test_gone"] = ["pass", ""]
+        kept.write_text(json.dumps(found), encoding="utf-8")
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.states()["a"], "pass")
+        gone, = [entry for entry in self.now["views"][-1]["found"]["a"]["proof"] if entry["what"].endswith("test_gone")]
+        self.assertEqual((gone["past"], "删了或改了名" in gone["why"]), (True, True))
+
     def test_an_old_note_does_not_outlive_the_code_it_was_about(self):
         """登记的实测说甲不符。代码改过，写成还没有复验；同一题目重新核过，以新的为准，旧的照列。没改过代码的，写多少份旧的通过也盖不掉。"""
         self.checked()

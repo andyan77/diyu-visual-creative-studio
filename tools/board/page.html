@@ -59,6 +59,7 @@ details[open]>summary{margin-bottom:8px}
 .two{display:grid;gap:26px;grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
 .pick{display:block;padding:8px 11px;border-radius:6px;color:inherit}.pick:hover{background:#eceeee;text-decoration:none}.pick[aria-current]{background:var(--ink);color:#fff}.pick[aria-current] small{color:#cfd5d7}
 ul{margin:0;padding-left:20px}
+.risk>*+*{margin-top:10px}.risk .dots{margin-left:6px}
 @media(max-width:760px){.two{grid-template-columns:1fr}dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:8px}}
 </style>
 </head>
@@ -82,7 +83,7 @@ const tally=l=>{const c={};l.forEach(i=>{const s=st(i).state;c[s]=(c[s]||0)+1});
 const sum=l=>l.length?worst(l.map(i=>st(i).state)):'none';
 const line=i=>`<a class="item" href="#/i/${i.id}"><span>${chip(st(i).state)}</span><span><b>${esc(i.title)}</b> <small>${i.node} ${esc(N.find(n=>n.id===i.node).name)}</small></span><p><small>${esc(st(i).why)}${st(i).state==='fail'&&i.fault?`。首次偏差在 ${esc(i.fault.first)}`:''}</small></p></a>`;
 const lines=(l,none)=>l.length?`<div class="list">${l.map(line).join('')}</div>`:`<p class="dim">${none}</p>`;
-const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:id=>st(byId[id]),chip,lines,esc,card:h=>`<section>${h}</section>`,to:{home:'#/',risks:'#/risk',risk:id=>`#/risk/${id}`,step:n=>`#/step/${n}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`}});
+const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:id=>st(byId[id]),chip,lines,esc,card:h=>`<section class="risk">${h}</section>`,note:h=>`<p><small>${h}</small></p>`,to:{home:'#/',risks:'#/risk',risk:id=>`#/risk/${id}`,step:n=>`#/step/${n}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`}});
 const short=v=>v?`<code>${esc(String(v).slice(0,7))}</code>`:'<span class="dim">未知</span>';
 
 function home(){
