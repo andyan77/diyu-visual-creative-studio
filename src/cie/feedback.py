@@ -93,7 +93,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
             if step.outcome == "told":
                 # 对照图是新材料，要主责看过再答一次。
                 text = f"{text}。对照图已出，只改了：{step.probe.change}。{step.probe.tells}"
-                first = question("finding", subject, text, spec, basis, [text], shown[first.id].ref)
+                first = question("finding", subject, f"{text}。{CONTROL}", spec, basis, [text], shown[first.id].ref)
                 found = asked.get(first)
                 if not found:
                     step = replace(step, outcome="waiting", reason="对照图已出，等主责看过再答")
@@ -227,6 +227,12 @@ def _pick(rules: CanonicalMatrix, plan: TaskPlan, spare: TaskSpec, resources, po
     for *_, left in compare(left, sorted((*rows, *fit), key=by_row), plan.direction_order):
         pass
     return left[0][-1]
+
+
+# 对照图也是模型画的，可能连带改了别处。只在提问里说清，不进问题的编号。
+CONTROL = (
+    "先对着原来的图核有没有连带改到别处：别处也变了、分不清是哪一处起的作用，答 unknown，不归给其中一处。"
+    "去掉的正是方案的核心、委托要求的或商品本来的样子，改后不成立，不说明原来那份靠的是表面")
 
 
 def _ablate(rules, found: Finding, shown: ProbeResult | None, ground: Ground, seen) -> Ablation:

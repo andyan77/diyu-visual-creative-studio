@@ -12,6 +12,7 @@ from contracts.codec import parse
 from contracts.search import Chosen, Commission, RequiredTask
 from studio import review
 from studio.desk import Desk
+from studio.receive import cea_id
 
 
 class AgreedTest(CastingCase):
@@ -64,6 +65,24 @@ class AgreedTest(CastingCase):
         short = self.extend(grant=self.another("little", calls=1, images=1), fill=[{"relation": "scene", "effect": "street"}])
         self.assertEqual(short["status"], "GAP")
         self.assertIn("需要", " ".join(short["reasons"]))
+
+    def test_each_good_and_different_yet_a_use_is_missing(self):
+        """两份都合格、彼此也不同，却漏了约定的一项用途：报缺。换进一份合格的，同一份清单里的版本、图和 CEA 都对得上，缺口才消。"""
+        self.commission["wanted"] = [{"relation": "scene", "effect": name} for name in ("home", "studio")]
+        done = self.begin()
+        self.assertEqual((len(done["list"]), self.now.across("r1")["pairs"][0]["relation"]), (2, "complementary"))
+        self.assertEqual((done["complete"], done["fulfilled"], [item["short"] for item in done["due"]]), (True, False, [0, 1]))
+        self.ok(self.extend(fill=[{"relation": "scene", "effect": "studio"}], grant=self.another()))
+        done = self.now.deliver("r2")
+        self.assertEqual((done["fulfilled"], [item["short"] for item in done["due"]]), (True, [0, 0]))
+        group = {name for item in done["due"] for name in item["have"]}
+        listed = {item["id"]: item for item in done["list"]}
+        self.assertEqual({self.scheme(name) for name in group}, {"home", "studio"})
+        dossiers = self.now._look("r2")[2]
+        for name in group:
+            self.assertTrue(listed[name]["images"])
+            self.assertEqual(listed[name]["images"], self.shown(name))
+            self.assertEqual(listed[name]["cea"], cea_id(dossiers[name]))
 
     def test_all_agreed_is_there_yet_the_run_is_not_done(self):
         """约定的两项都有合格方案了，第三次机会还没有做完：仍不算交齐，写明是运行没有做完。做完了才算。"""

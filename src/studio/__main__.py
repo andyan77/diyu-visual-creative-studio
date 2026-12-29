@@ -78,6 +78,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--matrix", type=Path, help="改用新版矩阵。不写就沿用原来的")
     command.add_argument("--judgments", type=Path, help="主责已作出的判断")
     command.add_argument("--plan-only", action="store_true", help="只核对和规划，不派发")
+    command.add_argument("--basis", help="为什么先接着做这几版。留下来，以后在 shelf 里查得到选了谁、暂缓了谁")
     command = commands.add_parser("lock", help="锁定某一版在一项关系上的作用，例如保留人物只换场景。之后改出的新版都要在图里看得见它")
     command.add_argument("--run", required=True)
     command.add_argument("--candidate", required=True)
@@ -103,6 +104,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="独立归纳、来源核对和能否同时采用的核对")
     command.add_argument("--judge", action="store_true", help="缺的归纳和核对交给执行端的模型作，会消耗调用次数，结果标明未经校准")
+    command.add_argument("--earlier", action="store_true", help="再与同一项目以前各次的成果对照，看这一次新增了什么机制和有效选择")
     command = commands.add_parser("desk", help="在本机打开选稿网页。只读取和组织已有成果，不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--port", type=int, default=0, help="默认自动选一个空闲端口")
@@ -202,7 +204,7 @@ def work(options: argparse.Namespace) -> dict:
         return studio.extend(
             options.run, options.parent, load(options.grant), options.candidate, options.fill, options.resume,
             None if "all" in options.view else options.view, load(options.matrix) if options.matrix else None,
-            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only)
+            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only, basis=options.basis)
     if options.command == "lock":
         return studio.lock(options.run, options.candidate, options.relation, not options.release, options.rehearse)
     if options.command == "shelf":
@@ -216,7 +218,7 @@ def work(options: argparse.Namespace) -> dict:
         reviews = load(options.reviews) if options.reviews else None
         return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse)
     if options.command == "across":
-        return studio.across(options.run, load(options.reviews) if options.reviews else None, options.judge)
+        return studio.across(options.run, load(options.reviews) if options.reviews else None, options.judge, options.earlier)
     if options.command == "desk":
         serve(Desk(studio, options.run, stand_in=options.rehearse), options.port)
         return {"status": "OK", "complete": True}

@@ -342,6 +342,14 @@ class Harness:
                 found.setdefault(row["key"], []).append(loads(self.store.fetch(row["ref"])))
         return found
 
+    def runs(self) -> dict[str, dict | None]:
+        """本项目里开过的各次搜索，按先后：运行 → 接续时登记的范围，不是接续的为空。"""
+        with self.store.read() as db:
+            rows = db.execute(
+                "SELECT r.run_id, c.ref FROM runs r LEFT JOIN records c ON c.run_id = r.run_id AND c.kind = 'input' AND c.key = 'continuation'"
+                " WHERE r.project = ? AND r.operator = ? AND r.kind = 'search' ORDER BY r.rowid", (self.project, self.operator)).fetchall()
+        return {row["run_id"]: loads(self.store.fetch(row["ref"])) if row["ref"] else None for row in rows}
+
     def recorded(self, run_id: str, kind: str, before: float | None = None) -> dict:
         """这一类的全部记录，按存入的先后。给出 before 时，取那一刻之前存着的那一版。"""
         self._run(run_id)

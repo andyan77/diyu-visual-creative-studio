@@ -213,7 +213,8 @@ def _premise(direction: DeliveryDirection, found: dict) -> list:
 def _ranking(spec, direction, eligible, features):
     return question("ranking", direction.id, (
         f"在交付方向 {direction.label or direction.id} 上，把合格候选 {'、'.join(eligible)} 从最推荐开始排序，"
-        "可以并列。不推荐的不列入 order。每个候选都在 reasons 写明推荐或不推荐的理由"),
+        "可以并列。不推荐的不列入 order。只比用在这份委托里好不好、有没有别的几份给不了的，少见不加分也不减分，常见也一样。"
+        "每个候选都在 reasons 写明推荐或不推荐的理由"),
         spec, _premise(direction, {name: grounds(features[name]) for name in eligible}), *eligible)
 
 

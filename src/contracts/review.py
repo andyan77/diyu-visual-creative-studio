@@ -343,7 +343,7 @@ class Continuation:
     """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
 
     views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
-    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。
+    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。basis 是为什么先接着做这几版。
     """
 
     schema: Literal["continuation/1"]
@@ -352,6 +352,7 @@ class Continuation:
     resumed: tuple[str, ...] = ()
     views: tuple[str, ...] | None = None
     unsure: dict[str, str] = field(default_factory=dict)
+    basis: str | None = added(None)
 
 
 # ---- C05、C06：特征与比较 ----

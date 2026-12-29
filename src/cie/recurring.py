@@ -39,10 +39,7 @@ def recur(spec, matrix, state, candidates, previews=(), habits=(), origins=(), c
         if item.candidate in made and not item.lost:
             shown.setdefault(item.candidate, []).append(item.ref)
     if told := looked.get(_habit(spec, {name: pool[name] for name in sorted(made)}, shown)):
-        if set(told.works) != set(made):
-            raise ContractError("归纳须恰好逐份写明各方案靠什么起作用")
-        for name, text in sorted(told.works.items()):
-            mechanisms.setdefault(text.strip().rstrip("。"), []).append(name)
+        mechanisms = _kinds(told, made)
         # 作用本来就一样的，已经列在单项反复里，这里只报作用不同、靠的却是同一种。
         found += [_repeat("mechanism", f"做出来的作用不同，靠的却多是“{text}”", names, made) for text, names in sorted(mechanisms.items())
                   if _most(made, names, made) and len({_effects(made[name]) for name in names}) > 1]
@@ -52,6 +49,29 @@ def recur(spec, matrix, state, candidates, previews=(), habits=(), origins=(), c
     return RecurResult(
         "NEEDS" if needs else "OK", found, {text: tuple(names) for text, names in sorted(mechanisms.items())}, clash, needs,
         (*looked.used, *asked.used, *weighed.used))
+
+
+def _kinds(told: Habit, names) -> dict[str, list[str]]:
+    """最后靠什么起作用 → 是哪几份。写成同一句的是同一种。"""
+    if set(told.works) != set(names):
+        raise ContractError("归纳须恰好逐份写明各方案靠什么起作用")
+    found: dict[str, list[str]] = {}
+    for name, text in sorted(told.works.items()):
+        found.setdefault(text.strip().rstrip("。"), []).append(name)
+    return found
+
+
+@answered(RecurResult)
+def sorted_by_mechanism(spec, candidates, previews=(), habits=()) -> RecurResult:
+    """只把这几份按最后靠什么起作用归类，不分出自哪次运行。用来看新的一批有没有带来新的机制。"""
+    spec, pool = parse(SearchSpec, spec), {item.id: item for item in parse(tuple[CandidateVersion, ...], candidates, "候选")}
+    looked, shown = Answers(OBSERVER, parse(tuple[Habit, ...], habits, "归纳")), {}
+    for item in parse(tuple[Preview, ...], previews, "预览图"):
+        if item.candidate in pool and not item.lost:
+            shown.setdefault(item.candidate, []).append(item.ref)
+    told = looked.get(_habit(spec, {name: pool[name] for name in sorted(pool)}, shown)) if len(pool) > 1 else None
+    kinds = {text: tuple(names) for text, names in sorted(_kinds(told, pool).items())} if told else {}
+    return RecurResult("NEEDS" if looked.needs else "OK", (), kinds, None, looked.needs, looked.used)
 
 
 def _clash(spec: SearchSpec, state: SearchState, pool, weighed: Answers) -> Clash | None:

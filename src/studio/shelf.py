@@ -13,8 +13,8 @@ SHIFTED = "计划是按封存时的锁定做的，锁定后来变了"
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
 
 
-def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts, steps) -> dict:
-    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward），steps 是任何接续之前先要做的。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts, steps, prospects: dict) -> dict:
+    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward），steps 是任何接续之前先要做的。prospects 是值得深化的各份怎样取舍。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
     delivered, unshown = {}, {}
     for key, content in deliveries.items():
         for item in content["list"]:
@@ -50,13 +50,22 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, 
         "not_shown_for_limit": [item for name, item in unshown.items() if name not in listed],
         "drafts": [
             *(_draft(item, {place["position"]: place for place in pool["positions"]}) for item in pool["drafts"]),
-            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": route(view["run_id"], steps, f"--candidate {item.candidate}")}
-              for item in verdicts if item.develop)],
+            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, **prospects[item.candidate],
+               "next": _deepen(view["run_id"], steps, item.candidate, prospects[item.candidate])} for item in verdicts if item.develop)],
         "not_sent": unsent,
         "unclear": [
             {"position": item["position"], "state": item["state"], "request_id": item["requests"][-1]["request_id"], "next": item["next"]}
             for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned") or item["state"] == "failed" and not item["items"]],
     }
+
+
+def _deepen(run_id: str, steps, name: str, prospect: dict) -> str:
+    """值得深化的一份怎样接着做。已经带走的去那边看，放不下的先写差多少。"""
+    if taken := prospect.get("taken"):
+        return f"已由运行 {'、'.join(item['run'] for item in taken)} 带去接着做，用 shelf --run {taken[-1]['run']} 查看"
+    short = "、".join(f"{'图' if key == 'images' else '调用'}还差 {amount}" for key, amount in prospect.get("short", {}).items())
+    told = f"按这次的授权放不下再做一次（{short}），要用额度够的授权。" if short else ""
+    return f"{told}{route(run_id, steps, f'--candidate {name} --basis 为什么先做这一份')}，再由主责用 revise 改一版。原来的方案和图照留，不重做"
 
 
 def _draft(item: dict, places: dict[str, dict]) -> dict:

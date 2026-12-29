@@ -24,13 +24,13 @@ def follow(case, told, run_id="r8"):
     for parent, candidate, relation, release in LOCKING.findall(first):
         case.assertEqual(case.now.lock(parent, candidate, relation, locked=not release)["status"], "OK", told)
     parent, options = re.match(r"--run 新的运行 --from (\S+) --grant 授权文件((?: --\w+ [^\s。]+)+)", command).groups()
-    given = {"resume": [], "fill": [], "candidate": []}
+    given = {"resume": [], "fill": [], "candidate": [], "basis": []}
     for name, value in re.findall(r"--(\w+) ([^\s。]+)", options):
         given[name].append(value)
     grant = {**case.grant, "id": run_id, "limits": {**case.grant["limits"], **{name: amount + 40 for name, amount in case.grant["limits"].items()}}}
     done = case.now.extend(
         run_id, parent, grant, resumed=given["resume"], fill=[dict(zip(("relation", "effect"), item.split("="))) for item in given["fill"]],
-        candidates=given["candidate"] or None)
+        candidates=given["candidate"] or None, basis="".join(given["basis"]) or None)
     case.assertEqual((done["status"], done.get("refused")), ("OK", []), f"{told}\n{done}")
     return done
 

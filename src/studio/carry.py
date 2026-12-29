@@ -46,7 +46,7 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
         return named(same[relation]) if relation in same else relation
     fill = tuple(replace(aim, relation=named(aim.relation)) for aim in (parse(Aim, item) for item in asked["fill"]))
     spec = _spec(parse(Commission, inputs["commission"]), old, rules, plan, harness.query(parent)["positions"], fill, resumed, brought)
-    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), {
+    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), basis=asked.get("basis"), unsure={
         lock.relation: lock.recheck for lock in seen.locks if lock.recheck and lock.candidate not in names})
     # 接不上的在登记之前就说明，不留下一个做不了的运行。
     found = cie.inherit(spec, rules, before, [(item.position, item.task) for item in brought], {image.view for item in brought for image in item.previews})

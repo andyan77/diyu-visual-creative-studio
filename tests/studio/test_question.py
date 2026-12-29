@@ -60,6 +60,26 @@ class QuestionTest(PackingCase):
         self.go(done)
         return [text for text in (ASK, SAME, OTHER) if self.sent(text)]
 
+    def test_a_limit_nobody_asked_for_is_taken_out_and_the_path_is_back(self):
+        """只给问题的任务里写进了唯一主角、固定成员和先后：独立的一方指出来，退回一次改掉，创作者不再收到。改不改有争议的列给主责。"""
+        forced = f"以钥匙为唯一主角，先放水杯再放钥匙，回答：{ASK}"
+        doubt = {"kind": "forced", "entry": "K1", "quote": K1[4:24], "table": forced, "text": "唯一主角和先后次序委托和资料都没有要求"}
+
+        def table(text):
+            return self.changed("usage", lambda found: found["directions"][1]["operators"].append(
+                {"op": "Reframe", "text": text, "scope": "包内格局", "links": [], "fills": [], "start": None, "varies": []}))
+        self.commission["opportunities"] = 20
+        for run_id, text, changed, told in (("a1", ASK, True, 0), ("a2", forced, False, 1)):
+            better = {**dict.fromkeys(self.good["usage"], "照旧"), "directions": table(text)["directions"],
+                      "answers": [{"doubt": "D1", "changed": changed, "why": "去掉了没人要求的限制" if changed else "主角由品牌定"}]}
+            Scribe.script |= {"usage": [table(forced), better], "space": [{"doubts": [doubt]}],
+                              "again": [{"left": [] if changed else [{"doubt": "D1", "why": "委托没有这样写"}]}]}
+            done = self.made(run_id=run_id)
+            self.assertEqual(sum(line.startswith("主责请定") for line in done["notices"]), told)
+            if changed:
+                self.go(done)
+                self.assertEqual((len(self.sent(ASK)), any("唯一主角" in body or "先放水杯" in body for _, body in self.texts() if "本次任务：" in body)), (1, False))
+
     def test_another_wording_is_not_another_chance(self):
         self.assertEqual(self.rows({"op": "Reframe", "text": ASK}, {"op": "Reframe", "text": SAME}), [ASK])
         self.assertIn("写法不同", [text for step, text in Scribe.asked if step == "usage"][-1], "先退回一次，请它说清是不是同一个问题")

@@ -80,7 +80,10 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
-            "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
+            "pending 关键依据不足。看整份合起来成不成立，不看写满了多少：各处分别都做到、合起来却互相争抢或自相矛盾的，不算合格。"
+            "有意省去、写明不要的，不因为少就扣。真正要靠却没有写或没有做到的条件，指出是哪一条。少见还是常见，都不当成合格或不合格的理由。"
+            "依据里分开写：哪些是方案自己做到的，哪些是人物、姿态、光线或风格说法衬出来的，后一种不算方案的功劳。"
+            "值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
             verdicts.append(Verdict(
                 item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, premise(feature), answer.develop, answer.model))
     needs = (*looked.needs, *seen.needs, *judged.needs)
@@ -161,6 +164,10 @@ FLAWS = (
     "商品画错，或图没有照方案把该看的关系、该露出的部位画清楚的，在 flaws 写明是哪个视图、什么问题。"
     "方案有意盖住或不入画的部分不算问题"
 )
+# 只把上面的标准说清楚，不另立标准，所以不进问题的编号，以前的回答照用。
+MINOR = (
+    "。商品、展示规范、方案的关键关系和成立条件，才是该看的。做法里写到、图里样子略有出入，照图里这样方案照样成立的小处，写进依据，不写成问题"
+)
 
 
 def fits(verdict: Verdict, feature: Feature | None) -> bool:
@@ -234,7 +241,7 @@ def _observation(
         look = f"以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
         issues = ((picture.view, picture.flaw or picture.issue) for picture in pictures)
         again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in issues if issue)
-        text, only = f"{text}。{look}{FLAWS}{again}", only + look
+        text, only = f"{text}。{look}{FLAWS}{MINOR}{again}", only + look
         known += [[[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS]
         if rules.display:
             text += (

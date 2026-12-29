@@ -367,7 +367,7 @@ class ModelJudge:
         lines += [f"已认出·{key}：{trait.text or trait.effect}" for key, trait in feature.traits.items()]
         if feature.discovery:
             lack = f"（还没有图证：{feature.discovery.lack}）" if feature.discovery.lack else ""
-            lines.append(f"已认出·已列关系之外：{feature.discovery.relation}，{feature.discovery.effect}{lack}")
+            lines.append(f"已认出·另外一处：{feature.discovery.relation}，{feature.discovery.effect}{lack}")
         return {f"found:{name}": [*lines, *([f"已认出·依据：{feature.basis}"] if alone else [])]}
 
     def _left(self, pictures) -> str:

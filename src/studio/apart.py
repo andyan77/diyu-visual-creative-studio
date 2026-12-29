@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import combinations
 
 import cie
-from contracts.review import ABSENT
+from contracts.review import ABSENT, UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -185,6 +185,32 @@ def between(apart: Apart, features, clash) -> list[dict]:
         else:
             found.append({**told, "relation": "complementary", "why": "各有对方给不了的作用，可以同时采用"})
     return found
+
+
+def alone(name: str, features: dict, verdicts: dict, novel: cie.Novel | None) -> list[str]:
+    """只有这一份确证做到、别的合格方案都没有的作用。放弃它，就少了这些。"""
+    others = [item for other, item in features.items() if other != name and other in verdicts and verdicts[other].verdict == "qualified"]
+    found = [
+        trait.text or trait.effect for key, trait in sorted(features[name].traits.items())
+        if trait.level == "confirmed" and trait.effect not in (ABSENT, UNKNOWN) and all(other.traits[key].effect != trait.effect for other in others)]
+    new = features[name].discovery
+    if new and new.level == "confirmed" and all(novel and novel.shares(name, other.candidate) is False for other in others):
+        found.append(f"新关系：{new.effect}")
+    return found
+
+
+def standing(features: dict, verdicts: dict, novel, due, before: tuple[str, ...]) -> list[dict]:
+    """每份方案的四种依据分开列，不合成一个分数：做得好不好、新在哪里、对上约定的哪一项、放弃它会少什么。before 是新不新和以前哪几次比过。"""
+    lines = []
+    for name, verdict in sorted(verdicts.items()):
+        new, held = features[name].discovery, {(key, trait.effect) for key, trait in features[name].traits.items() if trait.level == "confirmed"}
+        lines.append({
+            "candidate": name, "quality": {"verdict": verdict.verdict, "basis": verdict.basis},
+            "novelty": {"beyond": f"{new.relation}，{new.effect}" if new else None, "proven": bool(new) and new.level == "confirmed",
+                        "compared": f"与以前的 {'、'.join(before)} 和这一批比过" if before else "只和这一批比过，以前有没有做过未知"},
+            "use": [f"{item['relation']}={item['effect']}" for item in due if (item["relation"], item["effect"]) in held],
+            "only": alone(name, features, verdicts, novel)})
+    return lines
 
 
 def unsettled(matrix, state, apart: Apart, due, required, pairs, only=None) -> dict[str, str]:
