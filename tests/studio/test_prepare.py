@@ -5,10 +5,15 @@ import json
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from packing import MATERIAL, PackingCase, Scribe
 from support import CASES
+
+from contracts.codec import parse
+from contracts.search import Commission, Matrix, RequiredTask, Want
+from studio import table
 
 HIKE = "也要适合徒步"
 
@@ -289,6 +294,85 @@ class CheckedTest(PackingCase):
             must(found)
         self.assertEqual(self.adapt(run_id="a3")["status"], "NEEDS")
         self.assertIn("必保任务 occasion 要另有一个不写 opens 的操作去做", str(Scribe.asked))
+
+    def promised(self, held: bool):
+        """四项约定作用，三个方向各担几项，另有一个解除前提的方向不对应任何要求。held 时三个方向都写成必保。"""
+        def aim(relation, effect):
+            return {"relation": relation, "effect": effect}
+
+        def change(found):
+            found["relations"].append({**found["relations"][1], "id": "weight", "label": "轻重", "dimensions": ["order", "cells"], "observe": "方案里写明的轻重位置",
+                                       "effects": [{"id": "steady", "text": "背着走不晃"}]})
+            found["delivery"][1]["relations"].append("weight")
+            occasion, structure = found["directions"]
+            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["outside"], "states": []}]
+            weight = {**copy.deepcopy(structure), "id": "weight", "relation": "weight"}
+            weight["operators"][0].update(varies=["order"], text="重排轻重的位置")
+            outside = {**copy.deepcopy(structure), "id": "outside"}
+            outside["operators"][0].update(op="Relax", varies=[], text="不再默认都装进包里", opens="all_in")
+            found["directions"] += [weight, outside]
+            for way, own in ((occasion, aim("reach", "seated")), (structure, aim("layout", "apart")), (weight, aim("weight", "steady"))):
+                way["operators"][0]["fills"] = [own, aim("layout", "open_flat")]
+            for item, want, way in zip(found["requirements"], (aim("reach", "seated"), aim("layout", "apart"), aim("weight", "steady"), aim("layout", "open_flat")), (occasion, structure, weight, None)):
+                item.update(fixed=False, wanted=[want], required=[{"direction": way["id"], "operator": "Vary"}] if held and way else [])
+        return self.changed("usage", change)
+
+    def answered(self, done, run_id, answer):
+        """主责这样答之后排出的计划，和没有排到任务的约定作用。只规划，不派发。"""
+        need, = done["needs"]
+        ran = self.go(done, run_id, dispatch=False, judgments=[{"question_id": need["question_id"], "answer": answer, "by": need["answer_by"], "basis": "看过委托"}])
+        self.assertEqual(ran["status"], "OK", ran)
+        return ran, sorted(item["what"].partition("=")[2].rstrip("）") for item in ran["lacking"] if "没有排到专做它的任务" in item.get("why", ""))
+
+    def test_what_was_agreed_is_never_crowded_out(self):
+        """四次机会放得下，主责一确认前提，约定作用却被解除前提和开放发现挤掉：带着写法退回一次。改后主责怎样答都有任务去做。"""
+        loose, held = self.promised(False), self.promised(True)
+        Scribe.script["usage"] = [loose, held]
+        done = self.adapt()
+        first, again = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertNotIn("排得下，却没有排上", first)
+        self.assertIn("主责确认要解除的前提以后，机会先给了别的任务。把 occasion 的 Vary、structure 的 Vary、weight 的 Vary 写进对应要求的 required", again)
+        self.assertNotIn("却没有排上", str(done["notices"]))
+        for number, answer in enumerate(("confirmed", "rejected", "unknown")):
+            with self.subTest(answer):
+                ran, left = self.answered(done, f"r{number}", answer)
+                self.assertEqual((len(ran["plan"]["rows"]), left), (4, []), "机会数不变")
+        # 退回之后仍不改的，照样往下走，写给人看。
+        Scribe.script["usage"], Scribe.asked = [loose], []
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], self.steps().count("usage")), ("NEEDS", 2), "只退回一次")
+        self.assertIn("写进对应要求的 required", str(done["notices"]))
+        self.assertEqual(len(self.answered(done, "r9", "confirmed")[1]), 1, "没有改就仍会挤掉，派发之前写得出是哪一项")
+
+    def test_two_of_one_kind_need_two_tasks(self):
+        """同一类作用约定要两个的，要两项任务。写成必保的那几项指向用不了的方向，不算有人做。"""
+        Scribe.script["usage"] = [self.promised(True)]
+        files = self.adapt()["files"]
+        asked, broken = parse(Commission, files["commission"]), copy.deepcopy(files["matrix"])
+        next(item for item in broken["relations"] if item["id"] == "reach")["dimensions"] = ["missing"]
+
+        def told(matrix=files["matrix"], **changes):
+            commission, matrix = replace(asked, **changes), parse(Matrix, matrix)
+            _, _, (result, opened) = table._tried(commission, matrix)
+            return table._crowded(commission, matrix, result.plan, opened.plan)[0]
+        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(required=(), wanted=(Want("weight", "steady", 2),)))
+        self.assertIsNone(told(required=(RequiredTask("weight", "Vary"),) * 2, wanted=(Want("weight", "steady", 2),)))
+        self.assertIsNone(told(wanted=(Want("weight", "steady", 4),)), "加上另外两项必保放不下，不提")
+        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)))
+
+    def test_too_few_chances_for_what_was_agreed_is_told_not_sent_back(self):
+        """真的放不下的，再问也没有用：不退回，写明哪几项没有任务。"""
+        self.commission["opportunities"] = 2
+        Scribe.script["usage"] = [self.promised(False)]
+        done = self.adapt()
+        self.assertEqual(self.steps().count("usage"), 1)
+        told = str(done["notices"])
+        self.assertIn("主责确认要解除的前提以后，这次冲着它去的任务只有 0 项，还差 1 项，要靠接续补", told)
+        for answer in ("confirmed", "rejected"):
+            _, left = self.answered(done, f"r-{answer}", answer)
+            self.assertTrue(left)
+            for name in left:
+                self.assertIn(f"={name}：", told, "派发前写明的，适配时就看得到")
 
     def test_what_no_operator_changes_is_left_to_the_creator(self):
         """只变关键的：列了、没有操作去变的变量不算错，对账里看得出留给创作者，原文照样附到。另一方核对时也知道这不算漏。"""
