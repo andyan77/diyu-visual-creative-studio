@@ -76,6 +76,19 @@ class CountingTest(PackingCase):
                 self.assertTrue(done["amounts"]["untried"])
                 self.assertIn(name, str(done["amounts"]["untried"]))
 
+    def test_a_candidate_limit_too_small_sends_nothing(self):
+        """备选上限装不下必保任务：准许分开交也先停下，一条请求都不发，原因写的是上限。"""
+        musts = [{"direction": "occasion", "states": [{"dimension": "use", "state": state}]} for state in ("meeting", "hike")]
+        for separate in (None, False, True):
+            with self.subTest(separate):
+                asked = {**self.commission, "required": musts, "max_candidates": 1, **({} if separate is None else {"separate": separate})}
+                run_id, studio = f"c{separate}", self.studio()
+                done = studio.run(run_id, asked, self.matrix, {**self.grant, "id": run_id})
+                self.assertEqual((done["status"], self.sessions[-1].query(run_id)["positions"]), ("GAP", []))
+                self.assertIn("备选上限（max_candidates）是 1 行，做得成的必保任务有 2 项", done["reasons"][0])
+                self.assertIs(done["fulfilled"], False)
+        self.assertEqual(len(self.planned(required=musts, max_candidates=2, discovery=0)[1]["plan"]["rows"]), 2)
+
     def test_what_is_written_is_followed(self):
         numbers, done = self.planned(opportunities=5, max_outputs=3, max_candidates=9)
         self.assertEqual(numbers, {"opportunities": 5, "max_outputs": 3, "max_candidates": 9})

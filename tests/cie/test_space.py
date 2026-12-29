@@ -10,7 +10,7 @@ from collections import Counter
 from support import direction, matrix, spec, vary
 
 from cie import brief, left, plan, wished
-from cie.matrix import LOOSE, MEANS, OPEN_RULES, REST, normalize, number
+from cie.matrix import IF_USED, LOOSE, MEANS, OPEN_RULES, REST, normalize, number
 from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose, rebound
@@ -560,18 +560,43 @@ class WordsTest(unittest.TestCase):
         self.assertIsNone(stopped.plan)
         self.assertIn("若含义确有区别，请用参数或范围写明", str(stopped.reasons))
 
-    def test_what_could_already_be_planned_keeps_its_numbers(self):
-        """没写操作的必保任务能靠别的操作满足时，本来就排得全，照旧归并，编号不变。"""
-        given = self.parted()
-        given["search_directions"][0]["operators"].append({**copy.deepcopy(given["search_directions"][0]["operators"][0]), "op": "Invert"})
-        both, alone = [{"direction": "甲"}, {"direction": "乙"}], solve(given, 4)
-        made = solve(given, 4, required=both)
-        self.assertEqual({(task.direction, task.operator) for task in rows(made)}, {("甲", "Invert"), ("乙", "Vary")})
-        self.assertEqual((made.plan.tasks, made.plan.excluded), (alone.plan.tasks, alone.plan.excluded))
-        self.assertTrue(all(task.id == number(task) for task in made.plan.tasks))
-        # 写明操作就排不全了，这时才分开。
-        named = solve(given, 4, required=[{"direction": name, "operator": "Vary"} for name in ("甲", "乙")])
-        self.assertLessEqual({("甲", "Vary"), ("乙", "Vary")}, {(task.direction, task.operator) for task in rows(named)})
+    def test_the_way_that_fits_the_limits_is_kept(self):
+        """甲能改用要两份的做法配齐，也不把两项单份的先归并掉：哪种用得起，按真实限额去比。归并在先、不看限额，会把做得成的误报成缺。"""
+        asked = [{"direction": "甲"}, {"direction": "乙"}]
+        for turned in (False, True):
+            given = self.parted()
+            use = given["search_directions"][0]["operators"][0]
+            given["search_directions"][0]["operators"].append({**copy.deepcopy(use), "op": "Invert", "outputs": 2})
+            if turned:
+                given["search_directions"].reverse()
+            for limits in ({"opportunities": 2, "max_outputs": 2}, {"opportunities": 2, "max_outputs": 9}):
+                asking = spec(given, required=asked, discovery=0, **limits)
+                made = plan(asking, given, {}, {"calls": 2})
+                self.assertEqual((made.status, {(task.direction, task.operator) for task in rows(made)}), ("OK", {("甲", "Vary"), ("乙", "Vary")}), made.reasons)
+                short = plan(asking, given, {}, {"calls": 1})
+                self.assertEqual(short.status, "GAP")
+                self.assertIn("calls至少需要 2，可用 1", str(short.reasons))
+            # 作用相同的拆写仍只算一项，要排全就得用两份的那种，限额不够照报。
+            for item in given["search_directions"]:
+                for use in item["operators"]:
+                    use["fills"] = [{"relation": "r_甲", "effect": "省"}]
+            self.assertEqual(len([task for task in solve(given, 4).plan.tasks if task.operator == "Vary" and task.direction != "open"]), 1)
+
+    def test_too_few_candidates_for_the_musts_stops_everything(self):
+        """备选上限装不下必保任务，不是资料坏了：不论能不能分开交都先停，写明上限、要几行、怎样改。照着改就排得上。"""
+        given = rules({"甲": {"主": ["一", "二"]}, "乙": {"外": ["里", "表"]}})
+        for asked in ([{"direction": "甲"}, {"direction": "乙"}], [{"direction": "甲", "states": [pick("主", name)]} for name in "一二"], [{"direction": "甲"}] * 2):
+            for separate in (None, False, True):
+                stopped = solve(given, 4, required=asked, max_candidates=1, separate=separate)
+                self.assertEqual((stopped.status, stopped.plan, len(stopped.reasons)), ("GAP", None, 1))
+                self.assertIn("是 1 行，做得成的必保任务有 2 项，各要一行，装不下。请在委托把它改到至少 2", stopped.reasons[0])
+                made = solve(given, 4, required=asked, max_candidates=2, separate=separate)
+                self.assertEqual((made.status, len(rows(made)), made.plan.unplanned), ("OK", 2, ()))
+        # 真做不成的不占行：其余的照做，这一项记为缺口。
+        given["conflicts"] = [{"states": [pick("主", "二")], "reason": "没有这种料"}]
+        made = solve(given, 4, required=[{"direction": "甲", "states": [pick("主", "二")]}, {"direction": "乙"}], max_candidates=1, separate=True)
+        self.assertEqual((made.status, [task.direction for task in rows(made)], len(made.plan.unplanned)), ("OK", ["乙"], 1))
+        self.assertIn("没有这种料", made.plan.unplanned[0])
 
     def test_a_parted_task_stays_itself_under_a_lock(self):
         """分开的两项带上锁定仍是两项，解除之后编号换回来。普通任务的算法不变。"""
@@ -584,8 +609,8 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(rebound(rebound(plain, ("lock:r_甲:省",)), ()), plain)
 
     def test_rules_reach_as_far_as_the_task_does(self):
-        """随机穷举：范围是主关系加联动关系，连同已指定和已定下的。范围里还犯得着的条件恰好送一次，范围外的不送。应送的由逐一试遍专家的取法得出。"""
-        dice, sent, linked = random.Random(7), 0, 0
+        """随机穷举：范围是主关系加联动关系，连同已指定和已定下的，开放发现是全部变量。范围里还犯得着的条件恰好送一次，范围外的不送。应送的由逐一试遍专家的取法得出。"""
+        dice, sent, linked, free_ones = random.Random(7), 0, 0, 0
         for _ in range(150):
             spaces = {f"方向{k}": {f"变量{k}{n}": [f"{k}{n}{state}" for state in "ab"] for n in range(2)} for k in range(3)}
             given = rules(spaces)
@@ -600,10 +625,11 @@ class WordsTest(unittest.TestCase):
             clashes, needs = dice.sample([pair for pair in every if pair[0] < pair[1]], 4), dice.sample(every, 3)
             given["conflicts"] = [{"states": [pick(*one), pick(*other)], "reason": f"互斥{n}号"} for n, (one, other) in enumerate(clashes)]
             given["conditions"] = [{"state": pick(*one), "needs": pick(*other), "reason": f"前置{n}号"} for n, (one, other) in enumerate(needs)]
-            made = solve(given, 4, discovery=0)
+            made = solve(given, 4, discovery=1)
             for task in rows(made) if made.plan else ():
+                loose = task.direction == "open"
                 held = {**fixed, **{item.dimension: item.state for item in task.states}}
-                scope = {name for key in (task.relation, *task.links) for name in spaces[key.removeprefix("r_")]} | set(held)
+                scope = set(table) if loose else {name for key in (task.relation, *task.links) for name in spaces[key.removeprefix("r_")]} | set(held)
                 free = sorted(scope - set(held))
                 tries = [{**held, **dict(zip(free, taken))} for taken in itertools.product(*(table[name] for name in free))]
                 mine = {(item.dimension, item.state) for item in task.states}
@@ -613,8 +639,19 @@ class WordsTest(unittest.TestCase):
                         and any(row[one[0]] == one[1] and row[other[0]] != other[1] for row in tries)}
                 told = Counter(line.rpartition("，")[2] for line in brief(given, task) if line.startswith("- "))
                 self.assertEqual(told, Counter(due))
-                sent, linked = sent + len(due), linked + bool(due and task.links)
-        self.assertGreater(min(sent, linked), 50, "样本里要真有该送的")
+                self.assertEqual([brief(given, task).count(words) for words in (OPEN_RULES, IF_USED)], [int(bool(due) and not loose), int(bool(due) and loose)])
+                sent, linked, free_ones = sent + len(due), linked + bool(due and task.links), free_ones + bool(due and loose)
+        self.assertGreater(min(sent, linked, free_ones), 50, "样本里要真有该送的")
+
+    def test_open_discovery_is_told_what_cannot_go_together(self):
+        """开放发现也可能用到已列的做法：限制都送到，写明只在用到时才须守住。不附专业资料，不列各变量的状态。没有限制的一字不多。"""
+        given = self.given()
+        task = next(task for task in rows(solve(given, 4, discovery=1)) if task.direction == "open")
+        lines = brief(given, task)
+        self.assertEqual([line for line in lines if line.startswith("- ")], ["- “明暗——暗 的样子”、“松紧程度——松 的样子”不能同时成立，会显得脏"])
+        self.assertEqual((lines.count(IF_USED), OPEN_RULES in lines, "原文：" in str(lines), "——紧 的样子" in str(lines)), (1, False, False, False))
+        plain = {name: value for name, value in given.items() if name != "conflicts"}
+        self.assertEqual(brief(plain, task), tuple(line for line in lines if line != IF_USED and not line.startswith("- ")))
 
     def test_what_is_not_named_is_left_to_the_creator_with_its_material(self):
         """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。没有指定状态的任务一个字不变。"""

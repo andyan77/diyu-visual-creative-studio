@@ -32,6 +32,8 @@ MEANS = {
 REST = "上面没有指定的，由你按委托和专业判断决定"
 LOOSE = "参考资料，没有指定状态"
 OPEN_RULES = "没有指定、由你定的变量，定的时候要守住下面几条："
+# 开放发现不照着已列的做法走，限制只在用到时才管。
+IF_USED = "下面是已知做法的限制，只在方案里用到时才须守住，没有用到的不用管，也不是要你照着这些做："
 PARAMETERS = {
     "viewpoint": "视角", "domain_distance": "领域距离", "abstraction": "抽象层级", "mechanism": "目标机制",
     "open_value": "开放项取值", "radicality": "变化幅度", "temporal_shift": "时间尺度", "system_boundary": "系统边界",
@@ -209,7 +211,7 @@ class CanonicalMatrix:
         lines += [f"本次已定，不再改变：{self._said(Chosen(*item))}" for item in sorted(self.rules.settled)]
         bound, loose = self._terms(task)
         lines += [f"成立条件：{line}" for line in bound]
-        lines += [*([OPEN_RULES] if loose else []), *(f"- {line}" for line in loose), *self._sources(task)] if quoted else []
+        lines += [*([IF_USED if task.direction == OPEN else OPEN_RULES] if loose else []), *(f"- {line}" for line in loose), *self._sources(task)] if quoted else []
         lines += [f"沿用默认前提：{self.defaults[name].text}" for name in task.keeps]
         if task.opens:
             lines.append(f"本任务开放：不再要求“{self.defaults[task.opens].text}”，可以改变它")
@@ -255,10 +257,12 @@ class CanonicalMatrix:
 
         后一段是创作者自己定的变量要守的，规划没有替他核过。只送涉及的变量都在这项任务范围里的：牵涉的各项关系里没有指定的，和已经指定或定下的。
         有一头在范围外的，他看不到，不送。已经不会犯的互斥不送。另一头已经定成别的，这个状态就取不得，直接写明。
+        开放发现可以用任何一项已列的做法，范围是全部变量。
         """
         rules, mine = self.rules_for(task), {(item.dimension, item.state) for item in task.states}
         held = dict(self.rules.settled) | dict(mine)
-        free = {name for key in reach(task) if key in self.relations for name in self.relations[key].dimensions if self.variables[name].states and name not in held}
+        scope = self.variables if task.direction == OPEN else {name for key in reach(task) for name in self.relations[key].dimensions}
+        free = {name for name in scope if self.variables[name].states and name not in held}
         bound, loose = [], []
 
         def named(items) -> str:
@@ -276,7 +280,7 @@ class CanonicalMatrix:
                 bound.append(f"{named([state])}要先有{named([needs])}，{reason}")
             elif state[0] in free and needs not in self.states.values():
                 loose.append(f"{named([state])}这次不能取，它要先有的在资料里找不到，{reason}")
-            elif state[0] in free and needs[0] in free:
+            elif needs[0] in free and (state[0] in free or state in self.rules.settled):
                 loose.append(f"{named([state])}要先有{named([needs])}，{reason}")
             elif state[0] in free and held.get(needs[0], needs[1]) != needs[1]:
                 loose.append(f"{named([state])}这次不能取，它要先有{named([needs])}，而这一项已经定成别的，{reason}")

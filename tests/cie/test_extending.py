@@ -66,6 +66,13 @@ class ExtendingTest(unittest.TestCase):
                 tasks = {task.id: task for task in again.plan.tasks}
                 self.assertEqual([tasks[row.task_id].direction for row in again.plan.rows], [name])
 
+    def test_more_to_make_up_than_candidates_allow_is_told_as_such(self):
+        """沿用的备选上限装不下获准补的几项：写明是上限，不说成矩阵里没有办法。照提示分几次补就行。"""
+        short = self.extend({"calls": 9, "images": 9}, fill=aim("studio", "stage"), max_candidates=1)
+        self.assertEqual((short.status, len(short.reasons)), ("GAP", 1))
+        self.assertIn("是 1 行，获准补的有 2 项，各要一行，装不下。请分几次补，每次不超过 1 项", short.reasons[0])
+        self.assertEqual(self.extend({"calls": 9, "images": 9}, fill=aim("stage"), max_candidates=1).status, "OK")
+
     def test_one_picture_short_is_a_gap_not_a_smaller_plan(self):
         """构思放得下、图放不下，也是缺口。写明差多少，不悄悄少做一个。"""
         done = self.extend({"calls": 6, "images": 2}, fill=aim("studio", "stage", "field"))

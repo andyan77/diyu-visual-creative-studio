@@ -31,11 +31,15 @@ FREE = OperatorUse(
 
 @dataclass(frozen=True)
 class Candidates:
-    """carriers 是有效状态 → 能取到它的各项操作的头一行，combinations 是可行组合数，counted 为假时是上界。"""
+    """carriers 是有效状态 → 能取到它的各项操作的头一行，combinations 是可行组合数，counted 为假时是上界。
+
+    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。
+    """
 
     tasks: tuple[TaskSpec, ...]
     excluded: tuple[Excluded, ...]
     truncated: int
+    named: int
     carriers: dict[Held, tuple[TaskSpec, ...]] = field(default_factory=dict)
     combinations: int = 0
     counted: bool = True
@@ -159,7 +163,8 @@ def propose(
         ordered.sort(key=lambda key: key not in kept)
     tasks = sorted((found[key] for key in ordered[: spec.max_candidates]), key=lambda task: (task.direction, task.operator, task.id))
     return Candidates(
-        tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
+        tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks),
+        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
 
 
 def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
@@ -173,15 +178,12 @@ def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
 def _merged(tasks: list[TaskSpec], wants) -> dict[str, list[TaskSpec]]:
     """含义相同的归成一项，拆开写不多占机会。返回编号 → 留下的，一般只有头一个。
 
-    wants 是用户点名要的。各留一个就排不全时，才把用户分别点名、想要的作用又不同的分开留，各有自己的编号。
-    所以本来排得全的，结果不变。
+    wants 是用户点名要的。分别点名、想要的作用又不同的不是拆写，分开留，各有自己的编号。哪一种配法用得起，由选行按真实限额去比。
     """
     groups: dict[str, list[TaskSpec]] = {}
     for task in tasks:
         groups.setdefault(task.id, []).append(task)
     kept = {key: mine[:1] for key, mine in groups.items()}
-    if len(reserve([mine[0] for mine in groups.values()], wants)) == len(wants):
-        return kept
     for key, mine in groups.items():
         apart = {frozenset(task.fills): task for task in reversed(mine) if any(satisfies(task, item) for item in wants)}
         if apart and [*apart.values()] != mine[:1]:

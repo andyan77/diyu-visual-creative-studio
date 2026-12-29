@@ -65,6 +65,8 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
     candidates = propose(spec, rules, answers, order)
     if answers.needs:
         return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+    if reason := _cramped(spec, candidates):
+        return PlanResult("GAP", used=answers.used, reasons=(reason,))
     if spec.separate and (odd := _hopeless(spec, rules, candidates)):
         # 点名的状态不能同时成立，也是做不了。准许分开交的，其余先做。
         lost |= odd
@@ -140,6 +142,15 @@ def _harmed(spec, rules) -> dict[RequiredTask, str]:
                 raise ContractError(f"必保任务 {_place(item)} 点名了不存在的状态 {'、'.join(f'{c.dimension}={c.state}' for c in gone)}")
             found[item] = told + "；".join(parts)
     return found
+
+
+def _cramped(spec, candidates) -> str | None:
+    """备选上限装不下点名要的各项。这不是资料坏了，不论能不能分开交都先停，由用户取舍。"""
+    if candidates.named <= spec.max_candidates:
+        return None
+    return f"备选上限（max_candidates）是 {spec.max_candidates} 行，" + (
+        f"获准补的有 {candidates.named} 项，各要一行，装不下。请分几次补，每次不超过 {spec.max_candidates} 项" if spec.round > 1 else
+        f"做得成的必保任务有 {candidates.named} 项，各要一行，装不下。请在委托把它改到至少 {candidates.named}，或者少列几项必保任务")
 
 
 def _hopeless(spec, rules, candidates) -> dict[RequiredTask, str]:
@@ -278,6 +289,8 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
         candidates = propose(replace(spec, fill=fill, fixed=(*spec.fixed, *map(rules.holding, locks))), rules, answers, order)
         if answers.needs:
             return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+        if reason := _cramped(spec, candidates):
+            return PlanResult("GAP", used=answers.used, reasons=(reason,))
         found = {"excluded": candidates.excluded, "truncated": candidates.truncated}
         free = [task for task in candidates.tasks if not rules.touched(task, locks)]
         for item in fill:
