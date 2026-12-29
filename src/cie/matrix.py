@@ -206,20 +206,25 @@ class CanonicalMatrix:
         return tuple(name for name in self.relations[task.relation].dimensions if self.variables[name].states and name not in taken)
 
     def _sources(self, task: TaskSpec) -> list[str]:
-        """指定的变量的专业依据，和留给创作者定的变量的参考资料。同一段原文只附一次，写明是哪几条、用于哪几个变量。"""
+        """指定的变量的专业依据，和留给创作者定的变量的参考资料。同一段原文只附一次，写明是哪几条、用于哪几个变量。
+
+        一段原文两种变量都用到的，分开写明哪几个是指定的、哪几个没有指定，不让创作者把后者也当成定好的。
+        """
         named, loose, uses, told, lines = [item.dimension for item in task.states], self.left(task), {}, set(), []
         # 原文 → 引用它的条目编号，和用到它的变量。
         for name in (*named, *loose):
             for found in self.variables[name].basis:
-                ids, labels = uses.setdefault(found.text, ({}, {}))
-                ids[found.id], labels[f"“{self.variables[name].label}”"] = None, None
+                ids, names = uses.setdefault(found.text, ({}, {}))
+                ids[found.id] = names[name] = None
         for name in (*named, *loose):
             variable, free = self.variables[name], name in loose
             for found in variable.basis:
                 if found.text not in told:
                     told.add(found.text)
-                    ids, labels = uses[found.text]
-                    lines.append(f"{LOOSE if free else '专业依据'}（{'、'.join(ids)}{'，用于' + '、'.join(labels) if len(labels) > 1 else ''}）：{found.text}")
+                    ids, names = uses[found.text]
+                    asked, open_ = ("、".join(f"“{self.variables[item].label}”" for item in names if (item in loose) == other) for other in (False, True))
+                    shared = f"，用于指定的{asked}；{open_}没有指定状态，只作参考资料" if asked and open_ else f"，用于{asked or open_}" if len(names) > 1 else ""
+                    lines.append(f"{LOOSE if free else '专业依据'}（{'、'.join(ids)}{shared}）：{found.text}")
             lines += [f"{f'{LOOSE}：' if free else ''}“{variable.label}”是本次新发现的，依据：{variable.found}"] if variable.found else []
         return lines
 

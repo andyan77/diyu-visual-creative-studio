@@ -493,7 +493,7 @@ class WordsTest(unittest.TestCase):
             self.assertNotIn(words, str(brief(given, bare)))
 
     def test_a_source_shared_by_several_variables_is_sent_once(self):
-        """三个变量共用一条原文，其中一个没有指定：只附一次，写明用于哪三个。两个编号引的是同一段的也只附一次，两个编号都写。不同的原文一条不少，同号不同文的也算不同。"""
+        """三个变量共用一条原文，其中一个没有指定：只附一次，分开写明哪两个是指定的、哪一个没有指定。两个编号引的是同一段的也只附一次，两个编号都写。不同的原文一条不少，同号不同文的也算不同。"""
         given = self.given(varies=["松紧", "明暗"])
         shared = {"id": "K7", "text": "原文：松紧看外沿"}
         given["relations"][0]["dimensions"] = ["松紧", "明暗", "层次"]
@@ -502,8 +502,17 @@ class WordsTest(unittest.TestCase):
                                     "states": [{"id": name, "text": name} for name in ("单", "叠")]})
         lines = [line for line in brief(given, next(task for task in solve(given, 4).plan.tasks if task.direction == "甲")) if "原文：" in line]
         self.assertEqual(sorted(lines), sorted([
-            "专业依据（K7，用于“明暗”、“松紧程度”、“层次多少”）：原文：松紧看外沿", "专业依据（K8）：原文：明暗看交界", "专业依据（K7）：原文：同号的另一段",
+            "专业依据（K7，用于指定的“明暗”、“松紧程度”；“层次多少”没有指定状态，只作参考资料）：原文：松紧看外沿", "专业依据（K8）：原文：明暗看交界", "专业依据（K7）：原文：同号的另一段",
             f"{LOOSE}（K9、K10）：原文：层次看重叠"]))
+        # 都指定了，或都没有指定的，不必分开写。
+        for varies, told in ((["松紧", "明暗", "层次"], "专业依据（K7，用于“层次多少”、“明暗”、“松紧程度”）"), (["另一项"], f"{LOOSE}（K7，用于“明暗”、“层次多少”、“松紧程度”）")):
+            again = copy.deepcopy(given)
+            again["dimensions"].append({"id": "另一项", "type": "open", "states": [{"id": name, "text": name} for name in "甲乙"]})
+            again["relations"][0]["dimensions"].append("另一项")
+            again["search_directions"][0]["operators"][0]["varies"] = varies
+            found, = [line for line in brief(again, next(task for task in solve(again, 4).plan.tasks if task.direction == "甲")) if line.endswith("原文：松紧看外沿")]
+            self.assertEqual((found.partition("，用于")[0], sorted(found.partition("，用于")[2].partition("）")[0].split("、"))),
+                             (told.partition("，用于")[0], sorted(told.partition("，用于")[2].rstrip("）").split("、"))))
 
     def test_inverting_reads_differently_from_varying(self):
         vary_, invert = self.given(), self.given(op="Invert")
