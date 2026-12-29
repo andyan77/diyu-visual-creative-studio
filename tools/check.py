@@ -111,7 +111,7 @@ def build() -> tuple[Path, dict]:
     files = {**packages, "manifest.json": json.dumps(manifest, ensure_ascii=False, indent=2).encode()}
     (BUILD / "manifest.json").write_bytes(files["manifest.json"])
     files |= {name: (ROOT / name).read_bytes() for name in ("使用说明.md", "README.md")}
-    files |= {path.relative_to(ROOT).as_posix(): path.read_bytes() for path in (TESTS / "cases").rglob("*") if path.suffix in (".py", ".json")}
+    files |= {path.relative_to(ROOT).as_posix(): path.read_bytes() for path in (TESTS / "cases").rglob("*") if path.suffix in (".py", ".json", ".md")}
     files["SHA256SUMS"] = "".join(f"{hashlib.sha256(content).hexdigest()}  {name}\n" for name, content in sorted(files.items())).encode()
     folder = f"diyu-studio-{manifest['packages']['studio']['version']}"
     for old in BUILD.glob("diyu-studio-*.zip"):

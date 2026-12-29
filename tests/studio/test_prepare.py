@@ -1,0 +1,722 @@
+"""从委托和专业资料到能直接派发的矩阵：两头对账、逐字核引文、错了再问一次、中断接着做。资料是编造的，执行端是模拟的。"""
+
+import copy
+import json
+import subprocess
+import sys
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from packing import MATERIAL, PackingCase, Scribe
+from support import CASES
+
+from contracts.codec import parse
+from contracts.search import Commission, Matrix, RequiredTask, Want
+from studio import table
+from studio.desk import Desk
+
+HIKE = "也要适合徒步"
+
+
+class DirectTest(PackingCase):
+    def test_the_products_go_straight_into_a_run(self):
+        """同一句话要两种场合：两项都成了必保，够两次机会就都排上，只够一次就先报缺。"""
+        done = self.made()
+        self.assertTrue(done["complete"])
+        self.assertEqual(sorted(self.steps()), ["inventory", "requirements", "requirements", "space", "usage"])
+        commission = done["files"]["commission"]
+        self.assertEqual([item["states"] for item in commission["required"]], [[{"dimension": "use", "state": "meeting"}], [{"dimension": "use", "state": "hike"}]])
+        self.assertEqual((commission["text"], commission["facts"]), (self.commission["text"], self.commission["facts"]))
+        ran = self.go(done)
+        self.assertTrue(ran["complete"], ran)
+        self.assertTrue(ran["fulfilled"], ran)
+        self.assertEqual(len(self.sessions[-1].recorded("r1", "input")["spec"]["required"]), 2)
+        taken = [state["state"] for row in ran["plan"]["rows"] for state in row.get("states", ()) if state["dimension"] == "use"]
+        self.assertEqual(sorted(taken)[:2], ["hike", "meeting"])
+        short = self.studio().run("r2", {**commission, "opportunities": 1}, done["files"]["matrix"], self.grant)
+        self.assertEqual((short["status"], short["complete"]), ("GAP", False))
+
+    def test_a_requirement_left_out_is_never_called_delivered(self):
+        """徒步写成做不到：会议那份合格了，做没做完照旧是做完，约定仍没有交齐，处处写明缺哪条、为什么、怎么补。写了别的去向又写做不到的，也算。"""
+        def drop(required, open_=None):
+            def change(found):
+                found["requirements"][1].update(required=required, open=open_, why="资料没有写走动时怎么取")
+                found["directions"][0]["serves"] = ["R1"]
+            return self.changed("usage", change)
+        for n, (open_, said) in enumerate(((None, "这次没有安排：资料没有写走动时怎么取"), ("徒步装法", "有一部分这次没有安排：资料没有写走动时怎么取"))):
+            with self.subTest(open_):
+                Scribe.script["usage"] = [drop([], open_)]
+                studio, run_id = self.studio(), f"r{n}"
+                done = self.made(studio=studio, run_id=f"a{n}")
+                self.assertIn(said, str(done["notices"]))
+                planned = self.go(done, run_id, studio, dispatch=False)
+                self.go(done, run_id, studio)
+                for view in (planned, studio.query(run_id), studio.deliver(run_id), studio.resume(run_id)):
+                    self.assertIs(view["fulfilled"], False)
+                    lack, = [item for item in view["lacking"] if item["kind"] == "requirement"]
+                    self.assertEqual((lack["what"], lack["why"]), (f"委托要求“{HIKE}”", said))
+                    self.assertIn("重新执行 prepare", lack["next"])
+                self.assertTrue(studio.query(run_id)["complete"])
+                self.assertEqual([item["kind"] for item in studio.deliver(run_id)["lacking"]], ["requirement"], "会议已经合格")
+        # 要出图的，网页上也写明。
+        def pictured(found):
+            left = drop([])
+            found.update(directions=left["directions"], requirements=left["requirements"], views=[{"id": "whole", "label": "整包", "text": "整只包打开"}])
+            for item in found["relations"]:
+                item.update(confirmed_by="preview", views=["whole"])
+        Scribe.script["usage"], studio = [self.changed("usage", pictured)], self.studio()
+        self.go(self.made(studio=studio, run_id="a8"), "r8", studio)
+        page = Desk(studio, "r8", stand_in=True).state({})
+        self.assertEqual((page["fulfilled"], [item["what"] for item in page["lacking"] if item["kind"] == "requirement"]), (False, [f"委托要求“{HIKE}”"]))
+        # 照提示从委托里去掉这句再来，就交得齐。
+        def without(found):
+            found["requirements"].pop(1)
+        Scribe.script["requirements"] = [self.changed("requirements", without)]
+
+        def fewer(found):
+            without(found)
+            for item in found["requirements"][1:]:
+                item["id"] = f"R{int(item['id'][1:]) - 1}"
+            found["directions"][0]["serves"] = ["R1"]
+        Scribe.script["usage"], studio = [self.changed("usage", fewer)], self.studio()
+        text = self.commission["text"].replace(HIKE, "")
+        self.assertNotEqual(text, self.commission["text"])
+        self.go(self.made(studio=studio, run_id="a9", commission={**self.commission, "text": text}), "r9", studio)
+        self.assertIs(studio.deliver("r9")["fulfilled"], True)
+
+    def test_rules_between_what_the_creator_settles_reach_the_executor(self):
+        """只指定场合，先后和装法留给专家定：两者之间的条件写在执行端实际收到的正文里，主责判响应时看到的也是同一段。"""
+        def change(found):
+            found["relations"][0]["dimensions"] = ["use", "order", "opening", "cells"]
+            found["directions"][0]["operators"][0]["varies"] = ["use"]
+            found["conflicts"] = [{"states": [{"dimension": "order", "state": "back"}, {"dimension": "opening", "state": "top"}], "reason": "重的贴背就够不到顶"}]
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.go(self.made())
+        sent = [text for _, text in self.texts() if "要变成：场合" in text and "只看" not in text and "专业资料：" not in text]
+        self.assertTrue(sent)
+        for text in sent:
+            self.assertEqual(text.count("没有指定、由你定的变量，定的时候要守住下面几条："), 1)
+            for line in ("“分格——一只可拆内袋”要先有“开口——整片前翻打开”，K4 可拆内袋只能配整片前翻", "不能同时成立，重的贴背就够不到顶"):
+                self.assertEqual(text.count(line), 1)
+
+    def test_the_entry_text_reaches_the_task_that_uses_it(self):
+        """原文由程序照抄到用到它的任务，受限的连同限制一起，没有用到的不送。"""
+        self.go(self.made())
+        lines = MATERIAL.splitlines()
+        structure = next(text for _, text in self.texts() if "换一种开口和分格来组织物品" in text and "交给" not in text and "专业资料：" not in text)
+        for number in (7, 8, 10):
+            self.assertIn(lines[number - 1], structure)
+        self.assertIn("这次只在这个范围里可用：只在用到可拆内袋时起作用", structure)
+        self.assertNotIn(lines[8], structure)
+
+    def test_every_line_can_be_traced_both_ways(self):
+        done = self.made()
+        meeting = next(item for item in done["requirements"] if item["id"] == "R1")
+        self.assertEqual((meeting["quote"], len(meeting["tasks"]), meeting["delivery"]), ("既要适合开会", 1, ["by_use"]))
+        by_id = {item["id"]: item for item in done["tasks"]}
+        self.assertEqual(by_id[meeting["tasks"][0]]["for"], ["R1"])
+        self.assertTrue(all(item.get("for") or item.get("explore") for item in done["tasks"]))
+        self.assertEqual([item["text"] for item in done["files"]["inventory"]["unassigned"]][:2], ["# 背包收纳手册（样例）", "本手册是为演示编写的，不是真实的专业资料。"])
+
+    def test_images_given_by_relative_path_go_through(self):
+        """从命令行走：委托写相对路径的图片，结果写到别的目录，不改一字交给 run。"""
+        from harness.controlled import draw
+        folder, home = self.home / "in", self.home / "data"
+        folder.mkdir()
+        (folder / "包.png").write_bytes(draw("包"))
+        (folder / "commission.json").write_text(json.dumps({**self.commission, "images": [
+            {"source": "包", "version": "1", "role": "product", "path": "包.png"}]}, ensure_ascii=False), encoding="utf-8")
+        case, out = CASES / "packing", self.home / "far" / "out"
+
+        def call(*rest):
+            code = "import sys; sys.path[:0] = %r; from studio.__main__ import main; sys.exit(main())" % sys.path
+            found = subprocess.run([sys.executable, "-B", "-c", code, "--home", str(home), "--replies", str(case / "replies.json"), *map(str, rest)], capture_output=True, text=True)
+            return found.returncode, json.loads(found.stdout or "{}"), found.stderr
+        given = ("--commission", folder / "commission.json", "--material", case / "material.md", "--grant", case / "grant.json", "--expert", self.expert, "--out", out)
+        code, done, error = call("prepare", "--run", "a1", *given)
+        self.assertEqual((code, done.get("status")), (0, "OK"), (done, error))
+        self.assertNotIn(str(self.home), (out / "commission.json").read_text(encoding="utf-8"))
+        code, ran, error = call("run", "--run", "r1", "--commission", out / "commission.json", "--matrix", out / "matrix.json", "--grant", case / "grant.json")
+        self.assertEqual((code, ran.get("complete")), (0, True), (ran, error))
+        self.assertIn("要求是否列全未确认", str(ran["requirements"]))
+        code, other, _ = call("prepare", "--run", "a2", *given)
+        self.assertEqual((code, other["status"]), (1, "CONFLICT"), "别的运行写的不覆盖")
+        code, sure, _ = call("prepare", "--run", "a1", *given, "--confirm", "对着委托逐句看过", "--rehearse")
+        self.assertEqual(code, 0, sure)
+        self.assertTrue(json.loads((out / "commission.json").read_text(encoding="utf-8"))["prepared"]["confirmed"]["stand_in"])
+
+
+class ListedTest(PackingCase):
+    def test_one_listing_missing_a_requirement_is_marked_and_still_met(self):
+        short = self.changed("requirements", lambda found: found["requirements"].pop(1))
+        Scribe.script["requirements"] = [short, self.good["requirements"]]
+        done = self.made()
+        self.assertEqual([item["quote"] for item in done["requirements"] if item.get("listed_once")], [HIKE])
+        self.assertIn("只有一次列举列出它", str(done["notices"]))
+        self.assertTrue(next(item for item in done["requirements"] if item["quote"] == HIKE)["tasks"])
+
+    def test_ideation_is_told_to_write_the_scheme_as_one_text(self):
+        """执行端允许把一栏分成几段返回，候选只收整段。由 prepare 写出的矩阵写明这一句，手写的矩阵正文不变。"""
+        from studio.express import WHOLE
+        studio = self.studio()
+        done = self.made(studio=studio)
+        self.go(done, studio=studio)
+        self.go({"files": done["files"] | {"matrix": {name: value for name, value in done["files"]["matrix"].items() if name != "material"}}}, "r2", studio)
+        for run_id, told in (("r1", True), ("r2", False)):
+            texts = [studio.query(run_id, request["request_id"])["request"]["sent_text"] for place in studio.harness.query(run_id)["positions"] for request in place["requests"] if place["use"] == "ideation"]
+            self.assertTrue(texts)
+            self.assertEqual({WHOLE in text for text in texts}, {told})
+
+    def test_the_same_words_put_differently_are_one_requirement(self):
+        """引的是同一处原话，说法差得再远也是一条，两种说法都留着。同一处原话里有两件事的，各配各的。"""
+        def other(found):
+            found["requirements"][1]["text"] = "走山路时背着顺手"
+        Scribe.script["requirements"] = [self.changed("requirements", other), self.good["requirements"]]
+        done = self.made()["requirements"]
+        hike, = [item for item in done if item["quote"] == HIKE]
+        self.assertNotIn("listed_once", hike)
+        for text in ("走山路时背着顺手", "要有适合徒步的装法"):
+            self.assertIn(text, hike["text"])
+        from contracts.codec import parse
+        from contracts.search import Commission
+        from studio.table import Asked, merged
+        whole = "既要适合开会，也要适合徒步"
+        found = merged(parse(Commission, self.commission), (Asked(whole, "要有开会的装法"), Asked(whole, "要有徒步的装法")), (Asked(whole, "徒步的装法要有"), Asked(whole, "开会的装法要有")))
+        self.assertEqual([(item.alone, "开会" in item.text, "徒步" in item.text) for item in found], [(False, True, False), (False, False, True)])
+
+    def test_both_missing_it_never_reads_as_all_covered(self):
+        """两次都漏了，程序查不出来：从适配到交付，处处写着没有确认列全。"""
+        Scribe.script["requirements"] = [self.changed("requirements", lambda found: found["requirements"].pop(1))]
+
+        def fewer(found):
+            found["requirements"].pop(1)
+            for item in found["requirements"][1:]:
+                item["id"] = f"R{int(item['id'][1:]) - 1}"
+            found["directions"][0]["serves"] = ["R1"]
+        Scribe.script["usage"] = [self.changed("usage", fewer)]
+        done, told = self.made(), "要求是否列全未确认"
+        self.assertIn(told, str(done["notices"]))
+        self.assertIn(self.commission["text"], done["commission"])
+        studio = self.studio()
+        for view in (self.go(done, studio=studio), studio.query("r1"), studio.resume("r1"), studio.deliver("r1")):
+            self.assertIn(told, json.dumps(view, ensure_ascii=False))
+
+    def test_confirming_is_a_persons_call(self):
+        studio = self.studio()
+        self.assertEqual(self.adapt(studio, confirm="看过")["status"], "CONFLICT", "还没有清单，不能先确认")
+        self.made(studio=studio)
+        asked = len(Scribe.asked)
+        done = self.made(studio=studio, confirm="演练看过", stand_in=True)
+        self.assertIn("演练确认", str(done["notices"]))
+        done = self.made(studio=studio, confirm="逐句看过")
+        self.assertNotIn("列全", str(done["notices"]))
+        self.assertEqual(self.adapt(studio, confirm="演练", stand_in=True)["status"], "CONFLICT")
+        self.assertEqual(self.made(studio=studio)["files"]["commission"]["prepared"]["confirmed"]["basis"], "逐句看过")
+        self.assertEqual(len(Scribe.asked), asked, "确认不再问模型")
+
+    def test_whether_items_may_come_separately_is_only_quoted(self):
+        said = {"quote": "也要适合徒步", "apart": True}
+        both = self.changed("requirements", lambda found: found.update(separate=said))
+        Scribe.script["requirements"] = [both]
+        done = self.made()["files"]["commission"]
+        self.assertEqual((done["separate"], done["prepared"]["separate"]), (True, said["quote"]))
+        Scribe.script["requirements"] = [both, self.good["requirements"]]
+        done = self.made(run_id="a2")
+        self.assertNotIn("separate", done["files"]["commission"])
+        self.assertIn("两次读法不一致", str(done["notices"]))
+        Scribe.script["requirements"] = [self.changed("requirements", lambda found: found.update(separate={"quote": "做好一样先交一样", "apart": True})), *[self.good["requirements"]] * 2]
+        self.assertNotIn("separate", self.made(run_id="a3")["files"]["commission"])
+
+
+class CheckedTest(PackingCase):
+    def once(self, change, step="usage"):
+        """第一次错一处，第二次改对。返回第二次收到的正文。"""
+        Scribe.script[step] = [self.changed(step, change), self.good[step]]
+        self.made()
+        again = [text for name, text in Scribe.asked if name == step and "上一次的回答没有通过核对" in text]
+        self.assertEqual(len(again), 1)
+        return again[0]
+
+    def test_each_slip_is_found_and_told(self):
+        def add(found):
+            found["entries"].append({"id": "K9", "use": "none", "why": "没有"})
+        slips = {
+            "条目 K3 没有交代这次怎么用": lambda found: found["entries"].pop(2),
+            "条目 K9 资料里没有": add,
+            "条目 K5 没有打开，也没有写原因": lambda found: found["entries"][4].pop("why"),
+            "没有去向": lambda found: found["requirements"][2].update(fixed=False),
+            "没有写明这项关系原来是什么": lambda found: found["directions"][0]["operators"][0].update(start=None),
+            "也没有标明是自主探索": lambda found: found["directions"][1].update(explore=None),
+            "不进任何交付方向": lambda found: found["delivery"].pop(1),
+            "却没有挂视图": lambda found: found["relations"][0].update(confirmed_by="preview"),
+            "不同状态不到两个": lambda found: found["variables"][0].update(states=found["variables"][0]["states"][:1]),
+            "创作者看不到它": lambda found: (found["directions"][1]["operators"][0].update(varies=["opening"]), found["relations"][1].update(dimensions=["opening"])),
+        }
+        for number, (told, change) in enumerate(slips.items()):
+            with self.subTest(told):
+                self.setUp()
+                self.assertIn(told, self.once(change))
+
+    def test_a_quote_off_by_one_word_is_refused(self):
+        text = self.once(lambda found: found["requirements"][0].update(quote="既要适合会议"), "requirements")
+        self.assertIn("不是委托里的原话", text)
+        given = {"schema": "inventory/1", "material": self.made()["files"]["inventory"]["material"], "entries": [{"id": "K1", "quote": "可从顶部或侧面打开"}]}
+        done = self.adapt(run_id="a2", inventory=given)
+        self.assertEqual((done["status"], done["files"]), ("GAP", {}))
+        self.assertIn("引文与资料原文不一致", str(done["reasons"]))
+
+    def test_only_the_columns_that_change_come_back(self):
+        """改一处不必整张重抄：写照旧的栏沿用上一次的。上一次就错在那一栏的，照旧也过不了。"""
+        wrong = self.changed("usage", lambda found: found["entries"].pop(2))
+        fixed = {name: "照旧" for name in self.good["usage"]} | {"entries": self.good["usage"]["entries"]}
+        Scribe.script["usage"] = [wrong, fixed]
+        self.assertEqual(self.made()["files"]["usage"]["table"]["variables"][0]["id"], "opening")
+        Scribe.script["usage"] = [wrong, dict.fromkeys(self.good["usage"], "照旧。")]
+        done = self.adapt(run_id="a2")
+        self.assertIn("条目 K3 没有交代这次怎么用", str(done["reasons"]))
+
+    def test_twice_wrong_goes_to_a_person_and_writes_nothing(self):
+        Scribe.script["usage"] = [self.changed("usage", lambda found: found["entries"].pop(2))]
+        studio = self.studio()
+        done = self.adapt(studio)
+        self.assertEqual((done["status"], done["complete"], done["files"]), ("GAP", False, {}))
+        self.assertIn("条目 K3 没有交代这次怎么用", str(done["reasons"]))
+        asked = self.steps()
+        self.assertEqual(asked.count("usage"), 2)
+        self.assertEqual(self.adapt(studio), done)
+        self.assertEqual(self.steps(), asked)
+
+    def test_more_must_haves_than_chances_is_sent_back_once(self):
+        """起草方知道这次有几次机会。必保写多了，带着试排的结果再问一次，仍放不下就列给人，文件照写。"""
+        def greedy(found):
+            found["requirements"][2]["required"] = [{"direction": "structure", "operator": "Vary", "states": [{"dimension": "opening", "state": name}]} for name in ("top", "side", "front")]
+        many = self.changed("usage", greedy)
+        Scribe.script["usage"] = [many, self.good["usage"]]
+        self.assertEqual(self.made()["status"], "OK")
+        first, again = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertIn("这次最多派出 4 项任务，每项交给一位创作者，有余量时其中 1 项留给开放发现。必保任务合起来不能超过 4 项。", first)
+        self.assertIn("试排的结果：", again)
+        Scribe.script["usage"] = [many]
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], done["complete"], set(done["files"])), ("GAP", False, {"usage", "commission", "matrix", "inventory"}))
+        self.assertEqual(self.go(done)["status"], "GAP")
+
+    def test_what_the_lead_must_settle_first_is_listed_with_a_trial_plan(self):
+        """要解除一条前提，得主责先核。问题与 run 问的是同一个，答一次就能用。"""
+        def relax(found):
+            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["structure"], "states": []}]
+            found["directions"][1]["operators"].append({"op": "Relax", "start": "都装进包里", "varies": [], "text": "不再默认都装进包里", "scope": "包内格局", "links": [], "fills": [], "opens": "all_in"})
+        Scribe.script["usage"] = [self.changed("usage", relax)]
+        done = self.adapt()
+        self.assertEqual((done["status"], done["complete"], len(done["needs"])), ("NEEDS", False, 1))
+        self.assertTrue(next(item for item in done["requirements"] if item["id"] == "R1")["tasks"], "没答之前也看得到试排")
+        need, = done["needs"]
+        self.assertEqual([item["question_id"] for item in self.go(done)["needs"]], [need["question_id"]])
+        ran = self.go(done, judgments=[{"question_id": need["question_id"], "answer": "confirmed", "by": need["answer_by"], "basis": "委托没有这样要求"}])
+        self.assertTrue(ran["complete"], ran)
+        self.assertIn("Relax", [row["operator"] for row in ran["plan"]["rows"]])
+
+    def leaning(self, spare: bool):
+        """取用方向要交出两类作用。只挂在解除前提的操作上，或（spare）另有一个不靠前提的操作也能做。"""
+        aims = [{"relation": "reach", "effect": name} for name in ("seated", "moving")]
+
+        def change(found):
+            found["defaults"] = [{"id": "one_order", "text": "所有场合用同一种取用先后", "source": "model", "directions": ["occasion"], "states": []}]
+            way, = found["directions"][0]["operators"]
+            relax = {**way, "op": "Relax", "opens": "one_order", "text": "不再默认各场合先后相同", "fills": aims}
+            found["directions"][0]["operators"] = [relax, {**way, "fills": aims}] if spare else [relax]
+            for item, aim in zip(found["requirements"], aims):
+                item.update(required=[], wanted=[{**aim, "count": 1}])
+        return self.changed("usage", change)
+
+    def test_what_was_agreed_never_hangs_on_a_guess_alone(self):
+        """约定作用和必保任务只有解除前提的操作能做：带原因退回一次。另有不靠前提的操作：主责怎样答都有任务去做。"""
+        alone, spare = self.leaning(False), self.leaning(True)
+        Scribe.script["usage"] = [alone, spare]
+        done = self.adapt()
+        again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+        for name in ("seated", "moving"):
+            self.assertIn(f"约定作用 reach={name} 要另有一个不写 opens 的操作去做，否则主责不确认那条前提就没人做", again)
+        self.assertEqual((done["status"], len(done["needs"])), ("NEEDS", 1), "解除前提的操作照样留着，照样要主责先核")
+        need, = done["needs"]
+        for number, answer in enumerate(("confirmed", "rejected", "unknown")):
+            with self.subTest(answer):
+                ran = self.go(done, f"r{number}", judgments=[{"question_id": need["question_id"], "answer": answer, "by": need["answer_by"], "basis": "看过委托"}])
+                self.assertTrue(ran["complete"], ran)
+                rows = [(row["direction"], row["operator"]) for row in ran["plan"]["rows"]]
+                self.assertIn("occasion", [name for name, _ in rows])
+                self.assertEqual(("occasion", "Relax") in rows, answer == "confirmed")
+        Scribe.script["usage"] = [alone]
+        self.assertEqual((self.adapt(run_id="a2")["status"], self.adapt(run_id="a2")["files"]), ("GAP", {}))
+
+        def must(found):
+            for item in found["requirements"][:2]:
+                item.update(wanted=[], required=[{"direction": "occasion", "states": [{"dimension": "use", "state": "hike"}]}])
+        Scribe.script["usage"], Scribe.asked = [copy.deepcopy(alone), copy.deepcopy(spare)], []
+        for found in Scribe.script["usage"]:
+            must(found)
+        self.assertEqual(self.adapt(run_id="a3")["status"], "NEEDS")
+        self.assertIn("必保任务 occasion 要另有一个不写 opens 的操作去做", str(Scribe.asked))
+
+    def promised(self, held: bool):
+        """四项约定作用，三个方向各担几项，另有一个解除前提的方向不对应任何要求。held 时三个方向都写成必保。"""
+        def aim(relation, effect):
+            return {"relation": relation, "effect": effect}
+
+        def change(found):
+            found["relations"].append({**found["relations"][1], "id": "weight", "label": "轻重", "dimensions": ["order", "cells"], "observe": "方案里写明的轻重位置",
+                                       "effects": [{"id": "steady", "text": "背着走不晃"}]})
+            found["delivery"][1]["relations"].append("weight")
+            occasion, structure = found["directions"]
+            found["defaults"] = [{"id": "all_in", "text": "所有东西都装进包里", "source": "model", "directions": ["outside"], "states": []}]
+            weight = {**copy.deepcopy(structure), "id": "weight", "relation": "weight"}
+            weight["operators"][0].update(varies=["order"], text="重排轻重的位置")
+            outside = {**copy.deepcopy(structure), "id": "outside"}
+            outside["operators"][0].update(op="Relax", varies=[], text="不再默认都装进包里", opens="all_in")
+            found["directions"] += [weight, outside]
+            for way, own in ((occasion, aim("reach", "seated")), (structure, aim("layout", "apart")), (weight, aim("weight", "steady"))):
+                way["operators"][0]["fills"] = [own, aim("layout", "open_flat")]
+            for item, want, way in zip(found["requirements"], (aim("reach", "seated"), aim("layout", "apart"), aim("weight", "steady"), aim("layout", "open_flat")), (occasion, structure, weight, None)):
+                item.update(fixed=False, wanted=[want], required=[{"direction": way["id"], "operator": "Vary"}] if held and way else [])
+        return self.changed("usage", change)
+
+    def answered(self, done, run_id, answer):
+        """主责这样答之后排出的计划，和没有排到任务的约定作用。只规划，不派发。"""
+        need, = done["needs"]
+        ran = self.go(done, run_id, dispatch=False, judgments=[{"question_id": need["question_id"], "answer": answer, "by": need["answer_by"], "basis": "看过委托"}])
+        self.assertEqual(ran["status"], "OK", ran)
+        return ran, sorted(item["what"].partition("=")[2].rstrip("）") for item in ran["lacking"] if "没有排到专做它的任务" in item.get("why", ""))
+
+    def test_what_was_agreed_is_never_crowded_out(self):
+        """四次机会放得下，主责一确认前提，约定作用却被解除前提和开放发现挤掉：带着写法退回一次。改后主责怎样答都有任务去做。"""
+        loose, held = self.promised(False), self.promised(True)
+        Scribe.script["usage"] = [loose, held]
+        done = self.adapt()
+        first, again = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertNotIn("排得下，却没有排上", first)
+        self.assertIn("主责确认要解除的前提以后，机会先给了别的任务。把 occasion 的 Vary、structure 的 Vary、weight 的 Vary 写进对应要求的 required", again)
+        self.assertNotIn("却没有排上", str(done["notices"]))
+        for number, answer in enumerate(("confirmed", "rejected", "unknown")):
+            with self.subTest(answer):
+                ran, left = self.answered(done, f"r{number}", answer)
+                self.assertEqual((len(ran["plan"]["rows"]), left), (4, []), "机会数不变")
+        # 退回之后仍不改的，照样往下走，写给人看。
+        Scribe.script["usage"], Scribe.asked = [loose], []
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], self.steps().count("usage")), ("NEEDS", 2), "只退回一次")
+        self.assertIn("写进对应要求的 required", str(done["notices"]))
+        self.assertEqual(len(self.answered(done, "r9", "confirmed")[1]), 1, "没有改就仍会挤掉，派发之前写得出是哪一项")
+
+    def test_two_of_one_kind_need_two_tasks(self):
+        """同一类作用约定要两个的，要两项任务。写成必保的那几项指向用不了的方向，不算有人做。"""
+        Scribe.script["usage"] = [self.promised(True)]
+        files = self.adapt()["files"]
+        asked, broken = parse(Commission, files["commission"]), copy.deepcopy(files["matrix"])
+        next(item for item in broken["relations"] if item["id"] == "reach")["dimensions"] = ["missing"]
+
+        def told(matrix=files["matrix"], **changes):
+            commission, matrix = replace(asked, **changes), parse(Matrix, matrix)
+            _, _, (result, opened) = table._tried(commission, matrix)
+            return table._crowded(commission, matrix, result.plan, opened.plan)[0]
+        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(required=(), wanted=(Want("weight", "steady", 2),)))
+        self.assertIsNone(told(required=(RequiredTask("weight", "Vary"),) * 2, wanted=(Want("weight", "steady", 2),)))
+        self.assertIsNone(told(wanted=(Want("weight", "steady", 4),)), "加上另外两项必保放不下，不提")
+        self.assertIn("把 weight 的 Vary、weight 的 Vary 写进", told(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)))
+
+    def test_too_few_chances_for_what_was_agreed_is_told_not_sent_back(self):
+        """真的放不下的，再问也没有用：不退回，写明哪几项没有任务。"""
+        self.commission["opportunities"] = 2
+        Scribe.script["usage"] = [self.promised(False)]
+        done = self.adapt()
+        self.assertEqual(self.steps().count("usage"), 1)
+        told = str(done["notices"])
+        self.assertIn("主责确认要解除的前提以后，这次冲着它去的任务只有 0 项，还差 1 项，要靠接续补", told)
+        for answer in ("confirmed", "rejected"):
+            _, left = self.answered(done, f"r-{answer}", answer)
+            self.assertTrue(left)
+            for name in left:
+                self.assertIn(f"={name}：", told, "派发前写明的，适配时就看得到")
+
+    def test_what_no_operator_changes_is_left_to_the_creator(self):
+        """只变关键的：列了、没有操作去变的变量不算错，对账里看得出留给创作者，原文照样附到。另一方核对时也知道这不算漏。"""
+        Scribe.script["usage"] = [self.changed("usage", lambda found: found["directions"][1]["operators"][0].update(varies=["opening"]))]
+        done = self.made()
+        self.assertEqual(self.steps().count("usage"), 1, "一次就过")
+        self.assertIn("是留给创作者定，原文会照样附给创作者，不算漏", next(text for name, text in Scribe.asked if name == "space"))
+        self.assertEqual({item["direction"]: ([state["variable"] for state in item["states"]], item["left"]) for item in done["tasks"] if item["states"]},
+                         {"occasion": (["order", "use"], []), "structure": (["opening"], ["cells"])})
+        studio = self.studio()
+        self.go(done, studio=studio)
+        structure = next(text for name, text in self.texts() if "换一种开口和分格来组织物品" in text and "交给" not in text and "专业资料：" not in text)
+        for number in (8, 10):
+            self.assertIn(MATERIAL.splitlines()[number - 1], structure)
+        self.assertIn("参考资料，没有指定状态（K2）：", structure)
+        self.assertIn("上面没有指定的，由你按委托和专业判断决定", structure)
+
+    def test_method_parameters_are_optional_and_reach_the_creator_word_for_word(self):
+        """方法参数：没写不算缺，正文也没有这一句。写了的逐字送到。写了不支持的名字、没有取值的，带原因退回。"""
+        def told(text):
+            return [line for line in text.splitlines() if line.startswith(("视角：", "领域距离："))]
+
+        def sent(done, run_id):
+            studio = self.studio()
+            self.go(done, run_id, studio)
+            mine = {request["request_id"] for place in studio.harness.query(run_id)["positions"] for request in place["requests"]}
+            return sum((told(text) for key, text in self.texts() if key in mine and "换一种开口和分格来组织物品" in text), [])
+        self.assertEqual(sent(self.made(), "r1"), [])
+        self.assertIn('"viewpoint" 视角', next(text for name, text in Scribe.asked if name == "usage"))
+        value = "站在旁边等他的人看：东西一件件拿出来时乱不乱"
+
+        def given(parameters):
+            return self.changed("usage", lambda found: found["directions"][1]["operators"][0].update(parameters=parameters))
+        Scribe.script["usage"], Scribe.asked = [given({"viewpoint": [value]})], []
+        done = self.made(run_id="a2")
+        self.assertEqual(self.steps().count("usage"), 1)
+        lines = sent(done, "r2")
+        self.assertTrue(lines)
+        self.assertEqual(set(lines), {f"视角：{value}"})
+        for number, (wrong, reason) in enumerate((({"mood": ["安静"]}, "方法参数 mood 本版不支持，只能用 viewpoint、"), ({"viewpoint": [" "]}, "parameters.viewpoint[0] 应为非空文本"), ({"viewpoint": []}, "方法参数 viewpoint 没有写取值"))):
+            with self.subTest(reason):
+                Scribe.script["usage"], Scribe.asked = [given(wrong), given({"viewpoint": [value]})], []
+                self.assertNotIn("isolated", str(self.made(run_id=f"b{number}")["files"]["matrix"]))
+                self.assertIn(reason, next(text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text))
+
+    def test_five_ways_a_part_of_the_material_can_reach_the_creator(self):
+        """看执行端实收的全文：指定了的写要变成什么，留给专家的标参考，没启用的不出现，受限的连限制和前置条件一起，有冲突的写明不能同时成立。"""
+        def change(found):
+            found["directions"][1]["operators"][0].update(varies=["opening"])
+            found["conflicts"] = [{"states": [{"dimension": "opening", "state": name}, {"dimension": "cells", "state": "wet_dry"}], "reason": "湿格会漏到下面"} for name in ("top", "side", "front")]
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.go(self.made())
+        mine = [text for _, text in self.texts() if "本次任务：换一种开口和分格来组织物品" in text]
+        self.assertTrue(mine)
+        lines = MATERIAL.splitlines()
+        for text in mine:
+            self.assertRegex(text, "要变成：开口——")
+            self.assertIn(f"参考资料，没有指定状态（K2）：{lines[7]}", text)
+            self.assertIn("这次只在这个范围里可用：只在用到可拆内袋时起作用", text)
+            self.assertIn("不能同时成立，湿格会漏到下面", text)
+            for absent in (lines[10], "单手半分钟内能取到最常用的一件", lines[8]):
+                self.assertNotIn(absent, text, "没启用的，和别的方向才用的")
+
+    def test_a_state_that_needs_another_is_never_lost_quietly(self):
+        """变到的状态要先有另一个的，那一个没有写进同一个操作、也没有定下：带原因退回，不悄悄少一个状态。"""
+        def only(settled=None):
+            def change(found):
+                found["directions"][1]["operators"][0].update(varies=["cells"])
+                if settled:
+                    found["variables"][0].update(settled=settled)
+            return change
+        self.assertIn("搜索方向 structure 的 Vary 变化 cells，其中 pouch 要先有 opening=front，opening 却没有写进这个操作的 varies", self.once(only()))
+        self.setUp()
+        self.assertIn("本次却定成了 top，这个状态做不成", self.once(only("top")))
+        Scribe.script["usage"], Scribe.asked = [self.changed("usage", only("front"))], []
+        done = self.made(run_id="a2")
+        self.assertEqual(self.steps().count("usage"), 1, "已经定下的就行")
+        self.assertEqual(done["files"]["matrix"]["settled"], [{"dimension": "opening", "state": "front"}])
+
+    def test_what_a_must_have_names_is_written_in_full(self):
+        """必保任务点名了的变量，要由同一个操作一起变。"""
+        def change(found):
+            found["directions"][0]["operators"][0].update(varies=["order"])
+        self.assertIn("必保任务 occasion 的 Vary 点名的 use 没有写进同一个操作的 varies", self.once(change))
+
+    def test_a_premise_says_which_states_keep_it(self):
+        """要解除的前提没有写明哪些状态仍在保留它：带原因退回一次。写明了，解除它的任务就不取。"""
+        def premise(states):
+            def change(found):
+                found["defaults"] = [{"id": "one_open", "text": "只能从顶部打开", "source": "model", "directions": ["structure"], **states}]
+                way, = found["directions"][1]["operators"]
+                found["directions"][1]["operators"].append({**way, "op": "Relax", "opens": "one_open", "text": "不再默认从顶部打开"})
+            return self.changed("usage", change)
+        top = {"dimension": "opening", "state": "top"}
+        every = [{"dimension": "opening", "state": name} for name in ("top", "side", "front")]
+        for number, (states, told) in enumerate((
+                ({}, "没有写明取哪些状态就等于还在保留它"), ({"states": [{**top, "state": "back"}]}, "变量里没有这个状态"), ({"states": every}, "没有状态可取，做不成"))):
+            Scribe.script["usage"], Scribe.asked = [premise(states), premise({"states": [top]})], []
+            done = self.adapt(run_id=f"a{number}")
+            again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+            self.assertIn(told, again)
+        need, = done["needs"]
+        ran = self.go(done, judgments=[{"question_id": need["question_id"], "answer": "confirmed", "by": need["answer_by"], "basis": "委托没有这样要求"}])
+        row, = [row for row in ran["plan"]["rows"] if row["operator"] == "Relax"]
+        self.assertNotIn(top, row["states"])
+        Scribe.script["usage"] = [premise({"states": []})]
+        self.assertEqual(self.adapt(run_id="a9")["status"], "NEEDS", "看过、确实没有的，写空就行")
+
+    def test_a_stopped_entry_cannot_be_used(self):
+        """只在这一次停用：用到它的要改，资料和别的委托不受影响。"""
+        stop = [{"change": "stop", "item": "K2", "by": "用户", "basis": "这次不换分格"}]
+        done = self.adapt(adjust=stop)
+        self.assertEqual(done["status"], "GAP")
+        self.assertIn("变量 cells 依据的条目 K2 这次已停用，不能引用", str(done["reasons"]))
+
+        def without(found):
+            found["entries"] = [item for item in found["entries"] if item["id"] != "K2"]
+            found["variables"][1].update(basis=["K4"])
+        Scribe.script["usage"] = [self.changed("usage", without)]
+        done = self.made(run_id="a2", adjust=stop)
+        self.assertEqual(done["files"]["matrix"]["material"]["adjustments"][0]["item"], "K2")
+        self.assertNotIn(MATERIAL.splitlines()[7], json.dumps(done["files"]["matrix"], ensure_ascii=False))
+        Scribe.script["usage"] = [self.good["usage"]]
+        other = self.made(run_id="a3")
+        self.assertEqual(other["files"]["matrix"]["material"]["ref"], done["files"]["matrix"]["material"]["ref"])
+
+
+class SpaceTest(PackingCase):
+    """没有参与起草的一方只查可能性、条件和关系有没有被压缩。"""
+
+    doubts = [
+        {"kind": "possibility", "entry": "K3", "quote": "或按一天里用到的时间排", "table": "没有写", "text": "少了按时间排"},
+        {"kind": "condition", "entry": "K4", "quote": "可拆内袋只能配整片前翻", "table": "没有写", "text": "没有带上前翻这个条件"},
+        {"kind": "relation", "entry": "K6", "quote": "单手半分钟内能取到最常用的一件", "table": "写成了只看取不取得到", "text": "单手和时间两个条件被去掉"}]
+
+    def test_doubts_go_back_once_and_what_remains_goes_to_the_lead(self):
+        def narrow(found):
+            found["variables"][2]["states"].pop()
+            found["conditions"] = []
+        better = {**dict.fromkeys(self.good["usage"], "照旧"), **{name: self.good["usage"][name] for name in ("variables", "conditions")}, "answers": [
+            {"doubt": "D1", "changed": True, "why": "补了按时间排"}, {"doubt": "D2", "changed": True, "why": "写进了条件"}, {"doubt": "D3", "changed": False, "why": "只作判断标准"}]}
+        Scribe.script |= {"usage": [self.changed("usage", narrow), better], "space": [{"doubts": self.doubts}], "again": [{"left": [{"doubt": "D3", "why": "判断标准也要写全"}]}]}
+        done = self.made()
+        self.assertEqual(self.steps()[-3:], ["space", "usage", "again"])
+        self.assertEqual(done["files"]["usage"]["table"]["conditions"][0]["needs"]["state"], "front")
+        told = [line for line in done["notices"] if line.startswith("主责请定")]
+        self.assertEqual(len(told), 1)
+        self.assertIn("单手半分钟内能取到最常用的一件", told[0])
+        self.assertEqual([item["table"] for item in done["files"]["usage"]["doubts"]], [item["table"] for item in self.doubts])
+        self.assertTrue(done["complete"], "列给主责，不自动加状态，也不拦")
+
+    def test_a_failed_repair_keeps_the_table_that_passed(self):
+        Scribe.script |= {"usage": [self.good["usage"], {name: "" for name in (*self.good["usage"], "answers")}], "space": [{"doubts": self.doubts[:1]}]}
+        done = self.made()
+        self.assertEqual(done["files"]["usage"]["table"]["variables"], json.loads(json.dumps(self.made()["files"]["usage"]["table"]["variables"])))
+        self.assertIn("没有通过核对，没有改", str(done["notices"]))
+
+    def test_doubts_with_made_up_quotes_are_not_used(self):
+        Scribe.script["space"] = [{"doubts": [{**self.doubts[0], "quote": "资料里没有的话"}]}]
+        done = self.made()
+        self.assertEqual((self.steps().count("space"), done["files"]["usage"]["doubts"]), (2, []))
+        self.assertIn("没有采用", str(done["notices"]))
+
+
+class InterruptedTest(PackingCase):
+    def test_nothing_is_sent_without_leave(self):
+        done = self.adapt(grant={**self.grant, "uses": ["ideation"]})
+        self.assertEqual((done["status"], Scribe.asked, self.executor.ledger()), ("DENIED", [], {}))
+
+    def test_repeating_takes_back_what_is_there(self):
+        first = self.made()
+        self.assertEqual(self.made(), first)
+        self.assertEqual(len(self.executor.ledger()), 5)
+        self.assertEqual(self.adapt(commission={**self.commission, "text": "换一份"})["status"], "CONFLICT")
+
+    def test_a_list_given_by_the_owner_is_used_as_it_is(self):
+        given = self.made()["files"]["inventory"]
+        self.setUp()
+        self.assertEqual(self.made(inventory=given)["files"]["inventory"], given)
+        self.assertNotIn("inventory", self.steps())
+
+    def test_only_who_drafts_is_told_of_pictures(self):
+        """没有附图的那几步，正文不说随附了图。"""
+        from harness.controlled import draw
+        import hashlib
+        data = draw("包")
+        (self.home / "包.png").write_bytes(data)
+        self.paths = {"包": self.home / "包.png"}
+        self.made(commission={**self.commission, "images": [
+            {"source": "包", "version": "1", "role": "product", "media_type": "image/png", "ref": hashlib.sha256(data).hexdigest()}]})
+        for step, text in Scribe.asked:
+            self.assertEqual("随附第 1 张图" in text, step == "usage", step)
+
+    def test_the_same_material_is_listed_once(self):
+        self.made()
+        self.made(run_id="a2", commission={**self.commission, "id": "another"})
+        self.assertEqual(self.steps().count("inventory"), 1)
+
+    def test_a_lost_answer_is_looked_up_not_sent_again(self):
+        """回执丢了：先对账取回。执行失败的停在那里，再执行一次才接着问。"""
+        mark = "你是这份委托的专业主责"
+        studio = self.studio({mark: "lost"})
+        first = self.adapt(studio)
+        done = first if first["complete"] else self.adapt(studio)
+        self.assertTrue(done["complete"], done)
+        self.assertEqual(sum(mark in text for _, text in self.texts()), 1 + sum("你没有参与起草" in text and mark in text for _, text in self.texts()))
+        studio = self.studio({mark: "fail"})
+        failed = self.adapt(studio, run_id="a2")
+        self.assertEqual((failed["status"], failed["complete"], failed["files"]), ("OK", False, {}))
+        self.assertIn("再执行一次", failed["next"][0])
+        before = len(self.executor.ledger())
+        self.assertTrue(self.adapt(studio, run_id="a2")["complete"])
+        self.assertEqual(len(self.executor.ledger()), before + 2, "只补没有做成的那一步和它后面的一步")
+
+    def test_what_cannot_be_settled_is_left_to_the_user(self):
+        mark = "你是这份委托的专业主责"
+        self.grant["reconcile_s"] = 0
+        studio = self.studio({mark: "blind"})
+        done = self.adapt(studio)
+        while "请用户决定" not in str(done) and "由用户决定" not in str(done):
+            done = self.adapt(studio)
+        key = next(row["requests"][-1]["request_id"] for row in self.sessions[-1].query("a1")["positions"] if row["position"] == "usage/a1")
+        said = studio.resume("a1", key, {"choice": "reexecute", "by": "local-user", "basis": "接受"})
+        self.assertEqual(said["status"], "OK", said)
+        self.assertTrue(self.adapt(studio)["complete"])
+
+    def test_an_effective_commission_is_not_adapted_again(self):
+        done = self.made()
+        again = self.adapt(run_id="a2", commission=done["files"]["commission"])
+        self.assertEqual(again["status"], "INVALID_INPUT")
+        self.assertIn("生效委托", again["reasons"][0])
+
+
+class RevisedMaterialTest(PackingCase):
+    def test_what_changed_and_what_leans_on_it_is_listed(self):
+        """乙变了，正文提到乙的甲也列出来。旧运行仍用原来的快照接续。"""
+        self.material["text"] = MATERIAL.replace("K6 取用检验：单手", "K6 取用检验：按 K3 排好后，单手")
+        first = self.made()
+        ran = self.go(first)
+        newer = {**self.material, "version": "2", "text": self.material["text"].replace("重的贴背", "重的贴背且居中")}
+        done = self.made(run_id="a2", material=newer, before=first["files"]["usage"])
+        self.assertEqual({item["id"] for item in done["changes"]["entries"]}, {"K3", "K6"})
+        self.assertEqual(done["changes"]["recheck"], ["occasion"])
+        self.assertNotEqual(done["files"]["matrix"]["revision"], first["files"]["matrix"]["revision"])
+        again = self.studio().query("r1")
+        self.assertEqual((again["plan"], again["complete"]), (ran["plan"], True))
+        self.assertEqual(self.sessions[-1].recorded("r1", "input")["matrix"]["material"]["version"], "1")
+
+
+class StylistTest(PackingCase):
+    """有专属规范的专家：规范由程序照抄，全身图必有，场景类条目照样展开。"""
+
+    expert = "搭配专家"
+
+    def test_the_norm_is_copied_by_the_program(self):
+        from studio import experts
+        norm = experts.NORMS[self.expert]
+
+        def pictured(found):
+            found["views"] = [{"id": "full", "label": "全身", "text": norm.view.text}]
+            for item in found["relations"]:
+                item.update(confirmed_by="preview", views=["full"])
+        Scribe.script["usage"] = [self.changed("usage", pictured)]
+        done = self.made()["files"]["matrix"]
+        self.assertEqual((done["expert"], tuple(done["display"]["text"]), done["display"]["full"]), (self.expert, norm.text, "full"))
+        for step in ("usage", "space"):
+            text = next(text for name, text in Scribe.asked if name == step)
+            self.assertIn("不能因为它就把条目写成不适用", text)
+        self.assertNotIn(norm.text[0], next(text for name, text in Scribe.asked if name == "requirements"))
+
+    def test_a_commission_for_words_only_gets_no_pictures(self):
+        """委托只要文字：不因为规范替用户加图，写明这次不出图，直接能跑完。"""
+        done = self.made()
+        self.assertEqual((done["files"]["matrix"].get("views", []), done["files"]["matrix"]["expert"]), ([], self.expert))
+        self.assertIn("按只出文字处理", str(done["notices"]))
+        ran = self.go(done)
+        self.assertTrue(ran["complete"], ran)
+        self.assertEqual({item["use"] for item in self.sessions[-1].query("r1")["positions"]}, {"ideation"})
+        self.assertFalse([text for _, text in self.texts() if "展示规范，选稿图必须" in text])
+
+
+if __name__ == "__main__":
+    unittest.main()

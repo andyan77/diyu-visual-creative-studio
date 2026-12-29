@@ -1,5 +1,6 @@
 """接续规划，CIE 独用：只补获准的，按带来的成果现在的状态算缺口，连同出图放得下才算可行。"""
 
+import copy
 import json
 import unittest
 from pathlib import Path
@@ -42,6 +43,35 @@ class ExtendingTest(unittest.TestCase):
         tasks = {task.id: task for task in done.plan.tasks}
         self.assertEqual({tasks[row.task_id].fills[0].effect for row in done.plan.rows}, {"studio", "stage", "field"})
         self.assertEqual(({row.batch for row in done.plan.rows}, len(done.plan.carried)), ({"b2"}, 2))
+
+    def test_a_parted_task_is_known_to_be_done(self):
+        """分别点名、只有作用不同的两项都做过了。再补其中一类作用：先用没做过的办法，没有别的办法才再做一次，哪一类都补得了。"""
+        rules = copy.deepcopy(RULES)
+        way = next(item for item in rules["search_directions"] if any(aim("studio")[0] in use.get("fills", []) for use in item["operators"]))
+        use = {**next(use for use in way["operators"] if aim("studio")[0] in use.get("fills", [])), "text": "换个地方"}
+        one, two, *others = ({**way, "id": name, "priority": 2 if name.startswith("z") else 1, "operators": [{**use, "fills": aim(effect), "scope": scope}]} for name, effect, scope in (
+            ("one", "studio", use["scope"]), ("two", "stage", use["scope"]), ("z_studio", "studio", "另一处"), ("z_stage", "stage", "再一处")))
+        asked = {**self.asked, "wanted": [{**want, "count": 1} for want in aim("studio", "stage")]}
+        for ways, taken in (([one, two], ("two", "one")), ([one, two, *others], ("z_stage", "z_studio"))):
+            rules["search_directions"] = [one, two]
+            first = cie.plan(spec(rules, **asked, required=[{"direction": "one"}, {"direction": "two"}], opportunities=2), rules, {}, {"calls": 9, "images": 9}).plan
+            done = [(f"b1/{row.opportunity}/s1", task) for row in first.rows for task in first.tasks if task.id == row.task_id]
+            self.assertEqual({task.direction for _, task in done}, {"one", "two"})
+            new = {**rules, "search_directions": ways}
+            for effect, name in zip(("stage", "studio"), taken):
+                wanted = spec(new, **asked, round=2, fill=aim(effect), opportunities=1, tried=[task.id for _, task in done])
+                begun = cie.inherit(wanted, new, rules, done)
+                again = cie.plan(wanted, new, cie.advance(None, {"start": {"plan": begun.plan, "matrix": new}}).state, {"calls": 9, "images": 9})
+                self.assertEqual(again.status, "OK", again.reasons)
+                tasks = {task.id: task for task in again.plan.tasks}
+                self.assertEqual([tasks[row.task_id].direction for row in again.plan.rows], [name])
+
+    def test_more_to_make_up_than_candidates_allow_is_told_as_such(self):
+        """沿用的备选上限装不下获准补的几项：写明是上限，不说成矩阵里没有办法。照提示分几次补就行。"""
+        short = self.extend({"calls": 9, "images": 9}, fill=aim("studio", "stage"), max_candidates=1)
+        self.assertEqual((short.status, len(short.reasons)), ("GAP", 1))
+        self.assertIn("是 1 行，获准补的有 2 项，各要一行，装不下。请分几次补，每次不超过 1 项", short.reasons[0])
+        self.assertEqual(self.extend({"calls": 9, "images": 9}, fill=aim("stage"), max_candidates=1).status, "OK")
 
     def test_one_picture_short_is_a_gap_not_a_smaller_plan(self):
         """构思放得下、图放不下，也是缺口。写明差多少，不悄悄少做一个。"""

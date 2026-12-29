@@ -1,0 +1,33 @@
+{
+  "列一张条目清单": [
+    {
+      "entries": "[{\"id\": \"K1\", \"name\": \"开口\", \"start\": 7, \"end\": 7}, {\"id\": \"K2\", \"name\": \"分格\", \"start\": 8, \"end\": 8}, {\"id\": \"K3\", \"name\": \"先后\", \"start\": 9, \"end\": 9}, {\"id\": \"K4\", \"name\": \"内袋条件\", \"start\": 10, \"end\": 10}, {\"id\": \"K5\", \"name\": \"承重\", \"start\": 11, \"end\": 11}, {\"id\": \"K6\", \"name\": \"取用检验\", \"start\": 15, \"end\": 15}, {\"id\": \"water\", \"name\": \"水壶\", \"start\": 17, \"end\": 17}]"
+    }
+  ],
+  "把委托里提出的要求逐条列出来": [
+    {
+      "requirements": "[{\"quote\": \"既要适合开会\", \"text\": \"要有适合开会的装法\"}, {\"quote\": \"也要适合徒步\", \"text\": \"要有适合徒步的装法\"}, {\"quote\": \"每套写清先取什么后取什么\", \"text\": \"每套写清取用的先后\"}, {\"quote\": \"不要另外购置配件\", \"text\": \"不另外购置配件\"}]",
+      "separate": "无"
+    }
+  ],
+  "你没有参与起草。对照专业资料原文和这张使用表": [
+    {
+      "doubts": "[]"
+    }
+  ],
+  "你是这份委托的专业主责。逐条判断": [
+    {
+      "entries": "[{\"id\": \"K1\", \"use\": \"open\"}, {\"id\": \"K2\", \"use\": \"open\"}, {\"id\": \"K3\", \"use\": \"open\"}, {\"id\": \"K4\", \"use\": \"limited\", \"why\": \"只在用到可拆内袋时起作用\"}, {\"id\": \"K5\", \"use\": \"fixed\", \"why\": \"每套都要守住\"}, {\"id\": \"K6\", \"use\": \"fixed\", \"why\": \"作为判断标准\"}, {\"id\": \"water\", \"use\": \"fixed\", \"why\": \"每套都要守住\"}]",
+      "unused": "[]",
+      "variables": "[{\"id\": \"opening\", \"label\": \"开口\", \"basis\": [\"K1\"], \"found\": null, \"states\": [{\"id\": \"top\", \"text\": \"从顶部打开\"}, {\"id\": \"side\", \"text\": \"从侧面打开\"}, {\"id\": \"front\", \"text\": \"整片前翻打开\"}], \"settled\": null}, {\"id\": \"cells\", \"label\": \"分格\", \"basis\": [\"K2\", \"K4\"], \"found\": null, \"states\": [{\"id\": \"one\", \"text\": \"一整格\"}, {\"id\": \"wet_dry\", \"text\": \"干湿两格\"}, {\"id\": \"pouch\", \"text\": \"一只可拆内袋\"}], \"settled\": null}, {\"id\": \"order\", \"label\": \"先后\", \"basis\": [\"K3\"], \"found\": null, \"states\": [{\"id\": \"outer\", \"text\": \"常用的放最外\"}, {\"id\": \"back\", \"text\": \"重的贴背\"}, {\"id\": \"hours\", \"text\": \"按一天里用到的时间排\"}], \"settled\": null}, {\"id\": \"use\", \"label\": \"场合\", \"basis\": [], \"found\": \"委托同时要两种场合，资料没有写\", \"states\": [{\"id\": \"meeting\", \"text\": \"开会：坐着单手取文件和电脑\"}, {\"id\": \"hike\", \"text\": \"徒步：走动中取水和雨具\"}], \"settled\": null}]",
+      "conflicts": "[]",
+      "conditions": "[{\"state\": {\"dimension\": \"cells\", \"state\": \"pouch\"}, \"needs\": {\"dimension\": \"opening\", \"state\": \"front\"}, \"reason\": \"K4 可拆内袋只能配整片前翻\"}]",
+      "views": "[]",
+      "relations": "[{\"id\": \"reach\", \"label\": \"取用\", \"dimensions\": [\"use\", \"order\"], \"observe\": \"方案里写明的取用先后，和它对应的场合\", \"confirmed_by\": \"text\", \"views\": [], \"effects\": [{\"id\": \"seated\", \"text\": \"坐着单手就能取到开会要用的\"}, {\"id\": \"moving\", \"text\": \"走动中不放下包就能取到\"}]}, {\"id\": \"layout\", \"label\": \"格局\", \"dimensions\": [\"opening\", \"cells\"], \"observe\": \"方案里写明的开口和分格\", \"confirmed_by\": \"text\", \"views\": [], \"effects\": [{\"id\": \"open_flat\", \"text\": \"一次摊开全部看见\"}, {\"id\": \"apart\", \"text\": \"脏湿的与干净的隔开\"}]}]",
+      "defaults": "[]",
+      "directions": "[{\"id\": \"occasion\", \"label\": \"场合\", \"relation\": \"reach\", \"priority\": 1, \"serves\": [\"R1\", \"R2\"], \"explore\": null, \"operators\": [{\"op\": \"Vary\", \"start\": \"所有东西不分场合一起装\", \"varies\": [\"use\", \"order\"], \"text\": \"按指定场合重排取用的先后\", \"scope\": \"包内物品的位置\", \"links\": [], \"fills\": []}]}, {\"id\": \"structure\", \"label\": \"格局\", \"relation\": \"layout\", \"priority\": 2, \"serves\": [], \"explore\": \"委托没有提格局，换开口和分格可能带来不同的取法\", \"operators\": [{\"op\": \"Vary\", \"start\": \"顶部开口，一整格\", \"varies\": [\"opening\", \"cells\"], \"text\": \"换一种开口和分格来组织物品\", \"scope\": \"包内格局\", \"links\": [], \"fills\": []}]}]",
+      "delivery": "[{\"id\": \"by_use\", \"label\": \"按场合\", \"level\": \"L2\", \"relations\": [\"reach\"]}, {\"id\": \"by_layout\", \"label\": \"按格局\", \"level\": \"L2\", \"relations\": [\"layout\"]}]",
+      "requirements": "[{\"id\": \"R1\", \"fixed\": false, \"required\": [{\"direction\": \"occasion\", \"operator\": \"Vary\", \"states\": [{\"dimension\": \"use\", \"state\": \"meeting\"}]}], \"wanted\": [], \"open\": null, \"why\": null}, {\"id\": \"R2\", \"fixed\": false, \"required\": [{\"direction\": \"occasion\", \"operator\": \"Vary\", \"states\": [{\"dimension\": \"use\", \"state\": \"hike\"}]}], \"wanted\": [], \"open\": null, \"why\": null}, {\"id\": \"R3\", \"fixed\": true, \"required\": [], \"wanted\": [], \"open\": null, \"why\": null}, {\"id\": \"R4\", \"fixed\": true, \"required\": [], \"wanted\": [], \"open\": null, \"why\": null}]"
+    }
+  ]
+}

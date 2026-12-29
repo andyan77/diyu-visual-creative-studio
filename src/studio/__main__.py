@@ -13,6 +13,7 @@ from contracts.execution import Grant
 from harness import Harness, Refused, in_repository, owner_project
 from harness.codex import CodexExecutor
 from harness.controlled import FAULTS, ControlledExecutor
+from studio import adapt
 from studio.app import Studio
 from studio.desk import Desk, serve
 from studio.intake import attach
@@ -53,6 +54,19 @@ def arguments() -> argparse.Namespace:
             command.add_argument(f"--{item}", type=Path, required=True)
         command.add_argument("--judgments", type=Path, help="主责已作出的判断")
         command.add_argument("--rehearse", action="store_true", help="整次运行都是演练，之后的确认和选定都算替代数据。实际用量照常计入")
+    command = commands.add_parser("prepare", help="读委托和一份专业资料，写出本次使用表、生效委托和矩阵，后两样直接交给 run。只出文字")
+    command.add_argument("--run", required=True, help="这次适配自己的运行 ID，与之后 run 用的不同")
+    for item, text in (("commission", "用户的原委托"), ("material", "专业资料，一份文本文件"), ("grant", f"授权，uses 须含 {adapt.USE}")):
+        command.add_argument(f"--{item}", type=Path, required=True, help=text)
+    command.add_argument("--expert", required=True, help="由哪位专家承担，例如 搭配专家。有专属展示规范的，由程序照抄进矩阵")
+    command.add_argument("--out", type=Path, required=True, help="结果放哪个目录，须在代码仓库外")
+    command.add_argument("--material-name", help="资料叫什么，不写就用文件名")
+    command.add_argument("--material-version", default="未写明", help="资料是哪一版")
+    command.add_argument("--inventory", type=Path, help="资料方自己给的条目清单，不写就请模型列一次")
+    command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
+    command.add_argument("--before", type=Path, help="旧的 usage.json。写了就列出换资料之后哪些条目和方向变了")
+    command.add_argument("--confirm", metavar="依据", help="看过要求清单和委托原文，确认要求列全了，写一句依据")
+    command.add_argument("--rehearse", action="store_true", help="这句确认是演练，不算用户的决定")
     command = commands.add_parser("extend", help="从一次已有的运行接续：开新运行，带来指定的方案和决定，只补获准的缺项")
     command.add_argument("--run", required=True, help="新运行的 ID")
     command.add_argument("--from", dest="parent", required=True, metavar="运行", help="从哪次运行接续，那次的记录不改")
@@ -123,12 +137,40 @@ def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def adapted(studio: Studio, options: argparse.Namespace) -> dict:
+    """执行 prepare 并把结果写进 --out。别的运行写在那里的不覆盖。"""
+    out = options.out.expanduser().resolve()
+    if in_repository(out):
+        raise Refused("INVALID_INPUT", "结果目录在代码仓库内，请用 --out 指定仓库外的目录")
+    usage = out / "usage.json"
+    if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory")) and (
+            not usage.exists() or load(usage).get("run") != options.run):
+        raise Refused("CONFLICT", f"{out} 里已有别的运行写的文件，请换一个目录")
+    commission, paths = attach(load(options.commission), options.commission.resolve().parent)
+    result = studio.prepare(
+        options.run, commission, {
+            "name": options.material_name or options.material.stem, "version": options.material_version, "text": options.material.read_text(encoding="utf-8")},
+        load(options.grant), options.expert, *(load(path) if path else default for path, default in (
+            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse)
+    files = result.pop("files", {})
+    if files:
+        # 图片仍只写本机路径，相对结果目录，所以这份委托可以直接交给 run。
+        files["commission"]["images"] = [
+            {**{name: image[name] for name in ("source", "version", "role")}, "path": os.path.relpath(paths[image["source"]].resolve(), out)}
+            for image in files["commission"].get("images", ())]
+        out.mkdir(parents=True, exist_ok=True)
+        for name, content in files.items():
+            (out / f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        result["files"] = {name: str(out / f"{name}.json") for name in files}
+    return result
+
+
 def work(options: argparse.Namespace) -> dict:
     home = options.home.expanduser().resolve()
     if in_repository(home):
         return {"status": "INVALID_INPUT", "reasons": ["运行数据目录在代码仓库内，请用 --home 指定仓库外的目录"]}
     starting = options.command in ("plan", "run")
-    if starting or options.command == "extend":
+    if starting or options.command in ("extend", "prepare"):
         project = parse(Grant, load(options.grant)).project
     else:
         project = owner_project(home, options.operator, options.run)
@@ -149,6 +191,8 @@ def work(options: argparse.Namespace) -> dict:
         commission, paths = attach(load(options.commission), options.commission.resolve().parent)
         return studio.run(options.run, commission, load(options.matrix), load(options.grant),
                           judgments, dispatch=options.command == "run", paths=paths, rehearse=options.rehearse)
+    if options.command == "prepare":
+        return adapted(studio, options)
     if options.command == "extend":
         return studio.extend(
             options.run, options.parent, load(options.grant), options.candidate, options.fill, options.resume,

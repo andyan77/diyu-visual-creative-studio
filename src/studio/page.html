@@ -160,7 +160,7 @@ function draw() {
     ...[data.rehearse && h("div", {class: "note"}, "演练模式：这里的确认和选定都记为替代数据，不算你的决定。")].filter(Boolean),
     controls());
   const groups = data.status === "OK" ? data.groups.map(group) : [pending()];
-  $("page").replaceChildren(...[notices(), due(), picked(), locked(), reassign(), data.offers.map(offer), groups, rest()].flat().filter(Boolean));
+  $("page").replaceChildren(...[standing(), notices(), due(), picked(), locked(), reassign(), data.offers.map(offer), groups, rest()].flat().filter(Boolean));
 }
 
 function controls() {
@@ -203,6 +203,13 @@ function picked() {
         card && first(card) && picture(first(card)[1], ""), card?.name || "在另一份清单里，点开查看",
         item.recheck && h("span", {class: "tag warn"}, "依据有变，需复核"), item.stand_in && h("span", {class: "tag warn"}, "演练"));
     })));
+}
+// 做没做完和约定交齐没有，是两回事，分开写。旧清单不写，只说现在的情况。
+function standing() {
+  if (data.fulfilled === undefined || data.fulfilled === null) return null;
+  const agreed = data.fulfilled === true ? "你约定要的都交齐了" : data.fulfilled === false ? "你约定要的还没有交齐" : data.fulfilled === "没有约定" ? "委托没有约定必保的任务或作用" : "约定交齐没有：未知";
+  return h("div", {class: "note"}, h("p", {}, `${data.complete ? "这次派出去的方案和图都收齐了" : "这次派出去的方案和图还没有收齐"}。${agreed}`),
+    data.lacking?.length ? list(data.lacking.map(item => `还缺：${item.what}${item.short ? `，${item.short} 个` : ""}。${item.why ? item.why + "。" : ""}${item.next || ""}`)) : null);
 }
 // 约定要几个、还缺几个。清单组织好之后，由清单自己的说明写明。
 function due() {

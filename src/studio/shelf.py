@@ -32,6 +32,7 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, 
         item = tasks[key]
         return {
             "task_id": key, **{name: getattr(item, name) for name in ("text", "operator", "scope")}, "parameters": item.parameters,
+            **({"start": item.start} if item.start else {}), **({"states": dump(item.states)} if item.states else {}),
             "observe": item.observe, "cost": {**item.cost, "calls": item.outputs},
             "conditions": [
                 *(fixed.text for fixed in spec.bound(item.constraints).fixed), *(f"沿用默认：{defaults[name]}" for name in item.keeps),

@@ -89,7 +89,7 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
     if not policy.top or policy.total == 0:
         raise ContractError("每方向上限和总限至少为 1")
-    levels = sorted({item.level for item in known.values()})
+    levels = rules.levels
     if policy.level not in levels:
         raise ContractError(f"矩阵没有层级 {policy.level}，可用 {'、'.join(levels)}")
 
@@ -100,15 +100,22 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, discovered: bool
     found = {key: path(item) for key, item in known.items() if item.level <= policy.level and key not in split}
     if not policy.directions:
         return [*(known[key] for key in _order(policy, found)), *([new] if discovered else [])]
-    chosen = []
+    chosen, lost = [], []
     for wanted in policy.directions:
         if wanted == OPEN and discovered:
             continue
         inside = [key for key in _order(policy, found) if wanted in found[key]]
+        if not inside and wanted in rules.aside.delivery:
+            # 其余点名的照样打开，这一个的缺口由计划里的隔离说明写出。
+            lost.append(f"交付方向 {wanted} 这次用不了：{rules.aside.delivery[wanted]}")
+            continue
         if not inside:
             raise ContractError(f"层级 {policy.level} 下没有方向 {wanted}，可用 {'、'.join(sorted(found))}")
         chosen += [key for key in inside if key not in chosen]
-    return [*(known[key] for key in chosen), *([new] if discovered and OPEN in policy.directions else [])]
+    new = [new] if discovered and OPEN in policy.directions else []
+    if lost and not chosen and not new:
+        raise ContractError("；".join(lost))
+    return [*(known[key] for key in chosen), *new]
 
 
 def _members(rules, direction, features, verdicts) -> tuple[list[str], dict[str, str]]:

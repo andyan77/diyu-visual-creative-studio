@@ -1,0 +1,257 @@
+"""专家专属的展示规范：跟着专家走，原样送达，逐张核，改版、重出、接续和旧图都绕不过去。别的专家一个字都不变。"""
+
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from visual import Reader, VisualCase
+
+from contracts.codec import ContractError, dump, parse
+from contracts.review import CandidateVersion
+from contracts.search import Commission, Matrix, Question, SearchSpec
+from studio import experts
+from studio.express import contrast, picture
+from studio.intake import freeze
+
+EXPERT = "搭配专家"
+NORM = experts.NORMS[EXPERT]
+CLEAN = "背景和地面都是纯白，没有别的东西，头顶和双脚都在画面里"
+
+
+class Stylist(Reader):
+    """看图判断时，另写画面环境和逐张结论。told 是图名 → 结论。"""
+
+    told = {}
+
+    def viewing(self, text, fields, names):
+        return {**super().viewing(text, [name for name in fields if name != "frame"], names), **({"frame": CLEAN} if "frame" in fields else {})}
+
+    def observation(self, text, fields, names):
+        shown = [name for name in fields if name.startswith("display_")]
+        by_view = {name.rpartition("-")[2]: name for name in names}
+        return {**super().observation(text, fields, names), **{
+            name: self.told.get(by_view.get(name.removeprefix("display_")), "符合") for name in shown}}
+
+
+class DisplayCase(VisualCase):
+    def setUp(self):
+        super().setUp()
+        self.plain, self.matrix = self.matrix, dump(experts.assigned(parse(Matrix, self.matrix), EXPERT))
+        self.broken = {}
+        base = self.lead
+
+        def lead(question):
+            """broken 是图名 → 不符合规范的地方。"""
+            given = base(question)
+            if "展示规范" not in question.text and "frame" not in question.text:
+                return given
+            if question.kind == "viewing":
+                return {**given, "frame": CLEAN}
+            if question.kind == "observation":
+                return {**given, "display": [
+                    {"view": view, "result": "broken", "text": self.broken[name]} if name in self.broken else {"view": view, "result": "met"}
+                    for view, name in self.shown(question.subject).items()]}
+            return given
+        self.judge = lead
+
+    def studio(self, faults=None, **options):
+        return super().studio(faults, **{"ask": self.judge, **options})
+
+
+class NormTest(unittest.TestCase):
+    def test_the_words_are_those_of_the_contract(self):
+        text = (Path(__file__).resolve().parent.parent.parent / "专家创意候选与交互协作契约.md").read_text(encoding="utf-8")
+        start = text.index("**搭配专家的展示规范（强制）。**")
+        rules = text[start:text.index("\n## ", start)]
+        for line in NORM.text:
+            self.assertIn(line, rules)
+        self.assertEqual([line.strip()[2:] for line in rules.splitlines() if line.strip().startswith("- ")], list(NORM.text[:6]))
+
+    def test_a_missing_or_altered_norm_is_refused(self):
+        plain = parse(Matrix, {"schema": "matrix/2", "matrix": "m", "revision": "1", "dimensions": [], "relations": [], "search_directions": []})
+        given = experts.assigned(plain, EXPERT)
+        experts.check(given)
+        experts.check(plain)
+        other = experts.assigned(plain, "空间专家")
+        experts.check(other)
+        self.assertEqual((other.expert, other.display, other.views), ("空间专家", None, ()))
+        cut = dump(given)
+        cut["display"]["text"].pop(2)
+        for wrong in (cut, {**dump(plain), "expert": EXPERT}, {**dump(given), "expert": "空间专家"}, {name: value for name, value in dump(given).items() if name != "expert"}):
+            with self.assertRaises(ContractError):
+                experts.check(parse(Matrix, wrong))
+
+
+class WholeTest(DisplayCase):
+    """必有的那张图真要头到脚。编号叫 full，写的却是局部，不算。"""
+
+    def test_a_view_that_is_not_head_to_toe_is_put_right_or_stopped(self):
+        plain = parse(Matrix, self.plain)
+        partial = replace(plain, views=tuple(replace(view, text="上身局部") if view.id == "full" else view for view in plain.views))
+        given = experts.assigned(partial, EXPERT)
+        experts.check(given)
+        self.assertEqual({view.id: view.text for view in given.views}["full"], f"{NORM.view.text}。上身局部")
+        self.assertEqual(experts.assigned(given, EXPERT), given, "再写一遍不会越补越长")
+        self.assertEqual(experts.assigned(plain, EXPERT).views, plain.views, "本来就写了头到脚的一字不改")
+        # 手写矩阵：全身那张写成局部，或把必有的指到局部图，都不派发，照提示改就能走通。
+        detail = next(view.id for view in plain.views if view.id != "full")
+        good = dump(given)
+        for wrong in ({**good, "views": dump(partial)["views"]}, {**good, "display": {**good["display"], "full": detail}}):
+            self.matrix = wrong
+            done = self.start(self.studio())
+            self.assertEqual((done["status"], self.texts()), ("INVALID_INPUT", []))
+            for part in ("局部图不能代替", "display.full 写成 full", f"从“{experts.WHOLE}”写起"):
+                self.assertIn(part, done["reasons"][0])
+        self.matrix = good
+        self.assertEqual(self.start(self.studio())["status"], "OK")
+
+    def test_the_judge_is_told_which_picture_must_be_whole(self):
+        """局部图作补充照常可用，看图的一方知道只有 full 那张必须头到脚。"""
+        studio, asked = self.studio(), []
+        base = self.judge
+        studio.ask = lambda question: asked.append(question) or base(question)
+        self.assertTrue(self.start(studio)["complete"])
+        self.assertTrue(studio.deliver("r1")["list"])
+        texts = [question.text for question in asked if question.kind == "observation"]
+        self.assertTrue(texts)
+        for text in texts:
+            self.assertIn("每份方案必有的是 full（全身）这一张，规范对取景的要求它必须做到。其余各张是补充，只拍局部不算不符", text)
+
+
+class CarriedTest(DisplayCase):
+    def assert_carried(self, texts):
+        self.assertTrue(texts)
+        for text in texts:
+            for line in NORM.text:
+                self.assertIn(line, text)
+
+    def test_every_request_carries_the_whole_norm(self):
+        self.wrong_picture()
+        studio = self.studio()
+        done = self.start(studio)
+        self.assertEqual(done["status"], "OK", done)
+        self.assert_carried([text for _, text in self.texts()])
+        studio.deliver("r1")
+        studio.redo("r1", self.request_of("衬衫作为外露主层", "full"), "user_request")
+        again = [text for _, text in self.texts() if "上一张图有问题" in text]
+        self.assert_carried(again)
+        self.assertIn("上一张图与展示规范不一致的地方，以规范为准，不照它留下。", again[0])
+        spec, matrix = (parse(cls, studio.inputs("r1")[name]) for cls, name in ((SearchSpec, "spec"), (Matrix, "matrix")))
+        item = parse(CandidateVersion, self.record("candidate", self.id_of("左袖翻出两折")))
+        told = contrast(spec, matrix, item, matrix.views[0], "换一处")
+        self.assertEqual(told["display"][1:], list(NORM.text))
+        self.assertIn("现在的图与展示规范不一致的地方，以规范为准。", told["contrast"])
+
+    def test_others_send_exactly_what_they_did(self):
+        spec, plain = parse(SearchSpec, self.frozen(self.plain)), parse(Matrix, self.plain)
+        item = CandidateVersion("C-1", "T-1", "x", "做法", ("靠",), (), "R-1", 0, "r")
+        for issue, base in ((None, None), ("画错", "C-1")):
+            wanted = picture(spec, plain, item, plain.views[0], issue, base)
+            self.assertNotIn("display", wanted)
+            self.assertNotIn("规范", str(wanted))
+
+    def frozen(self, matrix):
+        return dump(freeze(parse(Commission, self.commission), parse(Matrix, matrix)))
+
+    def test_an_altered_norm_sends_nothing(self):
+        self.matrix["display"]["text"].pop(2)
+        done = self.start(self.studio())
+        self.assertEqual((done["status"], self.texts()), ("INVALID_INPUT", []))
+        self.assertIn("与现行规范不同", done["reasons"][0])
+
+
+class SeenTest(DisplayCase):
+    def listed(self, done):
+        return {self.works(item["id"]) for item in done["list"]}
+
+    def test_what_breaks_the_norm_is_kept_out_and_redrawn(self):
+        """街景、浅灰墙面、椅子、手里的咖啡杯、截掉脚，各算不符，不进清单。重出之后按规范再核。"""
+        studio = self.studio()
+        self.start(studio)
+        first = self.id_of("衬衫作为外露主层")
+        for problem in ("背景是街景", "后面有浅灰墙面", "人物旁边有一把椅子", "手里拿着咖啡杯", "双脚被截在画面外"):
+            with self.subTest(problem):
+                self.broken = {"invert-full": problem}
+                answers = self.corrections(studio)
+                done = studio.deliver("r1", None, answers)
+                self.assertEqual(done["status"], "OK", done)
+                self.assertNotIn("衬衫作为外露主层", self.listed(done))
+                self.assertFalse(done["complete"])
+                (gap,) = [item for item in done["actions"] if item["target"] == f"{first}/full"]
+                self.assertIn(f"不符合展示规范：{problem}", gap["reason"])
+        self.broken = {}
+        studio.redo("r1", self.request_of("衬衫作为外露主层", "full"), "user_request")
+        done = studio.deliver("r1")
+        self.assertIn("衬衫作为外露主层", self.listed(done))
+        self.assertTrue(done["complete"])
+        cea = self.record("cea", next(item["cea"] for item in done["list"]))
+        self.assertEqual((cea["display"]["expert"], tuple(cea["display"]["text"])), (EXPERT, NORM.text))
+
+    def corrections(self, studio):
+        """主责把观察更正成现在的结论。"""
+        studio.deliver("r1")
+        questions = [parse(Question, item) for item in self.sessions[-1].recorded("r1", "question").values()]
+        return {"schema": "reviews/1", "observations": [self.judge(item) for item in questions if item.kind == "observation"]}
+
+    def test_only_a_detail_picture_is_not_enough(self):
+        """袖口图出来了，全身图没有：这一案缺图，不算交齐。"""
+        studio = self.studio({"视图：全身": "no_image"})
+        done = self.start(studio)
+        self.assertFalse(done["complete"])
+        lacking = [item for item in done["gaps"] if item["view"] == "full"]
+        self.assertEqual(len(lacking), 1)
+        self.assertNotIn(lacking[0]["candidate"], [item["id"] for item in studio.deliver("r1")["list"]])
+
+    def test_an_unclear_picture_does_not_pass_either(self):
+        studio = self.studio()
+
+        def unsure(question):
+            given = self.judge(question)
+            return {**given, "display": [{**item, "result": "unclear", "text": "背景边缘发灰，分不清"} for item in given["display"]]} if "display" in given else given
+        studio.ask = unsure
+        self.start(studio)
+        done = studio.deliver("r1")
+        self.assertEqual((done["list"], done["complete"]), ([], False))
+        self.assertIn("看不清是否符合展示规范", str(done["actions"]))
+
+    def test_answers_that_skip_the_norm_are_not_taken(self):
+        studio = self.studio()
+        base = self.judge
+        studio.ask = lambda question: {name: value for name, value in base(question).items() if name != "display"}
+        self.start(studio)
+        self.assertIn("没有恰好逐张写明符不符合展示规范", studio.deliver("r1")["reasons"][0])
+
+    def test_a_model_judges_picture_by_picture(self):
+        studio = self.studio(executor=Stylist, ask=None)
+        Reader.seen, Reader.names, Reader.broken, Stylist.told = [], {**self.names}, [], {"rhythm-cuffs": "不符：袖口旁边摆着一本书"}
+        self.addCleanup(setattr, Stylist, "told", {})
+        self.start(studio)
+        done = studio.deliver("r1", judge=True)
+        self.assertEqual(done["status"], "OK", done)
+        self.assertEqual(self.listed(done), {"衬衫作为外露主层", "一侧袖口外翻"})
+        self.assertIn("袖口旁边摆着一本书", str(done["actions"]))
+        asked = [text for kind, text, _ in Reader.seen if kind == "observation"]
+        for line in NORM.text:
+            self.assertIn(line, asked[0])
+
+
+class BroughtTest(DisplayCase):
+    def test_old_pictures_are_looked_at_again_under_the_norm(self):
+        """没有规范时做出的街景图和判断，带进有规范的新运行：图重新核，判不符。方案文字保留。"""
+        rules, self.matrix = self.matrix, self.plain
+        studio = self.studio()
+        self.assertTrue(self.start(studio)["complete"])
+        self.assertTrue(studio.deliver("r1")["list"])
+        self.matrix = rules
+        self.broken = dict.fromkeys(self.drawing.PICTURES, "背景是街景")
+        done = studio.extend("r2", "r1", {**self.grant, "id": "another"}, views=(), matrix=rules)
+        self.assertEqual(done["status"], "OK", done)
+        found = studio.deliver("r2")
+        self.assertEqual((found["status"], found["list"], found["complete"]), ("OK", [], False), found.get("reasons"))
+        self.assertEqual({item["proposal"] for item in found["not_listed"]}, {item["proposal"] for item in self.sessions[-1].recorded("r1", "candidate").values()})
+        self.assertIn("不符合展示规范：背景是街景", str(found["actions"]))
+        self.assertTrue(studio.deliver("r1")["list"], "旧运行照旧可以打开")
+
+
+if __name__ == "__main__":
+    unittest.main()

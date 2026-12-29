@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 
-from cie.matrix import frozen
+from cie.matrix import frozen, reach
 from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
@@ -63,7 +63,7 @@ def _start(start: SearchStart) -> SearchState:
             progress[position] = Progress(position, row.task_id, "unsent")
     effects = {key: relation.effects for key, relation in frozen(start.matrix, start.plan.matrix_ref).key_relations.items()}
     return SearchState(tasks, effects, progress, mode=start.plan.mode, held=start.plan.held, wanted=start.plan.wanted,
-        promised=start.plan.promised, unplanned=start.plan.unplanned)
+        promised=start.plan.promised, **{"lost" if start.plan.amounts else "unplanned": start.plan.unplanned})
 
 
 def _update(state: SearchState, event: Event) -> SearchState:
@@ -166,8 +166,9 @@ def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[D
     wanted = state.wanted if wanted is None else wanted
 
     def fits(name: str, want: Want) -> bool:
-        trait = state.features[name].traits[want.relation]
-        return (trait.effect, trait.level) == (want.effect, "confirmed")
+        # 要用的关系已隔离的，没有方案能抵。
+        trait = state.features[name].traits.get(want.relation)
+        return bool(trait) and (trait.effect, trait.level) == (want.effect, "confirmed")
     names = [name for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"]
     slots = [want for want in wanted for _ in range(want.count)]
     given: dict[str, int] = {}
@@ -195,7 +196,7 @@ def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Conv
     groups: dict[tuple[str, str], list] = {}
     for name, item in sorted(state.features.items()):
         task = state.tasks[item.task_id]
-        for relation in {task.relation, *task.links} & set(item.traits):
+        for relation in set(reach(task)) & set(item.traits):
             if responses[name] in TRIED and item.traits[relation].effect not in (UNKNOWN, ABSENT):
                 groups.setdefault((relation, item.traits[relation].effect), []).append(item)
     found = {"confirmed": (), "claimed": ()}
@@ -245,6 +246,8 @@ def _actions(state: SearchState, responses, cells, aligned):
     for name in dict.fromkeys(state.unplanned):
         finished = False
         yield Action("pause", name, "答应了还没有排进计划。余量够、锁定没有待复核的，执行 resume 才会排进去并派发", "unsent")
+    for name in state.lost:
+        yield Action("pause", "plan", f"{name}。其余各项照常做，这一项仍是必保缺口。资料修好以后另开运行补它，再执行 resume 补不回来", "unsent")
     placed = {name for place in state.progress.values() for name in place.candidates}
     for name in sorted(placed):
         item, verdict = state.features.get(name), state.verdicts.get(name)

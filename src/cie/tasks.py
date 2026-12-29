@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from cie.matrix import CanonicalMatrix
+from cie.matrix import CanonicalMatrix, Held, number
 from cie.questions import Answers, question
+from cie.spread import Spread, held, match, spread
 from contracts.codec import canonical, digest
 from contracts.codec import ContractError
 from contracts.search import (
-    LOCK, OPEN, UNSPECIFIED, Aim, Excluded, OperatorUse, Question, Resumed, SearchSpec, SharedDefault, TaskSpec, Want,
+    LOCK, OPEN, UNSPECIFIED, Aim, Chosen, Excluded, OperatorUse, Question, Resumed, SearchSpec, SharedDefault, TaskSpec, Want,
 )
 
 SOURCES = {
@@ -30,9 +31,19 @@ FREE = OperatorUse(
 
 @dataclass(frozen=True)
 class Candidates:
+    """carriers 是有效状态 → 能取到它的各项操作的头一行，combinations 是可行组合数，counted 为假时是上界。
+
+    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。
+    """
+
     tasks: tuple[TaskSpec, ...]
     excluded: tuple[Excluded, ...]
     truncated: int
+    named: int
+    carriers: dict[Held, tuple[TaskSpec, ...]] = field(default_factory=dict)
+    combinations: int = 0
+    counted: bool = True
+    pairs: frozenset = frozenset()
 
 
 def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
@@ -65,66 +76,133 @@ def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
     return None
 
 
+def axes(matrix: CanonicalMatrix, use: OperatorUse) -> dict:
+    """一项操作可以变的各个轴。本次已经定下的变量不再变化。"""
+    settled = dict(matrix.rules.settled)
+    return {
+        **{("p", name): values for name, values in use.parameters.items()},
+        **{("s", name): [settled[name]] if name in settled else matrix.variables[name].states for name in use.varies}}
+
+
+def named(required, direction, use: OperatorUse) -> list[tuple[Held, ...]]:
+    """必保任务在这项操作上点名的各组状态。"""
+    return [
+        tuple((item.dimension, item.state) for item in want.states) for want in required
+        if want.states and want.direction == direction.id and want.operator in (None, use.op)]
+
+
+def _rows(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, first: bool) -> Spread:
+    """一项操作的各种取法。first 表示照旧版的办法，只按字典序取前几行，那时还没有专业变量。"""
+    if first:
+        names, values = sorted(use.parameters), [sorted(set(use.parameters[name])) for name in sorted(use.parameters)]
+        taken = itertools.islice(itertools.product(*values), spec.max_candidates)
+        return Spread(tuple(tuple((("p", name), value) for name, value in zip(names, made)) for made in taken), math.prod(map(len, values)), True, frozenset(), {})
+    return spread(
+        axes(matrix, use), matrix.rules_for(use), min(spec.opportunities, spec.max_candidates), spec.max_candidates, spec.seed, named(spec.required, direction, use))
+
+
 def propose(
-    spec: SearchSpec, matrix: CanonicalMatrix, answers: Answers, direction_order: tuple[str, ...], opened: str | None = None
+    spec: SearchSpec, matrix: CanonicalMatrix, answers: Answers, direction_order: tuple[str, ...], opened: str | None = None, first: bool = False,
 ) -> Candidates:
-    """opened 是假定已经可以打开的一项共同默认，只在反馈改派另行取得判断时使用。"""
-    found: dict[str, tuple[tuple, TaskSpec]] = {}
-    excluded: list[Excluded] = []
-    beyond = 0
+    """spec 里必保任务点名的状态须已换成规范名。opened 是假定已经可以打开的一项共同默认，只在反馈改派另行取得判断时使用。
+
+    first 表示照旧版的办法取行、归并和截断。计划是旧版封存的，改派要用它，才会得到用户当时同意的那一项。
+    """
+    found: dict[str, TaskSpec] = {}
+    ranks: dict[str, tuple] = {}
+    # 依次是用不了的原因，和做得成的各行：任务、它是第几项操作的第几种取法、头一行能取到的状态。
+    lines: list[Excluded | tuple] = []
+    carriers: dict[Held, list[TaskSpec]] = {}
+    beyond, combinations, counted, pairs = 0, 0, True, set()
     constraints = tuple(sorted(item.id for item in spec.fixed))
     for direction in matrix.directions:
         shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
-        for use in sorted(direction.operators, key=canonical):
+        for turn, use in enumerate(sorted(direction.operators, key=canonical)):
             limit = matrix.defaults[use.opens].priority if use.opens else None
             if use.opens and use.opens != opened:
                 closed = _why_closed(spec, matrix.defaults[use.opens], answers)
                 if closed:
-                    excluded.append(Excluded(direction.id, use.op, closed))
+                    lines.append(Excluded(direction.id, use.op, closed))
                     continue
-            names = sorted(use.parameters)
-            values = [sorted(set(use.parameters[name])) for name in names]
-            taken = list(itertools.islice(itertools.product(*values), spec.max_candidates))
-            beyond += math.prod(map(len, values)) - len(taken)
-            for index, combination in enumerate(taken):
-                meaning = {
-                    "relation": direction.relation, "operator": use.op, "parameters": dict(zip(names, combination)),
-                    "scope": use.scope, "constraints": constraints, "keeps": sorted(shared - {use.opens}),
-                    "opens": use.opens, "links": use.links,
-                }
-                key = "T-" + digest(meaning)[:12]
-                if key in found:
-                    reason = f"与 {key} 的关系、操作、参数、范围和约束相同，已归并，不增加机会"
-                    if use.text != found[key][1].text:
-                        reason += "。两处任务文本不同，若含义确有区别，请用参数或范围写明"
-                    excluded.append(Excluded(direction.id, use.op, reason))
-                    continue
-                task = TaskSpec(
-                    id=key, direction=direction.id, relation=direction.relation, operator=use.op,
-                    parameters=meaning["parameters"], scope=use.scope, constraints=constraints,
-                    keeps=tuple(meaning["keeps"]), opens=use.opens, opens_priority=limit, links=use.links, text=use.text,
-                    observe=matrix.relations[direction.relation].observe, mechanism=use.mechanism,
-                    outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=direction.priority, fills=use.fills,
-                )
-                # 备选超出上限时，先留必保和能解除限制的行，再让各方向轮流进入。
-                must = any(satisfies(task, item) for item in (*spec.required, *spec.fill))
-                rank = (not must, not use.opens, limit or 0, direction.priority, index, direction_order.index(direction.id), key)
-                found[key] = (rank, task)
-    ordered = [task for _, task in sorted(found.values(), key=lambda pair: pair[0])]
-    kept = sorted(ordered[: spec.max_candidates], key=lambda task: (task.direction, task.operator, task.id))
-    return Candidates(tuple(kept), tuple(excluded), beyond + len(ordered) - len(kept))
+            made = _rows(spec, matrix, direction, use, first)
+            lines += [
+                Excluded(direction.id, use.op, reason + (f"。含它的 {number} 种组合不进备选" if made.counted else "")) for reason, number in sorted(made.blocked.items())]
+            beyond, combinations, counted = beyond + made.total - len(made.rows), combinations + made.total, counted and made.counted
+            pairs |= made.pairs
+            for index, row in enumerate(made.rows):
+                lines.append((_task(
+                    use, constraints, direction=direction.id, relation=direction.relation, parameters={name: value for (kind, name), value in row if kind == "p"},
+                    keeps=tuple(sorted(shared - {use.opens})), opens_priority=limit, observe=matrix.relations[direction.relation].observe,
+                    priority=direction.priority, states=tuple(Chosen(*item) for item in sorted(held(row)))), turn, index, () if index else made.reach))
+    kept = _merged([line[0] for line in lines if not isinstance(line, Excluded)], () if first else (*spec.required, *spec.fill))
+    excluded: list[Excluded] = []
+    for line in lines:
+        if isinstance(line, Excluded):
+            excluded.append(line)
+            continue
+        task, turn, index, carried = line
+        one = next((item for item in kept[task.id] if set(item.fills) == set(task.fills)), kept[task.id][0])
+        key = one.id
+        if key in found or one.direction != task.direction:
+            reason = f"与 {key} 的关系、操作、参数、范围和约束相同，已归并，不增加机会"
+            if task.text != one.text:
+                reason += "。两处任务文本不同，若含义确有区别，请用参数或范围写明"
+            excluded.append(Excluded(task.direction, task.operator, reason))
+            continue
+        found[key] = one
+        for item in carried:
+            carriers.setdefault(item, []).append(one)
+        order = direction_order.index(one.direction)
+        ranks[key] = (
+            (not any(satisfies(one, item) for item in (*spec.required, *spec.fill)), not one.opens, one.opens_priority or 0, one.priority, index, order, key)
+            if first else (index, not one.opens, one.opens_priority or 0, *([] if index else [turn]), one.priority, order, key))
+    ordered = sorted(found, key=ranks.get)
+    if not first:
+        # 备选超出上限时，先给每项必保任务各留一行，再给每项操作留一行，能解除限制的在前，最后才是同一操作的其他取法。
+        kept = reserve([found[key] for key in ordered], (*spec.required, *spec.fill))
+        ordered.sort(key=lambda key: key not in kept)
+    tasks = sorted((found[key] for key in ordered[: spec.max_candidates]), key=lambda task: (task.direction, task.operator, task.id))
+    return Candidates(
+        tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks),
+        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
+
+
+def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
+    """由一项操作写成一项任务，own 是各来源自己的几项。"""
+    task = TaskSpec(
+        id="", operator=use.op, scope=use.scope, constraints=constraints, opens=use.opens, links=use.links, text=use.text, mechanism=use.mechanism,
+        outputs=use.outputs, cost=dict(sorted(use.cost.items())), fills=use.fills, start=use.start, **own)
+    return replace(task, id=number(task))
+
+
+def _merged(tasks: list[TaskSpec], wants) -> dict[str, list[TaskSpec]]:
+    """含义相同的归成一项，拆开写不多占机会。返回编号 → 留下的，一般只有头一个。
+
+    wants 是用户点名要的。分别点名、想要的作用又不同的不是拆写，分开留，各有自己的编号。哪一种配法用得起，由选行按真实限额去比。
+    """
+    groups: dict[str, list[TaskSpec]] = {}
+    for task in tasks:
+        groups.setdefault(task.id, []).append(task)
+    kept = {key: mine[:1] for key, mine in groups.items()}
+    for key, mine in groups.items():
+        apart = {frozenset(task.fills): task for task in reversed(mine) if any(satisfies(task, item) for item in wants)}
+        if apart and [*apart.values()] != mine[:1]:
+            kept[key] = [replace(task, id=number(task, parted=True)) for task in apart.values()]
+    return kept
+
+
+def reserve(tasks, required) -> dict[str, int]:
+    """给每项要求各配不同的一行，尽量用排在前面的，返回任务编号 → 第几项要求。配不齐的那几项没有。"""
+    return match([[task.id for task in tasks if satisfies(task, item)] for item in required])
 
 
 def discover(spec: SearchSpec, matrix: CanonicalMatrix) -> tuple[TaskSpec, ...]:
     """开放发现预留的任务：先用专业方声明的做法，按记录的种子排次序，不够时加一次不指定做法的。占用原有机会，不计方向。"""
     found: dict[str, TaskSpec] = {}
     for use in (*sorted(matrix.discovery, key=lambda use: digest([spec.seed, use])), FREE):
-        meaning = {
-            "relation": OPEN, "operator": use.op, "parameters": {name: sorted(values)[0] for name, values in sorted(use.parameters.items())},
-            "scope": use.scope, "constraints": tuple(sorted(item.id for item in spec.fixed)), "keeps": (), "opens": None, "links": use.links}
-        task = TaskSpec(
-            id="T-" + digest([meaning, use.text])[:12], direction=OPEN, opens_priority=None, text=use.text, observe=use.observe,
-            mechanism=use.mechanism, outputs=use.outputs, cost=dict(sorted(use.cost.items())), priority=0, **meaning)
+        task = _task(
+            use, tuple(sorted(item.id for item in spec.fixed)), direction=OPEN, relation=OPEN, keeps=(), opens_priority=None, observe=use.observe, priority=0,
+            parameters={name: sorted(values)[0] for name, values in sorted(use.parameters.items())})
         # 含义相同的是同一项任务，不重复占机会。份数、资源或观察点不同就是自相矛盾，无从判断该按哪一条派发。
         if found.setdefault(task.id, task) != task:
             raise ContractError(f"矩阵为开放发现声明了两条含义相同的做法“{use.text}”，但份数、资源、机制或观察点不同，请合成一条，或用参数、范围写明区别")
@@ -138,9 +216,8 @@ def rebound(task: TaskSpec, held) -> TaskSpec:
     constraints = tuple(sorted({*(item for item in task.constraints if not item.startswith(LOCK)), *held}))
     if constraints == task.constraints:
         return task
-    task = replace(task, constraints=constraints)
-    meaning = {name: getattr(task, name) for name in ("relation", "operator", "parameters", "scope", "constraints", "keeps", "opens", "links")}
-    return replace(task, id="T-" + digest([meaning, task.text] if task.direction == OPEN else meaning)[:12])
+    parted, task = task.id == number(task, parted=True), replace(task, constraints=constraints)
+    return replace(task, id=number(task, parted))
 
 
 def aims(task: TaskSpec, want: Want | Aim) -> bool:
@@ -154,4 +231,4 @@ def satisfies(task: TaskSpec, item) -> bool:
         return aims(task, item)
     if isinstance(item, Resumed):
         return task.id == item.task.id
-    return task.direction == item.direction and item.operator in (None, task.operator)
+    return task.direction == item.direction and item.operator in (None, task.operator) and set(item.states) <= set(task.states)

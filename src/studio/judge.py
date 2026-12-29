@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import cie
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
 from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
@@ -29,14 +30,22 @@ RESULT = (
     "露出来了却分辨不清是否相同，写“待核：”加问题。问题写明是哪个部位、现在画成什么样、应该是什么样，有几处都写上，重出时照它改")
 
 
+# 对照展示规范的结论，写法 → 契约里的值。
+NORMED = {"符合": "met", "不符": "broken", "看不清": "unclear"}
+NORM = (
+    "{view}图符不符合问题里的展示规范，逐条对照看到的背景、地面、画面里的东西和取景。每一条都做到，只写符合。有一条没做到，写“不符：”加是哪里。"
+    "判断不了，写“看不清：”加是哪里。规范写明允许的不算不符")
+
+
 class ModelJudge:
     """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
 
     def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
         self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
         self.candidates = {item.id: item for item in candidates}
-        self.relations = {item.id: item for item in matrix.relations if item.effects}
-        used = {view for item in self.relations.values() for view in item.views}
+        self.relations = {item.id: item for item in cie.usable(matrix).relations if item.effects}
+        self.display = matrix.display
+        used = {view.id for view in matrix.views} if self.display else {view for item in self.relations.values() for view in item.views}
         self.views = {view.id: view.label or view.id for view in matrix.views if view.id in used}
         self.pictures = {
             name: [item for view in self.views for item in pictures if (item.candidate, item.view) == (name, view)]
@@ -118,10 +127,13 @@ class ModelJudge:
         pictures = [known[ref] for ref in question.materials if ref in known]
         seen = {f"seen_{key}": item for key, item in self.relations.items() if set(item.views) <= {p.view for p in pictures}}
         fields = {"goods": "画面里商品的款式、颜色和数得清的部件", **{name: item.observe for name, item in seen.items()}}
+        if self.display:
+            fields["frame"] = f"逐张写画面的环境和取景：{self.display.look}"
 
         def read(answer, q):
             return parse(Viewing, {
-                "goods": answer["goods"], "seen": {name.removeprefix("seen_"): answer[name] for name in seen}, **self._signed(q)})
+                "goods": answer["goods"], "seen": {name.removeprefix("seen_"): answer[name] for name in seen},
+                **({"frame": answer["frame"]} if "frame" in answer else {}), **self._signed(q)})
         return {}, pictures, fields, read
 
     def _observation(self, question: Question):
@@ -139,6 +151,8 @@ class ModelJudge:
         fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
         # 逐件核对放在最后。先核对再问图的问题，模型会接着去挑与任务无关的细节，好图也要重出。次序就是返回字段的次序。
         fields |= self._goods(pictures)
+        if self.display:
+            fields |= {f"display_{item.view}": NORM.format(view=self.views[item.view]) for item in pictures}
 
         def read(answer, q):
             checked, wrong = self._checked(answer, pictures)
@@ -159,10 +173,20 @@ class ModelJudge:
             found = {name: answer[f"new_{name}"] for name in new}
             if NONE in found.values() and set(found.values()) != {NONE}:
                 raise ContractError("新关系的四项须一起写明")
+            shown = [self._shown(item.view, answer[f"display_{item.view}"]) for item in pictures if f"display_{item.view}" in answer]
             return parse(Observation, {
-                "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
+                **({"display": shown} if shown else {}), "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
                 "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
         return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+
+    @staticmethod
+    def _shown(view: str, said: str) -> dict:
+        """一张图对照展示规范的结论。写了不符或看不清却没说是哪里的，回答不用。"""
+        word = next((word for word in NORMED if said.startswith(word)), None)
+        issue = said.removeprefix(word or "").strip(" ：:，,。；;")
+        if not word or bool(issue) == (NORMED[word] == "met"):
+            raise ContractError(f"没有写明 {view} 图符不符合展示规范，或没有说是哪里")
+        return {"view": view, "result": NORMED[word], **({"text": issue} if issue else {})}
 
     def _goods(self, pictures) -> dict[str, str]:
         """每件商品先写露出来的部位各是什么样，再逐个视图写结论。"""
@@ -248,7 +272,9 @@ class ModelJudge:
         asked = self.harness.recorded(self.run_id, "question")
         for key, item in self.harness.recorded(self.run_id, "viewing").items():
             if wanted and set(asked[key]["subject"].split("、")) == wanted:
-                return {"viewing": [f"独立观察·商品：{item['goods']}", *(f"独立观察·{k}：{text}" for k, text in item["seen"].items())]}
+                return {"viewing": [
+                    f"独立观察·商品：{item['goods']}", *(f"独立观察·{k}：{text}" for k, text in item["seen"].items()),
+                    *([f"独立观察·环境和取景：{item['frame']}"] if item.get("frame") else [])]}
         return {}
 
     def _found(self, name: str, alone: bool = False) -> dict[str, list[str]]:

@@ -15,8 +15,12 @@ FIELDS = ("proposal", "key_relations", "conditions")
 # 方案以外的说明另写一栏，只留在原返里供查看，不进候选，也就不进出图和判断。
 NOTE = "note"
 ROLES = {"product": "商品原图，商品以它为准", "reference": "参考图，只按委托写明的用途参考"}
+# 执行端可以把一栏分成几段返回，候选却只收整段的方案。长方案容易分段，所以由 prepare 写出的矩阵都写明这一句。
+WHOLE = "proposal 写成一整段文字，要分点就在文字里换行，不要写成列表。"
 # 重出时要改正的问题单独成段，之后据此复验。
 ISSUE = "issue"
+# 专家专属的展示规范单独成段，构思、预览、重出和对照图都原样带着。
+DISPLAY = "display"
 
 
 def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
@@ -30,6 +34,11 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
         **{f"fact:{item.id}": [f"事实：{item.text}"] for item in spec.facts},
         **{f"fixed:{item.id}": [f"必须保持：{item.text}"] for item in spec.fixed},
     }
+
+
+def norm(matrix: Matrix) -> dict[str, list[str]]:
+    """展示规范全文。没有规范的专家什么都不多带，只要文字、不出图的也不带。"""
+    return {DISPLAY: ["展示规范，选稿图必须逐条遵守，与别处说法不一致的以它为准：", *matrix.display.text]} if matrix.display and matrix.views else {}
 
 
 def views_of(matrix: Matrix, task: TaskSpec) -> list[View]:
@@ -57,7 +66,7 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
     lines.append(where)
     # 不先说明，方案里写的取景会与选稿图对不上。
     lines += [f"选稿时按这个视图出图，方案须在其中成立：{view.text}" for view in views_of(matrix, task)]
-    return {**given(spec), f"task:{task.id}": lines, "returns": [returns()]}
+    return {**given(spec), f"task:{task.id}": lines, **norm(matrix), "returns": [returns(), *([WHOLE] if matrix.material else [])]}
 
 
 def scheme(item: CandidateVersion | dict) -> list[str]:
@@ -75,18 +84,20 @@ def picture(
 
     base 是附在商品图之后的上一张图出自哪一版，只在重出时有。写明照它改，只改列出的问题。
     """
+    over = "上一张图与展示规范不一致的地方，以规范为准，不照它留下。" if matrix.display else ""
     change = "这一张必须改正上面的问题，前后说法不一致的以后面的为准，其余照方案不变。"
     if base:
         older = "" if base == item.id else "它是按改版之前的方案出的，与现在的方案不一致的地方以现在的方案为准。"
         change = (
             f"随附第 {len(spec.images) + 1} 张图就是上一张图，照它改画。上面的问题必须全部改正，前后说法不一致的以后面的为准。{older}"
-            "没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。")
-    spots = [relation.observe for relation in matrix.relations if view.id in relation.views]
+            f"没有提到要改的，人物、姿态、构图、背景、光线和其余商品，都与它完全相同。{over}")
+    spots = [relation.observe for relation in cie.usable(matrix).relations if view.id in relation.views]
     return {
         **given(spec, brief=False), f"candidate:{item.id}": scheme(item),
         f"view:{view.id}": [
             "按上面的方案出 1 张选稿预览图，画面以外的内容不要写进图里。", f"这一张的视图：{view.text}",
             *(f"画面里必须看得清：{spot}" for spot in spots)],
+        **norm(matrix),
         **({ISSUE: [f"上一张图有问题：{issue}", change]} if issue else {}),
         "returns": ["返回一个 JSON 列表，共 1 项，写明 caption（一句话说明画面里实际画出了什么）。"],
     }
@@ -98,7 +109,7 @@ def contrast(spec: SearchSpec, matrix: Matrix, item: CandidateVersion, view: Vie
     returns = wanted.pop("returns")
     return {**wanted, "contrast": [
         f"随附第 {len(spec.images) + 1} 张图：这一版现在的{view.label or view.id}图，照它改画",
-        f"只改这一处，其余与现在的图完全相同：{change}"], "returns": returns}
+        f"只改这一处，其余与现在的图完全相同：{change}", *(["现在的图与展示规范不一致的地方，以规范为准。"] if matrix.display else [])], "returns": returns}
 
 
 def express(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> tuple[Segment, ...]:

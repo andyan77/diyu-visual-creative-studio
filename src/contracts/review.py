@@ -83,7 +83,10 @@ class Preview:
 
 @dataclass(frozen=True)
 class Viewing:
-    """只看图、不看方案时写下的事实。goods 是画面里商品的样子，seen 逐项关系写看到什么。"""
+    """只看图、不看方案时写下的事实。goods 是画面里商品的样子，seen 逐项关系写看到什么。
+
+    有展示规范的，在 frame 写下画面的环境和取景。
+    """
 
     question_id: str
     goods: str
@@ -91,6 +94,7 @@ class Viewing:
     by: str
     stand_in: bool
     model: str | None = added(None)
+    frame: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,15 @@ class Flaw:
 
     view: str
     text: str
+
+
+@dataclass(frozen=True)
+class Shown:
+    """一张图符不符合展示规范：met 符合，broken 不符，unclear 看不清。后两种在 text 写明是哪里，这张图因此不能用。"""
+
+    view: str
+    result: Literal["met", "broken", "unclear"]
+    text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +129,7 @@ class Observation:
     """effects 写明每项关键关系上的作用类。矩阵没有的作用先在 temporary 里立临时类再引用。只重核响应时 effects 留空。
 
     discovery 由主责核过才写：确是新关系，不只是换了名字。
+    display 是逐张对照展示规范的结论，有规范时每张图都要写。
     """
 
     question_id: str
@@ -128,6 +142,7 @@ class Observation:
     flaws: tuple[Flaw, ...] = added(())
     model: str | None = added(None)
     discovery: Discovery | None = added(None)
+    display: tuple[Shown, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -457,6 +472,8 @@ class SearchState:
     promised: tuple[Want, ...] = ()
     unplanned: tuple[str, ...] = ()
     doubts: dict[str, Doubt] = field(default_factory=dict)
+    # 首次规划时就因资料受损做不了的必保任务。只影响约定有没有交齐，不影响这次运行做没做完。
+    lost: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
