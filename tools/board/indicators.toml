@@ -871,9 +871,14 @@ works = [6]
 title = "锁定、重出、接续和找回都走得通"
 expect = "写出的每一步照做都成功，父版不变，找回四类留存零生成"
 clause = "工作 6 恢复与成本，I3.4"
-tests = ["studio.test_onward.*", "studio.test_kept.ShelfTest.*", "studio.test_extend.*", "studio.test_standing.*", "studio.test_redraw.*"]
-code = ["src/studio/shelf.py", "src/studio/carry.py", "src/studio/app.py"]
+tests = ["studio.test_onward.*", "studio.test_kept.ShelfTest.*", "studio.test_extend.*", "studio.test_standing.*", "studio.test_redraw.*", "cie.test_extending.*"]
+code = ["src/studio/shelf.py", "src/studio/carry.py", "src/studio/app.py", "src/studio/review.py", "src/cie/planning.py"]
 down = ["01", "02"]
+[indicator.fault]
+last = "12 锁定：那一项已按锁定记下"
+first = "12 缺口提示：照提示去补，接续只回没有办法，不说是锁定挡着"
+cause = "能补的操作都会改动锁定的那一项，提示没有核锁定"
+basis = "已证实（真实运行里走到，反例先红后绿，真实数据上照提示走通）"
 
 [[indicator]]
 id = "12-3"
