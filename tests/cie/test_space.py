@@ -2,6 +2,7 @@
 
 import copy
 import itertools
+import random
 import time
 import unittest
 from collections import Counter
@@ -9,10 +10,10 @@ from collections import Counter
 from support import direction, matrix, spec, vary
 
 from cie import brief, left, plan, wished
-from cie.matrix import LOOSE, MEANS, OPEN_RULES, REST, normalize
+from cie.matrix import LOOSE, MEANS, OPEN_RULES, REST, normalize, number
 from cie.planning import FIRST
 from cie.questions import Answers
-from cie.tasks import propose
+from cie.tasks import propose, rebound
 from contracts.codec import digest, dump, parse
 from contracts.search import Matrix, RequiredTask, TaskPlan
 
@@ -521,28 +522,99 @@ class WordsTest(unittest.TestCase):
             for task in made.plan.tasks:
                 self.assertIn("- “搭——惯常 的样子”这次不能取，它仍保留要解除的前提“照惯常搭”", brief(given, task))
 
-    def test_two_directions_that_differ_only_in_effect_stop_and_say_how(self):
-        """关系、操作、状态、范围都相同，只是盼着不同的作用：算同一次探索，不多占机会。两项都必保时不悄悄丢，写明哪一项、为什么、怎么改，照着改就都排得上。"""
+    def parted(self, texts=("同一段话", "同一段话")):
+        """两个方向的关系、操作、状态、范围都相同，只有想要的作用不同。"""
         given = rules({"甲": {"主": ["一"]}})
-        given["relations"][0]["effects"] = [{"id": name, "text": name} for name in ("省", "快")]
+        given["relations"][0]["effects"] = [{"id": name, "text": f"{name} 的作用"} for name in ("省", "快", "稳")]
         first = given["search_directions"][0]
-        first["operators"][0]["fills"] = [{"relation": first["relation"], "effect": "省"}]
+        first["operators"][0].update(text=texts[0], fills=[{"relation": "r_甲", "effect": "省"}])
         second = copy.deepcopy(first)
         second["id"] = "乙"
-        second["operators"][0].update(text="另一种说法", fills=[{"relation": first["relation"], "effect": "快"}])
+        second["operators"][0].update(text=texts[1], fills=[{"relation": "r_甲", "effect": "快"}])
         given["search_directions"].append(second)
-        asked = [{"direction": "甲"}, {"direction": "乙"}]
-        (kept,), names = rows(solve(given, 4)), {"甲", "乙"}
-        (merged,) = names - {kept.direction}
-        stopped = solve(given, 4, required=asked)
+        return given
+
+    def test_two_named_for_different_effects_each_get_their_own(self):
+        """用户分别点名、想要的作用又不同：各有一行，正文写明各自去试什么，声明次序不影响。没有都点名的、作用相同的，照旧归成一项。"""
+        given, asked = self.parted(), [{"direction": "甲"}, {"direction": "乙"}]
+        plain, = rows(solve(given, 4))
+        self.assertEqual((plain.direction, plain.id), ("乙", number(plain)), "没有点名，只算一项")
+        self.assertNotIn("去试的作用", str(brief(given, plain)))
+        made = solve(given, 4, required=asked)
+        found = {task.direction: task for task in rows(made)}
+        self.assertEqual((set(found), len(made.plan.tasks), made.plan.excluded), ({"甲", "乙"}, 2, ()))
+        self.assertEqual(len({task.id for task in found.values()}), 2)
+        for name, effect in (("甲", "省"), ("乙", "快")):
+            self.assertIn(f"这一项去试的作用：{effect} 的作用", brief(given, found[name]))
+        turned = copy.deepcopy(given)
+        turned["search_directions"].reverse()
+        self.assertEqual({task.direction: task for task in rows(solve(turned, 4, required=asked[::-1]))}, found)
+        # 只点名一个，也不会因为归并而排不上，仍只算一项。
+        for name in ("甲", "乙"):
+            self.assertEqual([task.direction for task in rows(solve(given, 4, required=[{"direction": name}]))], [name])
+        # 作用相同，只是换个说法：照旧归并，两项都必保就排不全，写明怎么改。
+        same = self.parted(("一种说法", "另一种说法"))
+        same["search_directions"][1]["operators"][0]["fills"] = same["search_directions"][0]["operators"][0]["fills"]
+        self.assertEqual(len(rows(solve(same, 4))), 1)
+        stopped = solve(same, 4, required=asked)
         self.assertIsNone(stopped.plan)
-        self.assertIn(f"必保任务 {merged} 做不了", str(stopped.reasons))
         self.assertIn("若含义确有区别，请用参数或范围写明", str(stopped.reasons))
-        apart = solve(given, 4, required=asked, separate=True)
-        self.assertEqual((apart.status, [task.direction for task in rows(apart)], len(apart.plan.unplanned)), ("OK", [kept.direction], 1), "能分开交的，其余照做，这一项记为缺口")
-        self.assertIn(merged, str(dump(apart.plan)["unplanned"]))
-        second["operators"][0]["scope"] = "只看转场的那一段"
-        self.assertEqual({task.direction for task in rows(solve(given, 4, required=asked))}, names)
+
+    def test_what_could_already_be_planned_keeps_its_numbers(self):
+        """没写操作的必保任务能靠别的操作满足时，本来就排得全，照旧归并，编号不变。"""
+        given = self.parted()
+        given["search_directions"][0]["operators"].append({**copy.deepcopy(given["search_directions"][0]["operators"][0]), "op": "Invert"})
+        both, alone = [{"direction": "甲"}, {"direction": "乙"}], solve(given, 4)
+        made = solve(given, 4, required=both)
+        self.assertEqual({(task.direction, task.operator) for task in rows(made)}, {("甲", "Invert"), ("乙", "Vary")})
+        self.assertEqual((made.plan.tasks, made.plan.excluded), (alone.plan.tasks, alone.plan.excluded))
+        self.assertTrue(all(task.id == number(task) for task in made.plan.tasks))
+        # 写明操作就排不全了，这时才分开。
+        named = solve(given, 4, required=[{"direction": name, "operator": "Vary"} for name in ("甲", "乙")])
+        self.assertLessEqual({("甲", "Vary"), ("乙", "Vary")}, {(task.direction, task.operator) for task in rows(named)})
+
+    def test_a_parted_task_stays_itself_under_a_lock(self):
+        """分开的两项带上锁定仍是两项，解除之后编号换回来。普通任务的算法不变。"""
+        given = self.parted()
+        tasks = rows(solve(given, 4, required=[{"direction": "甲"}, {"direction": "乙"}]))
+        held = [rebound(task, ("lock:r_甲:省",)) for task in tasks]
+        self.assertEqual(len({task.id for task in (*tasks, *held)}), 4)
+        self.assertEqual([rebound(task, ()) for task in held], tasks)
+        plain, = rows(solve(given, 4))
+        self.assertEqual(rebound(rebound(plain, ("lock:r_甲:省",)), ()), plain)
+
+    def test_rules_reach_as_far_as_the_task_does(self):
+        """随机穷举：范围是主关系加联动关系，连同已指定和已定下的。范围里还犯得着的条件恰好送一次，范围外的不送。应送的由逐一试遍专家的取法得出。"""
+        dice, sent, linked = random.Random(7), 0, 0
+        for _ in range(150):
+            spaces = {f"方向{k}": {f"变量{k}{n}": [f"{k}{n}{state}" for state in "ab"] for n in range(2)} for k in range(3)}
+            given = rules(spaces)
+            table = {name: states for space in spaces.values() for name, states in space.items()}
+            for item in given["search_directions"]:
+                use = item["operators"][0]
+                use["varies"] = use["varies"][:1]
+                use["links"] = dice.sample([f"r_{name}" for name in spaces if name != item["id"]], dice.choice((0, 1)))
+            fixed = {name: dice.choice(table[name]) for name in dice.sample(sorted(table), dice.choice((0, 1)))}
+            given["settled"] = [pick(*item) for item in fixed.items()]
+            every = [(one, other) for one, other in itertools.permutations(((name, state) for name in sorted(table) for state in table[name]), 2) if one[0] != other[0]]
+            clashes, needs = dice.sample([pair for pair in every if pair[0] < pair[1]], 4), dice.sample(every, 3)
+            given["conflicts"] = [{"states": [pick(*one), pick(*other)], "reason": f"互斥{n}号"} for n, (one, other) in enumerate(clashes)]
+            given["conditions"] = [{"state": pick(*one), "needs": pick(*other), "reason": f"前置{n}号"} for n, (one, other) in enumerate(needs)]
+            made = solve(given, 4, discovery=0)
+            for task in rows(made) if made.plan else ():
+                held = {**fixed, **{item.dimension: item.state for item in task.states}}
+                scope = {name for key in (task.relation, *task.links) for name in spaces[key.removeprefix("r_")]} | set(held)
+                free = sorted(scope - set(held))
+                tries = [{**held, **dict(zip(free, taken))} for taken in itertools.product(*(table[name] for name in free))]
+                mine = {(item.dimension, item.state) for item in task.states}
+                due = {f"互斥{n}号" for n, pair in enumerate(clashes) if {name for name, _ in pair} <= scope and not mine & set(pair)
+                       and any(all(row[name] == state for name, state in pair) for row in tries)}
+                due |= {f"前置{n}号" for n, (one, other) in enumerate(needs) if {one[0], other[0]} <= scope and one not in mine
+                        and any(row[one[0]] == one[1] and row[other[0]] != other[1] for row in tries)}
+                told = Counter(line.rpartition("，")[2] for line in brief(given, task) if line.startswith("- "))
+                self.assertEqual(told, Counter(due))
+                sent, linked = sent + len(due), linked + bool(due and task.links)
+        self.assertGreater(min(sent, linked), 50, "样本里要真有该送的")
 
     def test_what_is_not_named_is_left_to_the_creator_with_its_material(self):
         """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。没有指定状态的任务一个字不变。"""

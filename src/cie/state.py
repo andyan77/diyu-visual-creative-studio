@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import fields, replace
 
-from cie.matrix import frozen
+from cie.matrix import frozen, reach
 from cie.observing import fits, weakest
 from cie.questions import answered
 from contracts.codec import ContractError, parse
@@ -196,7 +196,7 @@ def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Conv
     groups: dict[tuple[str, str], list] = {}
     for name, item in sorted(state.features.items()):
         task = state.tasks[item.task_id]
-        for relation in {task.relation, *task.links} & set(item.traits):
+        for relation in set(reach(task)) & set(item.traits):
             if responses[name] in TRIED and item.traits[relation].effect not in (UNKNOWN, ABSENT):
                 groups.setdefault((relation, item.traits[relation].effect), []).append(item)
     found = {"confirmed": (), "claimed": ()}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import cie
 from contracts.codec import ContractError, digest
-from contracts.search import Commission, Matrix, SearchSpec
+from contracts.search import Commission, Matrix, OperatorUse, SearchSpec
 from harness.images import inspect
 
 OPPORTUNITIES = 4
@@ -21,12 +21,22 @@ WAIT_S = 4 * 3600
 AMPLE = 10**6
 
 
+def uses(matrix: Matrix, discovery: bool = True) -> list[OperatorUse]:
+    """这次可能派出的全部操作：搜索方向的，和开放发现的。discovery 为假是委托写明不留开放发现。"""
+    return [*(use for item in matrix.search_directions for use in item.operators), *(matrix.discovery if discovery else ())]
+
+
+def ample(matrix: Matrix) -> dict[str, int]:
+    """试排用的资源，每一种都按足量给。"""
+    return dict.fromkeys({"calls", "images", *(name for use in uses(matrix) for name in use.cost)}, AMPLE)
+
+
 def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
     def default(value, fallback):
         return fallback if value is None else value
 
     # 自动定次数的，份数按每行最大份数留够，免得一行要几份时把机会挤掉。
-    each = max((use.outputs for item in matrix.search_directions for use in item.operators), default=1)
+    each = max((use.outputs for use in uses(matrix, commission.discovery != 0)), default=1)
 
     def fixed(opportunities: int, estimate: str | None = None) -> SearchSpec:
         return _spec(commission, matrix, default, opportunities, estimate, default(commission.max_outputs, opportunities * max(each if estimate else 1, 1)))
@@ -58,8 +68,7 @@ def chances(commission: Commission) -> str:
 
 def _left(spec: SearchSpec, matrix: Matrix) -> bool:
     """资源给足时按这些机会试排，还有没有做得成的状态没轮到。缺判断、排不出的，由规划去说明。"""
-    costs = {name for item in matrix.search_directions for use in item.operators for name in use.cost}
-    result = cie.plan(spec, matrix, None, dict.fromkeys({"calls", "images", *costs}, AMPLE))
+    result = cie.plan(spec, matrix, None, ample(matrix))
     return bool(result.plan) and any(item.kind != "infeasible" for item in result.plan.amounts.untried)
 
 

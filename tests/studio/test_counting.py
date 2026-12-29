@@ -40,6 +40,32 @@ class CountingTest(PackingCase):
         self.assertEqual(double["max_outputs"], double["opportunities"] * 2)
         self.assertEqual(len(done["plan"]["rows"]), double["opportunities"])
 
+    def opened(self, outputs, cost=None):
+        """矩阵声明一种开放发现的做法。"""
+        self.matrix["discovery"] = [{"op": "Transfer", "text": "换掉装东西的办法", "scope": "整只包", "observe": "方案里写明的办法", "outputs": outputs, "cost": cost or {}}]
+
+    def test_open_discovery_counts_in_what_the_program_allows(self):
+        """开放发现那一行要两份：系统自己定的份数够它用，四次都排得上。用户写明的份数照守，不够就报缺。写明不留开放发现的，不为它多算。"""
+        base, _ = self.planned(opportunity_limit=4)
+        self.matrix["search_directions"].append({**self.matrix["search_directions"][1], "id": "again", "operators": [{**self.matrix["search_directions"][1]["operators"][0], "scope": "只看侧袋"}]})
+        musts = {"required": [{"direction": item["id"]} for item in self.matrix["search_directions"]], "opportunity_limit": 4, "discovery": 1}
+        self.opened(1)
+        plain, done = self.planned(**musts)
+        self.assertEqual((plain, len(done["plan"]["rows"])), (base, 4), "只要一份的，数目不变")
+        self.opened(2)
+        numbers, done = self.planned(**musts)
+        self.assertEqual((done["status"], numbers["max_outputs"], len(done["plan"]["rows"])), ("OK", 8, 4), done.get("reasons"))
+        self.assertEqual(self.planned(**musts, max_outputs=4)[1]["status"], "GAP")
+        self.assertEqual(self.planned(opportunity_limit=4, discovery=0)[0]["max_outputs"], 4)
+
+    def test_the_trial_gives_open_discovery_what_it_uses(self):
+        """开放发现要专用资源的，试排时也给足，不会因此少算机会。"""
+        self.opened(2, {"studio_day": 1})
+        needy, done = self.planned(opportunity_limit=16, discovery=1, limits={"calls": 60, "studio_day": 1})
+        self.assertEqual([item for item in done["amounts"]["untried"]], [])
+        self.opened(2)
+        self.assertEqual(needy, self.planned(opportunity_limit=16, discovery=1)[0])
+
     def test_what_the_user_limits_is_kept(self):
         free, _ = self.planned(opportunity_limit=12)
         for name, asked, limits in (("份数", {"max_outputs": 5}, None), ("calls", {}, {"calls": 5})):

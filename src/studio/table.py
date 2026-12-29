@@ -19,7 +19,7 @@ from contracts.search import (
     Relation, RequiredTask, Requirement, SharedDefault, State, View, Want,
 )
 from studio import experts
-from studio.intake import AMPLE, freeze
+from studio.intake import ample, freeze
 
 
 
@@ -366,12 +366,11 @@ def _tried(commission: Commission, matrix: Matrix) -> tuple[str | None, tuple, t
     要主责先答的照列，放不放得下这时就看得见，不等答完才说。没有要答的，两份是同一个。
     """
     spec = freeze(commission, matrix)
-    ample = dict.fromkeys({"calls", "images", *(name for item in matrix.search_directions for use in item.operators for name in use.cost)}, AMPLE)
-    first = cie.plan(spec, matrix, None, ample)
+    first = cie.plan(spec, matrix, None, ample(matrix))
     if first.status != "NEEDS":
         return spec.estimate, first.needs, (first, first)
     return spec.estimate, first.needs, tuple(
-        cie.plan(spec, matrix, None, ample, [Judgment(item.id, answer, item.answer_by, "还没有答") for item in first.needs]) for answer in ("unknown", "confirmed"))
+        cie.plan(spec, matrix, None, ample(matrix), [Judgment(item.id, answer, item.answer_by, "还没有答") for item in first.needs]) for answer in ("unknown", "confirmed"))
 
 
 def _crowded(commission: Commission, matrix: Matrix, plan, opened) -> tuple[str | None, tuple[str, ...]]:

@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import replace
 from fractions import Fraction
 
-from cie.matrix import Unsupported, check_effect, frozen, normalize
+from cie.matrix import Unsupported, check_effect, frozen, normalize, number
 from cie.questions import Answers
 from cie.state import owing
 from cie.spread import enough
@@ -282,7 +282,7 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
         free = [task for task in candidates.tasks if not rules.touched(task, locks)]
         for item in fill:
             fit = [task for task in free if aims(task, item)]
-            fresh = [task for task in fit if task.id not in spec.tried]
+            fresh = [task for task in fit if not {task.id, number(task, parted=True)} & {*spec.tried}]
             enough = len(fresh) >= Counter(fill)[item]
             pool |= {task.id: task for task in (fresh if enough else fit)}
     required, kept = (*fill, *resumed), tuple(replace(item.fills, relation=rules.names[item.fills.relation]) for item in resumed if item.fills)

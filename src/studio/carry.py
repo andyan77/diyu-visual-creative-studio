@@ -101,6 +101,7 @@ def _spec(commission: Commission, old: SearchSpec, rules: Matrix, plan, position
     """沿用父运行冻结的规范，只换成这次获准的范围。旧任务当时带着的锁定要求留在 past，只用来读懂它们。"""
     worn = {key for item in (*brought, *resumed) for key in item.task.constraints if key.startswith(LOCK)}
     past = {item.id: item for item in old.past if item.id in worn}
+    # 只补指定的作用，所以只看写了这几类作用的操作。接续不留开放发现，开放发现也不能写 fills，不用算。
     most = max((use.outputs for direction in rules.search_directions for use in direction.operators if set(use.fills) & set(fill)), default=1)
     return replace(
         old, matrix_ref=digest(rules), fixed=commission.fixed, past=tuple(past.values()),

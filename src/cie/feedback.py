@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, replace
 
-from cie.matrix import CanonicalMatrix, frozen
+from cie.matrix import CanonicalMatrix, frozen, reach
 from cie.observing import grounds
 from cie.planning import FIRST, aims, by_row, compare, lacking, need, whole
 from cie.questions import Answers, answered, question
@@ -149,7 +149,7 @@ def _unsettled(state: SearchState, wants) -> tuple[str, ...]:
         doubt = []
         for name, verdict in sorted(state.verdicts.items()):
             trait, task = state.features[name].traits[want.relation], state.tasks[state.features[name].task_id]
-            blurred = trait.effect == UNKNOWN and want.relation in (task.relation, *task.links)
+            blurred = trait.effect == UNKNOWN and want.relation in reach(task)
             unsure = trait.effect == want.effect and (trait.level == "claimed" or verdict.verdict == "pending")
             if verdict.verdict != "rejected" and (blurred or unsure):
                 doubt.append(name)
@@ -193,7 +193,7 @@ def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, r
             kept = {
                 name: item for name, item in sorted(tried.features.items())
                 if key in state.tasks[item.task_id].keeps and _seen(item, want.relation)
-                and want.relation in (state.tasks[item.task_id].relation, *state.tasks[item.task_id].links)}
+                and want.relation in reach(state.tasks[item.task_id])}
             tasks = tuple(sorted({item.task_id for item in kept.values()}))
             if len(tasks) < 2 or firm(spec, default):
                 continue
