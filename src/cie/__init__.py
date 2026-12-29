@@ -11,9 +11,9 @@ isolated 列出隔离了哪些部分、为什么，owing 数约定的各类作�
 
 from importlib import import_module
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 # 一起验过的版本，差一点也不收。
-NEEDS = {"contracts": "1.2.0"}
+NEEDS = {"contracts": "1.3.0"}
 for _name, _version in NEEDS.items():
     if (_found := import_module(_name).VERSION) != _version:
         raise ImportError(f"cie {VERSION} 只和 {_name} {_version} 一起验过，现在装的是 {_found}。请换成同一份交付里的包")
