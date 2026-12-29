@@ -1,5 +1,6 @@
 """across：横着看一批成果，找反复出现的地方，说清两两之间的关系。只给线索，不派发、不改派、不改清单，也不把矩阵透给归纳的一方。"""
 
+import re
 import unittest
 
 from reassign import LENGTH, OLD, ROLES, FeedbackCase
@@ -92,16 +93,34 @@ class FixationTest(FeedbackCase):
         self.assertIn("还没有核", pair["why"])
         need, = [item for item in found["needs"] if item["kind"] == "clash"]
         plain = self.now.deliver("r1", stand_in=True)
-        for pairs, unsure, relation in (({}, [], "complementary"), ({}, [f"{a}、{b}"], "different"), ({f"{a}、{b}": "同一件衬衫不能既塞又放"}, [], "conflict")):
+        for pairs, unsure, relation in (({}, [], "complementary"), ({}, [f"{a}、{b}"], "different"), ({f"{a}、{b}": "只有一件衬衫，两份要同时各穿一件"}, [], "conflict")):
             told = {"question_id": need["question_id"], "pairs": pairs, "unsure": unsure, "by": need["answer_by"], "stand_in": True}
             pair, = self.now.across("r1", {"schema": "reviews/1", "clashes": [told]})["pairs"]
             self.assertEqual(pair["relation"], relation, pair)
             listed = self.now.deliver("r1", stand_in=True)
             said = [line for line in listed["notices"] if "不能同时采用" in line]
             self.assertEqual((len(said), listed["delivery"] == plain["delivery"]), (len(pairs), not pairs), "只有冲突改清单")
-        self.assertIn("同一件衬衫", self.now.query("r1")["clash"][0]["why"])
+        self.assertIn("只有一件衬衫", self.now.query("r1")["clash"][0]["why"])
         wrong = {**told, "pairs": {f"{b}、{a}": "写反了"}}
         self.assertEqual(self.now.across("r1", {"schema": "reviews/1", "clashes": [wrong]})["status"], "INVALID_INPUT")
+
+    def test_a_reason_may_carry_any_punctuation(self):
+        """真实模型在原因里也用分号。按编号认对，不按标点切，后半句不会被当成另一对。"""
+        model, self.effects = self.model(), {**self.effects, LENGTH: ("hem_line", "even")}
+        model.works = self.effects
+
+        def clash(_, text, fields, names):
+            a, b = sorted(set(re.findall(r"候选 (C-\w+)", text)))
+            return {"pairs": f"{b} & {a}=前者要占住门口；后者也要占住门口；两份须同时摆。", "unsure": "无"}
+        model.clash = clash
+        self.now = self.studio(executor=model, ask=None)
+        self.start(self.now)
+        self.now.deliver("r1", judge=True, stand_in=True)
+        done = self.now.across("r1", judge=True)
+        pair, = done["pairs"]
+        self.assertEqual((done["status"], pair["relation"], len(self.asked_of("clash"))), ("OK", "conflict", 1), done)
+        self.assertIn("前者要占住门口；后者也要占住门口；两份须同时摆", pair["why"])
+        self.assertIn("各用各的", self.asked_of("clash")[0][0], "问的是都采用以后还妨不妨碍，不是同一件东西能不能同时是两种样子")
 
     def test_before_there_is_enough_to_compare(self):
         """一份都没有判完时说明还看不出，不问人。"""

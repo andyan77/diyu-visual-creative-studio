@@ -60,8 +60,9 @@ def _clash(spec: SearchSpec, state: SearchState, pool, weighed: Answers) -> Clas
     if len(names) < 2:
         return None
     text = (
-        f"下面 {len(names)} 份方案都合格。哪几对不能同时采用：采用了一份，另一份就不成立，例如要同一件东西处于两种状态，或成立条件互相否定。"
-        "只是作用、做法或风格不同的不算。pairs 写不能同时采用的几对和原因，unsure 写说不清的几对，其余的就是可以同时采用")
+        f"下面 {len(names)} 份方案都合格。假如都采用，按委托的用法各用各的，例如分在不同的时候、场合或位置，哪几对仍然互相妨碍，采用一份就只能放弃另一份。"
+        "例如委托要它们同时出现，却要用同一件东西的两种状态，或一份成立要求另一份不存在。同一件东西在两份里样子不同，却不必同时用的，不算。只是作用、做法或风格不同的也不算。"
+        "pairs 写不能同时采用的几对和原因，unsure 写说不清的几对，其余的就是可以同时采用")
     told = weighed.get(question("clash", "、".join(names), text, spec, {name: [pool[name].proposal, pool[name].conditions] for name in names}))
     if told and not {*told.pairs, *told.unsure} <= {"、".join(pair) for pair in combinations(names, 2)}:
         raise ContractError("不能同时采用的须写成这一批里两份方案的编号，编号小的在前，用顿号隔开")

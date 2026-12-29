@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+
 import cie
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
@@ -295,15 +297,21 @@ class ModelJudge:
             "pairs": f"不能同时采用的，每对写成 编号 & 编号=原因，几对之间用分号隔开，没有就写{NONE}",
             "unsure": f"说不清能不能同时采用的，每对写成 编号 & 编号，用分号隔开，没有就写{NONE}"}
 
-        def pairs(text: str) -> list[tuple[str, str]]:
-            found = [line.partition("=") for line in ([] if text == NONE else text.replace(";", "；").split("；")) if line.strip()]
-            return [("、".join(sorted(name.strip() for name in pair.split("&"))), why.strip()) for pair, _, why in found]
+        one = "|".join(map(re.escape, names))
+
+        def pairs(text: str) -> dict[str, str]:
+            """按编号认出每一对，到下一对为止都是它的原因。不按标点切，原因里也会用分号。"""
+            found = list(re.finditer(rf"({one})\s*&\s*({one})", text))
+            if not found and text != NONE:
+                raise ContractError("没有写明是哪几对")
+            ends = [*(item.start() for item in found[1:]), len(text)]
+            return {"、".join(sorted(item.groups())): text[item.end():end].strip(" =＝：:；;，,\n") for item, end in zip(found, ends)}
 
         def read(answer, q):
-            clashing = dict(pairs(answer["pairs"]))
+            clashing = pairs(answer["pairs"])
             if not all(clashing.values()):
                 raise ContractError("不能同时采用的要写原因")
-            return parse(Clash, {"pairs": clashing, "unsure": [pair for pair, _ in pairs(answer["unsure"])], **self._signed(q)})
+            return parse(Clash, {"pairs": clashing, "unsure": list(pairs(answer["unsure"])), **self._signed(q)})
         return {key: lines for name in names for key, lines in self._scheme(name).items()}, [], fields, read
 
     # 材料
