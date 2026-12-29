@@ -159,7 +159,7 @@ class DistinctTest(DistinctCase):
         self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True))
         ran = self.now.query("r1")
         self.assertEqual((ran["complete"], ran["fulfilled"]), (True, False))
-        self.assertIn("先执行 deliver", ran["lacking"][0]["next"])
+        self.assertIn("先执行 deliver", next(item["next"] for item in ran["lacking"] if item["kind"] == "distinct"))
         self.studio(ask=None)
         half = self.now.deliver("r1")
         while others := [need for need in half["needs"] if need["kind"] not in ("interchange", "ranking")]:

@@ -641,7 +641,7 @@ class Studio:
              "have": list(item.candidates), "short": item.short, **({"shared": True} if item.shared else {})} for item in due]
 
     def _account(self, run_id: str, matrix: Matrix, plan: TaskPlan, found, locks=()) -> dict:
-        """两个独立的判断，各入口只照写：complete 是这次派出去的收齐了没有，由 CIE 算出，含义不变。fulfilled 是用户约定要的交得出来没有。
+        """两个独立的判断，各入口只照写：complete 是这次派出去的收齐了没有，由 CIE 算出，含义不变。fulfilled 是用户约定要的现在都有了没有，不以前者为条件。
 
         due 是委托约定的，promised 是这次接续答应补的。
         """
@@ -659,7 +659,7 @@ class Studio:
             """补这一类之前要先做的。只要有一项办法不碰锁定，就不用。"""
             ways = [self._first(run_id, matrix, locks, task) for task in plan.tasks if cie.satisfies(task, Aim(relation, effect))] if locks else []
             return min(ways, key=len, default=())
-        return {**account, **({"group": group} if group else {}), **({"clash": clash} if clash else {}), **review.fulfilled(commission, matrix, plan, found, account, counted, first)}
+        return {**account, **({"group": group} if group else {}), **({"clash": clash} if clash else {}), **review.fulfilled(commission, matrix, plan, found, account, counted, first, self._saved(run_id)[0].resumed)}
 
     def _clashing(self, run_id: str, verdicts: dict) -> list[dict]:
         """核过不能同时采用的几对。现在这一批核过的以它为准，还没有核的沿用以前各批的。"""
@@ -1763,9 +1763,10 @@ class Studio:
         inputs, seen = self.harness.recorded(run_id, "input"), None
         report = {"status": "OK", "run_id": run_id, **({"rehearsal": True} if self.rehearsal(run_id) else {}), "complete": False, "plan": None}
         if self.harness.recorded(run_id, "plan") or "continuation" in inputs:
-            # 不看图、又没有约定要补什么的，完成与否只看有没有收齐，不必认特征，也不存候选。
+            # 不看图、又没有约定过什么的，完成与否只看有没有收齐，不必认特征，也不存候选。有约定的都要认，否则与清单答得不一样。
             spec, matrix, plan, _ = self._saved(run_id)
-            keep = bool(matrix.views or spec.wanted or "continuation" in inputs)
+            given = inputs.get("commission")
+            keep = bool(matrix.views or spec.wanted or "continuation" in inputs or given and review.agreed(parse(Commission, given)))
             seen = self._look(run_id)[0] if keep else ObserveResult("OK")
             account = self._account(run_id, matrix, plan, self._followed(run_id, seen, keep), seen.locks)
         view = accepted(self.harness.query(run_id))
