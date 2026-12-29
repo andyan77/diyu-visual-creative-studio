@@ -455,10 +455,11 @@ class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。
 
     response 只重核响应，用在以前观察时没有给出任务要求的方案上，回答写成不带作用的 Observation。
+    habit 请没有看过矩阵的一方归纳一批成果的共同点，origin 请主责核其中一处从哪来，clash 请主责核哪几份不能同时采用。
     """
 
     id: str
-    kind: Literal["shared_limit", "viewing", "observation", "response", "appraisal", "interchange", "ranking", "merge", "finding", "reassign"]
+    kind: Literal["shared_limit", "viewing", "observation", "response", "appraisal", "interchange", "ranking", "merge", "finding", "reassign", "habit", "origin", "clash"]
     subject: str
     text: str
     answer_by: str

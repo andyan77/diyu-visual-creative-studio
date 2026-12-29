@@ -33,7 +33,7 @@ FREE = OperatorUse(
 class Candidates:
     """carriers 是有效状态 → 能取到它的各项操作的头一行，combinations 是可行组合数，counted 为假时是上界。
 
-    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。
+    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。unseen 是组合太多、这次没有找到的状态，不等于做不成。
     """
 
     tasks: tuple[TaskSpec, ...]
@@ -44,6 +44,7 @@ class Candidates:
     combinations: int = 0
     counted: bool = True
     pairs: frozenset = frozenset()
+    unseen: frozenset = frozenset()
 
 
 def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
@@ -113,7 +114,7 @@ def propose(
     # 依次是用不了的原因，和做得成的各行：任务、它是第几项操作的第几种取法、头一行能取到的状态。
     lines: list[Excluded | tuple] = []
     carriers: dict[Held, list[TaskSpec]] = {}
-    beyond, combinations, counted, pairs = 0, 0, True, set()
+    beyond, combinations, counted, pairs, unseen = 0, 0, True, set(), set()
     constraints = tuple(sorted(item.id for item in spec.fixed))
     for direction in matrix.directions:
         shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
@@ -129,6 +130,7 @@ def propose(
                 Excluded(direction.id, use.op, reason + (f"。含它的 {number} 种组合不进备选" if made.counted else "")) for reason, number in sorted(made.blocked.items())]
             beyond, combinations, counted = beyond + made.total - len(made.rows), combinations + made.total, counted and made.counted
             pairs |= made.pairs
+            unseen |= made.unseen
             for index, row in enumerate(made.rows):
                 lines.append((_task(
                     use, constraints, direction=direction.id, relation=direction.relation, parameters={name: value for (kind, name), value in row if kind == "p"},
@@ -160,11 +162,11 @@ def propose(
     if not first:
         # 备选超出上限时，先给每项必保任务各留一行，再给每项操作留一行，能解除限制的在前，最后才是同一操作的其他取法。
         kept = reserve([found[key] for key in ordered], (*spec.required, *spec.fill))
-        ordered.sort(key=lambda key: key not in kept)
+        ordered = _varied(sorted(ordered, key=lambda key: key not in kept), lambda key: (key in kept, ranks[key][:-2]), found)
     tasks = sorted((found[key] for key in ordered[: spec.max_candidates]), key=lambda task: (task.direction, task.operator, task.id))
     return Candidates(
         tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks),
-        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
+        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs), frozenset(unseen - set(carriers)))
 
 
 def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
@@ -173,6 +175,21 @@ def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
         id="", operator=use.op, scope=use.scope, constraints=constraints, opens=use.opens, links=use.links, text=use.text, mechanism=use.mechanism,
         outputs=use.outputs, cost=dict(sorted(use.cost.items())), fills=use.fills, start=use.start, **own)
     return replace(task, id=number(task))
+
+
+def _varied(ordered: list[str], level, found: dict[str, TaskSpec]) -> list[str]:
+    """同一级里先各留一种作用机制，再排重复的，上限截掉的就不会是唯一不同的那一种。一级里有没写分类的，比不出异同，照原来的次序。"""
+    seen, result = set(), []
+    for _, group in itertools.groupby(ordered, key=level):
+        group, fresh = list(group), []
+        for key in group:
+            if (kind := found[key].mechanism) and kind not in seen:
+                seen.add(kind)
+                fresh.append(key)
+        if not all(found[key].mechanism for key in group):
+            fresh = []
+        result += [*fresh, *(key for key in group if key not in fresh)]
+    return result
 
 
 def _merged(tasks: list[TaskSpec], wants) -> dict[str, list[TaskSpec]]:

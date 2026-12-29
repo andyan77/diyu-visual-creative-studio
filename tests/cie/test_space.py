@@ -302,8 +302,10 @@ class PremiseTest(unittest.TestCase):
         """没有写 states 的矩阵：摘要、整份计划和每项任务的实发要求，合成一个摘要。"""
         given = self.given()
         found = self.solve(given, 6, answer)
+        # 选行办法后来换过编号，只在组合多到要抽样、或备选装不下时取法不同，这里两样都没有。
+        plan = dump(found) | {"plan": dump(found)["plan"] | {"algorithm": "spread/1+even/1+exhaustive/1+sha256-rank/1"}}
         # 指定了状态的任务后来多了一句“其余由你定”，别的字都没有变。
-        return digest([parse(Matrix, given), dump(found), [tuple(line for line in brief(given, task) if line != REST) for task in found.plan.tasks]])[:16]
+        return digest([parse(Matrix, given), plan, [tuple(line for line in brief(given, task) if line != REST) for task in found.plan.tasks]])[:16]
 
     def test_a_matrix_without_it_reads_exactly_as_before(self):
         """两个摘要是加这个字段之前的代码（8ce5365）算出来的。"""

@@ -10,8 +10,8 @@ from fractions import Fraction
 
 from cie.matrix import Unsupported, check_effect, frozen, normalize, number
 from cie.questions import Answers
-from cie.state import owing
-from cie.spread import enough
+from cie.state import gain, owing
+from cie.spread import UNSEEN, enough
 from cie.tasks import aims, axes, discover, named, propose, rebound, reserve, satisfies
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
@@ -22,7 +22,7 @@ from contracts.search import (
 
 # FIRST 是 1.1.0 及更早封存的计划所用的，按字典序取备选，也没有均衡和搭配这几级。
 FIRST = "exhaustive/1+sha256-rank/1"
-ALGORITHM = "spread/1+even/1+exhaustive/1+sha256-rank/1"
+ALGORITHM = "spread/2+even/1+exhaustive/1+sha256-rank/1"
 MOST_CANDIDATES = 16
 # 没轮到的两两搭配最多逐条列出几条。
 MOST_TOLD = 30
@@ -159,7 +159,12 @@ def _hopeless(spec, rules, candidates) -> dict[RequiredTask, str]:
     for item in spec.required:
         if any(satisfies(task, item) for task in candidates.tasks):
             continue
-        why = rules.rules.broken([(c.dimension, c.state) for c in item.states]) if item.states else None
+        states = [(c.dimension, c.state) for c in item.states]
+        # 没有逐一核过的，只有规则本身就不许，才说做不了。
+        why = rules.rules.broken(states) if states and rules.rules.implied(states) is None else None
+        if not why and set(states) & candidates.unseen:
+            found[item] = f"必保任务 {_place(item)} 这次没有排上：{'、'.join(f'{name}={state}' for name, state in states)}，{UNSEEN}"
+            continue
         told = [row.reason for row in candidates.excluded if row.direction == item.direction and item.operator in (None, row.operator)]
         found[item] = f"必保任务 {_place(item)} 做不了：{why or '；'.join(dict.fromkeys(told)) or '矩阵里没有一项操作符合它点名的内容'}"
     return found
@@ -176,7 +181,9 @@ def _amounts(rules, candidates, chosen, room, left, arranged: int, spec) -> Amou
                 continue
             inside = [task for task in candidates.tasks if Chosen(name, state) in task.states]
             blocked = [[label for label, available, amount in limits if sum(map(amount, chosen)) + amount(task) > available] for task in inside]
-            if (name, state) not in candidates.carriers:
+            if (name, state) in candidates.unseen:
+                seen[name, state] = "unsampled", UNSEEN
+            elif (name, state) not in candidates.carriers:
                 # 变它的每一项操作都不能取它，才照写原因。
                 why = [rules.rules_for(use).broken([(name, state)]) for direction in rules.directions for use in direction.operators if name in use.varies]
                 seen[name, state] = "infeasible", "；".join(dict.fromkeys(why)) if all(why) else "没有能和它同时成立、又可以派发的组合"
@@ -274,10 +281,14 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
     if unknown := next((item for item in locks if item.relation not in rules.names), None):
         raise ContractError(f"锁定引用了不存在的关系 {unknown.relation}")
     fill = tuple(Aim(rules.names[item.relation], item.effect) for item in spec.fill)
-    lacking_now = {(item.relation, item.effect): item.short for item in owing(state)}
-    for (relation, effect), wished in Counter((item.relation, item.effect) for item in fill).items():
-        if wished > (left := lacking_now.get((relation, effect), wished)):
+    # 约定里的按能多交几份核：一份方案不同时抵两份，所以补哪一类都可能有用，不只是现在空着的那一类。
+    asked, agreed = Counter((item.relation, item.effect) for item in fill), {(item.relation, item.effect) for item in state.wanted}
+    counted = [item for item in fill if (item.relation, item.effect) in agreed]
+    for (relation, effect), wished in asked.items():
+        if (relation, effect) in agreed and wished > (left := gain(state, state.wanted, (Aim(relation, effect),) * wished)):
             raise ContractError(f"{relation}={effect} 现在还缺 {left} 个，获准补的有 {wished} 个，请改成实际缺的数量")
+    if len(counted) > (left := gain(state, state.wanted, counted)):
+        raise ContractError(f"约定的作用再补 {left} 份就够了，获准补的有 {len(counted)} 份，请改成实际缺的数量")
     held = tuple(item.id for item in locks)
     resumed = tuple(replace(item, task=rebound(item.task, held)) for item in spec.resumed)
     for item in resumed:

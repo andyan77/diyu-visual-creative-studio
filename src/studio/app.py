@@ -19,8 +19,8 @@ from cie.planning import ALGORITHM
 from contracts.codec import ContractError, canonical, digest, dump, parse
 from contracts.execution import Decision, ExecutionTask, Grant, ImageInput, ReturnContract, SearchSource
 from contracts.review import (
-    ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Confirmation, Continuation, DeliveryPolicy, Finding, Interchange, Locking,
-    Observation, ObserveResult, ProbeResult, Ranking, ReassignResult, Reviews, Viewing,
+    ABSENT, UNKNOWN, Appraisal, CandidateVersion, Choice, Clash, Confirmation, Continuation, DeliveryPolicy, Finding, Habit, Interchange, Locking,
+    Observation, ObserveResult, Origin, ProbeResult, Ranking, ReassignResult, Reviews, Viewing,
 )
 from contracts.search import LOCK, Commission, Judgment, Lock, Matrix, PlanResult, SearchSpec, TaskPlan
 from contracts.versions import loaded
@@ -39,6 +39,7 @@ ANSWERS = {
     "shared_limit": ("judgment", Judgment), "observation": ("observation", Observation),
     "appraisal": ("appraisal", Appraisal), "interchange": ("interchange", Interchange), "ranking": ("ranking", Ranking),
     "viewing": ("viewing", Viewing), "finding": ("finding", Finding), "response": ("observation", Observation),
+    "habit": ("habit", Habit), "origin": ("origin", Origin), "clash": ("clash", Clash),
 }
 KIND_OF = {cls: kind for kind, cls in ANSWERS.values()}
 
@@ -256,6 +257,18 @@ class Studio:
                 *given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings, *given.findings]
             with self.harness.lead(run_id, alone=True):
                 return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in or self.rehearsal(run_id))
+        return self._guard(run_id, work)
+
+    def across(self, run_id: str, reviews=None, judge: bool = False) -> dict:
+        """横着看一批成果：哪里反复出现，合格的几份两两之间是什么关系。不派发、不改派。
+
+        反复只是线索，要核它从哪来、是不是必要、有没有挡住选择。单项和搭配的反复直接从实际作用算，机制集中和共同前提由没有看过矩阵的一方归纳一次。
+        judge 为真时，缺的归纳和核对请执行端的模型作，会消耗调用次数。
+        """
+        def work():
+            given = parse(Reviews, {"schema": "reviews/1"} if reviews is None else reviews)
+            with self.harness.lead(run_id, alone=True):
+                return self._across(run_id, by_question([*given.habits, *given.origins, *given.clashes]), judge)
         return self._guard(run_id, work)
 
     def query(self, run_id: str, request_id: str | None = None, record: str | None = None) -> dict:
@@ -621,7 +634,20 @@ class Studio:
         if commission and (commission.distinct or any(item["count"] > 1 for item in due)):
             counted = self._apart(run_id, matrix, found.state.features, found.state.verdicts)
             apart.recount(due, counted, found.state)
-        return {**account, **review.fulfilled(commission, matrix, plan, found, account, counted)}
+        group = apart.handed(due, counted, found.state) if commission and commission.distinct else None
+        clash = self._clashing(run_id, found.state.verdicts)
+        return {**account, **({"group": group} if group else {}), **({"clash": clash} if clash else {}), **review.fulfilled(commission, matrix, plan, found, account, counted)}
+
+    def _clashing(self, run_id: str, verdicts: dict) -> list[dict]:
+        """核过不能同时采用的几对。现在这一批核过的以它为准，还没有核的沿用以前各批的。"""
+        saved = self.harness.recorded(run_id, "clash")
+        if not saved:
+            return []
+        names, asked = sorted(name for name, item in verdicts.items() if item.verdict == "qualified"), self.harness.recorded(run_id, "question")
+        now, pairs = [item for key, item in saved.items() if asked[key]["subject"] == "、".join(names)], {}
+        for item in now or saved.values():
+            pairs |= item["pairs"]
+        return [{"pair": key.split("、"), "why": why} for key, why in sorted(pairs.items()) if set(key.split("、")) <= set(names)]
 
     def _apart(self, run_id: str, matrix: Matrix, features: dict, verdicts: dict) -> apart.Apart:
         """合格的方案里哪些实质不同。互换判断按现在的特征重新对一遍，过时的不用，与清单按哪一层、看哪几个方向无关。"""
@@ -843,7 +869,8 @@ class Studio:
         candidates = parse(tuple[CandidateVersion, ...], pool["candidates"], "候选")
         places = self._places(run_id, matrix, candidates)
         plain = spec.bound([item.id for item in spec.fixed if not item.id.startswith(LOCK)])
-        model = ModelJudge(self.harness, run_id, plain, matrix, plan.tasks, candidates, places.usable(), self._owed(run_id)) if judge else None
+        checks = {item.id: told for item in candidates if (told := review.unsaid(item, pool["positions"]))}
+        model = ModelJudge(self.harness, run_id, plain, matrix, plan.tasks, candidates, places.usable(), self._owed(run_id), checks) if judge else None
 
         def observe(answers):
             return self._observe(run_id, spec, matrix, plan, candidates, places, answers)
@@ -867,7 +894,7 @@ class Studio:
             return replace(found, used=(*seen.used, *found.used))
 
         saved = dict(places.looks)
-        kinds = {name: cls for name, cls in ANSWERS.values() if cls not in (Judgment, Finding)}
+        kinds = {name: cls for name, cls in ANSWERS.values() if cls not in (Judgment, Finding, Habit, Origin, Clash)}
         result, answers = self._resolve(run_id, {**kinds, mode("merge", stand_in): Confirmation}, compute, supplied, model)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
             return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
@@ -885,7 +912,7 @@ class Studio:
         views, lacking = {}, review.waiting(matrix, gaps, seen.doubts)
         ceas = self._dossiers(spec, matrix, plan, candidates, pictures, seen) if matrix.views else {}
         for item in candidates:
-            views[item.id] = view = review.candidate_view(item, progress, tasks, features, verdicts)
+            views[item.id] = view = review.candidate_view(item, progress, tasks, features, verdicts, checks.get(item.id))
             if cea := ceas.get(item.id):
                 self.harness.record(run_id, "cea", cea_id(cea), cea)
                 view |= {"images": {found["view"]: found["ref"] for found in cea["images"]}, "cea": cea_id(cea)}
@@ -925,6 +952,36 @@ class Studio:
             plan, accepted(self.harness.query(run_id))["positions"], pool, run_id,
             self._apart(run_id, matrix, features, verdicts).exact(), len(content["list"]))
         return {**report, "delivery": key, **content}
+
+    def _across(self, run_id: str, supplied: dict, judge: bool) -> dict:
+        spec, matrix, plan, _ = self._saved(run_id)
+        seen, places, _ = self._look(run_id)
+        candidates, state = parse(tuple[CandidateVersion, ...], accepted(self.harness.candidates(run_id))["candidates"], "候选"), self._followed(run_id, seen).state
+        plain, pictures = spec.bound([item.id for item in spec.fixed if not item.id.startswith(LOCK)]), places.usable()
+        model = ModelJudge(self.harness, run_id, plain, matrix, plan.tasks, candidates, pictures, self._owed(run_id), {}) if judge else None
+        result, _ = self._resolve(run_id, {"habit": Habit, "origin": Origin, "clash": Clash}, lambda answers: cie.recur(
+            spec, matrix, state, candidates, pictures, *(pick(answers, cls) for cls in (Habit, Origin, Clash))), supplied, model)
+        if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
+            return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
+        texts = {task.id: task.text for task in plan.tasks}
+        return {
+            "status": result.status, "run_id": run_id, "repeats": [{
+                **dump(item), "tasks": [texts[key] for key in item.tasks], **({"next": self._elsewhere(run_id, matrix, plan)} if item.ruling == "open" else {})}
+                for item in result.repeats],
+            "mechanisms": [{"text": text, "candidates": list(names)} for text, names in result.mechanisms.items()],
+            "pairs": apart.between(self._apart(run_id, matrix, state.features, state.verdicts), state.features.values(), result.clash),
+            **({"needs": self._needs(result)} if result.needs else {}), **({"reasons": list(result.reasons)} if result.reasons else {})}
+
+    def _elsewhere(self, run_id: str, matrix: Matrix, plan: TaskPlan) -> str:
+        """核清以后怎样去试别的。这次运行不自动加派，写明备选里还有没有放得下的。"""
+        left, sent = self.harness.balance(run_id), {row.task_id for row in (*plan.rows, *plan.carried)}
+
+        def fits(task) -> bool:
+            pictures = len(cie.needed(matrix, task)) * task.outputs
+            return all(left.get(name, 0) >= amount for name, amount in {**task.cost, "calls": task.outputs + pictures, **({"images": pictures} if pictures else {})}.items())
+        spare = [task.text for task in plan.tasks if task.id not in sent and fits(task)]
+        return ("把它列成可以变的一项再去试：下次 prepare 用 --adjust 加一条（change 写 add），或直接写进矩阵的变量。这次运行不自动加派。" + (
+            f"备选里还有 {len(spare)} 项没有派发、按现在的余量放得下：{'；'.join(spare)}。要试就另开运行" if spare else "这次的备选里没有余量放得下的另一项，要试须另开运行"))
 
     def _known_limits(self, executors) -> tuple[str, ...]:
         if isinstance(self.notices, dict):

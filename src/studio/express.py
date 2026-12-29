@@ -61,7 +61,9 @@ def statements(spec: SearchSpec, matrix: Matrix, task: TaskSpec) -> dict[str, li
     """来源 → 必须原样送达的句子。"""
     *lines, where = cie.brief(matrix, task)
     if task.direction == OPEN:
-        lines += [f"已列的关系，新关系须在它们之外：{item.observe}" for item in matrix.relations]
+        # 只列现在还能用的。写明同义的别名说法相同就不再说一遍，说法不同的照列，不按字面猜。
+        known = dict.fromkeys((item.same_as or item.id, item.observe) for item in cie.usable(matrix).relations)
+        lines += [f"已列的关系，新关系须在它们之外：{observe}" for _, observe in known]
         lines.append("没有找到新关系也可以，照常交一份完整方案，在 key_relations 写明它靠的是哪项已列关系")
     lines.append(where)
     # 不先说明，方案里写的取景会与选稿图对不上。

@@ -49,7 +49,7 @@ class Reader(ControlledExecutor):
         if "字段如下" not in text or fault:
             return super()._answer(request, text, fault, pictures)
         kind = next(kind for kind, name in (("viewing", "goods"), ("observation", "response"), ("appraisal", "verdict"),
-                                            ("interchange", "answer"), ("ranking", "order")) if name in fields)
+                                            ("interchange", "answer"), ("ranking", "order"), ("habit", "shared"), ("origin", "source"), ("clash", "unsure")) if name in fields)
         self.seen.append((kind, text, [self.names[ref] for ref in pictures]))
         answer = {**self.goods(fields), **getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])}
         if kind in self.broken:
@@ -76,6 +76,15 @@ class Reader(ControlledExecutor):
 
     def interchange(self, text, fields, names):
         return {"answer": "rejected", "basis": "折法不同"}
+
+    def habit(self, text, fields, names):
+        return {name: "都默认模特站着；都露出两只袖口" if name == "shared" else "靠上下分界的位置" for name in fields}
+
+    def clash(self, text, fields, names):
+        return {"pairs": "无", "unsure": "无"}
+
+    def origin(self, text, fields, names):
+        return {"source": "model", "needed": "no", "limits": "yes" if "分界" in text.split("一处共同：")[1].split("出现在")[0] else "no", "basis": "委托没有提"}
 
     def ranking(self, text, fields, names):
         listed = [line.removeprefix("候选 ") for line in text.splitlines() if line.startswith("候选 C-")]

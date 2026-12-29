@@ -10,7 +10,7 @@ from __future__ import annotations
 import cie
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
-from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
+from contracts.review import ABSENT, UNKNOWN, Appraisal, Clash, Flaw, Habit, Interchange, Observation, Origin, Ranking, Viewing
 from contracts.search import OPEN, Effect, Matrix, Question, SearchSpec
 from harness import Harness, Refused
 from studio.express import given, scheme, segments
@@ -38,13 +38,16 @@ NORM = (
 
 
 class ModelJudge:
-    """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
+    """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。
 
-    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
+    checks 是单看某一版之前要先知道的事，如条件栏空着。
+    """
+
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int], checks: dict[str, str]):
         self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
         self.candidates = {item.id: item for item in candidates}
         self.relations = {item.id: item for item in cie.usable(matrix).relations if item.effects}
-        self.display = matrix.display
+        self.display, self.quotes = matrix.display, tuple(dict.fromkeys(basis.text for item in cie.usable(matrix).dimensions for basis in item.basis))
         used = {view.id for view in matrix.views} if self.display else {view for item in self.relations.values() for view in item.views}
         self.views = {view.id: view.label or view.id for view in matrix.views if view.id in used}
         self.pictures = {
@@ -52,7 +55,7 @@ class ModelJudge:
             for name in self.candidates}
         free = {task.id for task in tasks if task.direction == OPEN}
         self.open = {name for name, item in self.candidates.items() if item.task_id in free}
-        self.features = {}
+        self.features, self.checks = {}, checks
         self.grant = parse(Grant, harness.recorded(run_id, "input")["grant"]).id
 
     def __call__(self, question: Question):
@@ -177,7 +180,7 @@ class ModelJudge:
             return parse(Observation, {
                 **({"display": shown} if shown else {}), "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
                 "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
-        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+        return {**self._alone(question.subject), **self._seen(pictures)}, pictures, fields, read
 
     @staticmethod
     def _shown(view: str, said: str) -> dict:
@@ -227,7 +230,7 @@ class ModelJudge:
 
         def read(answer, q):
             return parse(Observation, {**answer, "effects": {}, **self._signed(q)})
-        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+        return {**self._alone(question.subject), **self._seen(pictures)}, pictures, fields, read
 
     def _appraisal(self, question: Question):
         name = question.subject
@@ -236,7 +239,7 @@ class ModelJudge:
         def read(answer, q):
             develop = None if answer["develop"] == NONE else answer["develop"]
             return parse(Appraisal, {"verdict": answer["verdict"], "basis": answer["basis"], "develop": develop, **self._signed(q)})
-        return {**self._scheme(name), **self._seen(self.pictures[name]), **self._found(name, True)}, self.pictures[name], fields, read
+        return {**self._alone(name), **self._seen(self.pictures[name]), **self._found(name, True)}, self.pictures[name], fields, read
 
     def _interchange(self, question: Question):
         pair = question.materials[-2:]
@@ -261,10 +264,56 @@ class ModelJudge:
             return parse(Ranking, {"order": order, "reasons": reasons, **self._signed(q)})
         return *self._several(names), fields, read
 
+    def _habit(self, question: Question):
+        """只给委托、方案和每份一张图。没有任务、作用和矩阵，免得照着分工去归纳。"""
+        names = question.subject.split("、")
+        fields = {f"work_{n}": f"{name} 最后靠什么起作用，一句话。与别的几份是同一种的，写同一句" for n, name in enumerate(names, 1)}
+        fields["shared"] = f"共同采用、委托却没有提出的做法或前提，一条一句，用分号隔开，没有就写{NONE}"
+
+        def read(answer, q):
+            shared = [] if answer["shared"] == NONE else [line.strip() for line in answer["shared"].replace(";", "；").split("；") if line.strip()]
+            return parse(Habit, {"works": {name: answer[f"work_{n}"] for n, name in enumerate(names, 1)}, "shared": shared, **self._signed(q)})
+        return {key: lines for name in names for key, lines in self._scheme(name).items()}, [self.pictures[name][0] for name in names if self.pictures[name]], fields, read
+
+    def _origin(self, question: Question):
+        """主责核一处共同点的来源。给出现它的几份方案，和这次用到的专业原文。"""
+        names = [name for name in self.candidates if name in question.text]
+        fields = {
+            "source": "commission、fact、professional、template、model 或 unknown", "needed": "yes、no 或 unknown", "limits": "yes、no 或 unknown",
+            "basis": "依据，写明在委托、事实、专业原文或哪份方案里看到"}
+
+        def read(answer, q):
+            return parse(Origin, {**answer, **self._signed(q)})
+        return {
+            **{key: lines for name in names for key, lines in self._scheme(name).items()},
+            "material": [f"专业原文：{text}" for text in self.quotes]}, [self.pictures[name][0] for name in names if self.pictures[name]], fields, read
+
+    def _clash(self, question: Question):
+        """只看方案和成立条件，不带预览图。"""
+        names = question.subject.split("、")
+        fields = {
+            "pairs": f"不能同时采用的，每对写成 编号 & 编号=原因，几对之间用分号隔开，没有就写{NONE}",
+            "unsure": f"说不清能不能同时采用的，每对写成 编号 & 编号，用分号隔开，没有就写{NONE}"}
+
+        def pairs(text: str) -> list[tuple[str, str]]:
+            found = [line.partition("=") for line in ([] if text == NONE else text.replace(";", "；").split("；")) if line.strip()]
+            return [("、".join(sorted(name.strip() for name in pair.split("&"))), why.strip()) for pair, _, why in found]
+
+        def read(answer, q):
+            clashing = dict(pairs(answer["pairs"]))
+            if not all(clashing.values()):
+                raise ContractError("不能同时采用的要写原因")
+            return parse(Clash, {"pairs": clashing, "unsure": [pair for pair, _ in pairs(answer["unsure"])], **self._signed(q)})
+        return {key: lines for name in names for key, lines in self._scheme(name).items()}, [], fields, read
+
     # 材料
 
     def _scheme(self, name: str) -> dict[str, list[str]]:
         return {f"candidate:{name}": [f"候选 {name}", *scheme(self.candidates[name])]}
+
+    def _alone(self, name: str) -> dict[str, list[str]]:
+        """单看这一版：方案全文，加上判断之前要先知道的事。"""
+        return {**self._scheme(name), **({f"check:{name}": [f"先核一处：{self.checks[name]}"]} if name in self.checks else {})}
 
     def _seen(self, pictures) -> dict[str, list[str]]:
         """独立观察者对这几张图写下的事实。"""

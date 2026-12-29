@@ -99,6 +99,10 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")
     command.add_argument("--rehearse", action="store_true", help="按演练中的确认和选定组织，不读也不改正式的。主责的判断两边共用")
     command.add_argument("--judge", action="store_true", help="缺的判断交给执行端的模型作，结果标明未经校准")
+    command = commands.add_parser("across", help="横着看一批成果：哪里反复出现，两份之间是可互换、互补、冲突、有差别还是说不清。不派发，也不改派")
+    command.add_argument("--run", required=True)
+    command.add_argument("--reviews", type=Path, help="独立归纳、来源核对和能否同时采用的核对")
+    command.add_argument("--judge", action="store_true", help="缺的归纳和核对交给执行端的模型作，会消耗调用次数，结果标明未经校准")
     command = commands.add_parser("desk", help="在本机打开选稿网页。只读取和组织已有成果，不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--port", type=int, default=0, help="默认自动选一个空闲端口")
@@ -210,6 +214,8 @@ def work(options: argparse.Namespace) -> dict:
         policy = {name: getattr(options, name) for name in ("level", "top", "total", "seed")}
         reviews = load(options.reviews) if options.reviews else None
         return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse)
+    if options.command == "across":
+        return studio.across(options.run, load(options.reviews) if options.reviews else None, options.judge)
     if options.command == "desk":
         serve(Desk(studio, options.run, stand_in=options.rehearse), options.port)
         return {"status": "OK", "complete": True}

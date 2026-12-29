@@ -13,7 +13,7 @@ from cie.matrix import CanonicalMatrix, frozen, reach
 from cie.observing import grounds
 from cie.planning import FIRST, aims, by_row, compare, lacking, need, whole
 from cie.questions import Answers, answered, question
-from cie.state import TRIED, align, respond, short
+from cie.state import align, fillable, own_work, respond
 from cie.tasks import SOURCES, firm, propose
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
@@ -72,7 +72,7 @@ def reassign(spec, matrix, plan, state, resources, findings=(), confirmations=()
         return result(reasons=("计划里没有可以调整的机会：定向任务不足 3 项，或都必须保留",))
     place, = plan.held
     rest = _without(state, place)
-    wants = [want for want in plan.wanted if short(rest, want)]
+    wants = fillable(rest, plan.wanted)
     if not wants:
         return result(reasons=("需要的作用都已有合格选择",))
     if waiting := _unsettled(rest, wants):
@@ -160,10 +160,7 @@ def _unsettled(state: SearchState, wants) -> tuple[str, ...]:
 
 def _grounds(spec, rules: CanonicalMatrix, plan: TaskPlan, state: SearchState, resources, wants, place, seen, reasons):
     """按 wanted 的次序，逐条给出可以据以改派的依据。每条都已找好替代任务，用户要看的图也都在。"""
-    # 只有核实收到的就是实发内容、有响应、并且是任务原返的，才说明这项任务做出了什么。
-    visible = {name for item in state.progress.values() if item.visible for name in item.candidates if name not in item.revised}
-    tried = replace(state, features={
-        name: item for name, item in state.features.items() if name in visible and item.response in TRIED})
+    tried = own_work(state)
     aligned = align(tried, respond(tried))["confirmed"]
     spare = _planned(plan, place)
 

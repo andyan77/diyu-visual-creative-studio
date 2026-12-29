@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from itertools import combinations
 
@@ -28,6 +29,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
     locks 是用户锁定的局部决定。从锁定的那一版改出或接续出的新版，看清它的视图也成为必要视图，图里看不见锁定的作用或作用变了，就算这张图有问题。
     其中待复核的既不当成有效，也不当成没有：要守住它的方案列在 doubts，不问是否合格，等用户重新锁定或解除。别的方案不受影响。
+    作者标明的成立条件放错了栏的，也列在 doubts，见 _strayed。
     brought 是接续带来的方案 → 它改自哪几项锁定的那一版（锁定编号），那一版没有一起带来也照样守。
     """
     spec = parse(SearchSpec, spec)
@@ -50,6 +52,8 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         kept, doubtful = [lock for lock in bound if not lock.recheck], next((lock for lock in bound if lock.recheck), None)
         if doubtful:
             doubts.append(Doubt(item.id, f"要守住的锁定“{doubtful.text}”待复核：{doubtful.recheck}。请重新锁定或解除"))
+        elif strayed := _strayed(item, pool):
+            doubts.append(Doubt(item.id, strayed))
         # 锁定要看的视图按现在锁定着的算，待复核的也算在要花的里面。派发时带着、后来解除的不再要求。
         needed = tuple(view for view in rules.views if view in {
             *rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in bound if lock.relation in rules.names])})
@@ -71,7 +75,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         if not feature:
             continue
         features.append(feature)
-        if waiting or not settled or doubtful:
+        if waiting or not settled or any(doubt.candidate == item.id for doubt in doubts):
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
@@ -97,6 +101,21 @@ def _under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, C
             return True
         item = pool.get(item.parent)
     return False
+
+
+# 作者在别的栏里另起一行、自己标明是条件的那种写法。
+MARKED = re.compile(r"\s*(?:成立)?条件\s*[:：]\s*(.+?)\s*")
+
+
+def _strayed(item: CandidateVersion, pool: dict[str, CandidateVersion]) -> str | None:
+    """作者自己标明的成立条件写进了别的栏，条件栏里却没有。看着没有少字，CEA、锁定和接续却都丢了它。
+
+    只认写明了“成立条件：”的，不猜别的句子。不替作者搬，由主责改一版，已经改过的不再提。
+    """
+    lines = [found[1] for text in (item.proposal, *item.key_relations) for line in text.splitlines() if (found := MARKED.fullmatch(line))]
+    if not (lost := [line for line in lines if line not in item.conditions]) or any(other.parent == item.id for other in pool.values()):
+        return None
+    return f"成立条件{'、'.join(f'“{line}”' for line in lost)}写在了别的栏，条件栏里没有。CEA、锁定和接续只认条件栏。请主责用 revise 改一版，把它放回 conditions"
 
 
 def _kept(rules: CanonicalMatrix, feature: Feature, lock: Lock) -> Feature:

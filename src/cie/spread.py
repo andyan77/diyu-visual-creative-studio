@@ -19,6 +19,8 @@ MOST_LISTED = 512
 TRIES = 64
 # 抽样时为补一个组合最多回头试几步。
 STEPS = 4000
+# 组合太多、只抽了一部分时，没有碰到的状态这样写。有限的步数里没有找到，说明不了它不成立。
+UNSEEN = "组合太多，没有逐一核，这次没有找到能和它同时成立的组合，不等于做不成"
 
 # 一行组合：（轴，取值），按轴排好。轴是 ("p", 方法参数) 或 ("s", 专业变量)。
 Row = tuple[tuple[tuple[str, str], str], ...]
@@ -29,6 +31,7 @@ class Spread:
     """rows 是挑出的各行，最分散的一批在前。total 是可行组合数，counted 为假时没有逐一核，是上界。
 
     reach 是至少有一个可行组合用得到的状态，pairs 是同样做得成的两两搭配。blocked 是做不成的原因 → 有几种组合，没有逐一核的只写原因。
+    unseen 是没有找到、又说不定做不成的状态，也列在 blocked 里，写明是没有找到。
     """
 
     rows: tuple[Row, ...]
@@ -37,6 +40,7 @@ class Spread:
     reach: frozenset[Held]
     blocked: dict[str, int]
     pairs: frozenset[tuple[Held, Held]] = frozenset()
+    unseen: frozenset[Held] = frozenset()
 
 
 def held(row: Row) -> set[Held]:
@@ -47,7 +51,7 @@ def held(row: Row) -> set[Held]:
 def spread(values: dict, rules: Rules, count: int, keep: int, seed: int, named=()) -> Spread:
     """values 是各轴的取值。先挑 count 行，再补到 keep 行。named 是必保任务点名的状态，每一项都要有自己的一行。"""
     axes = {axis: sorted(set(found)) for axis, found in sorted(values.items())}
-    size, blocked = math.prod(map(len, axes.values())), Counter()
+    size, blocked, unseen = math.prod(map(len, axes.values())), Counter(), set()
     if size <= MOST_LISTED:
         pool = []
         for made in itertools.product(*axes.values()):
@@ -60,10 +64,12 @@ def spread(values: dict, rules: Rules, count: int, keep: int, seed: int, named=(
     else:
         pool, total = _sample(axes, rules, seed, named), size
         for state in sorted({(name, value) for (kind, name), found in axes.items() if kind == "s" for value in found} - {item for row in pool for item in held(row)}):
-            blocked[rules.broken([state]) or f"{state[0]}={state[1]} 没有找到能和其他变量同时成立的组合"] += 1
+            reason = rules.barred([state], {name for kind, name in axes if kind == "s"})
+            unseen |= set() if reason else {state}
+            blocked[reason or f"{state[0]}={state[1]}：{UNSEEN}"] += 1
     reach = frozenset(item for row in pool for item in held(row))
     pairs = frozenset(pair for row in pool for pair in itertools.combinations(sorted(held(row)), 2))
-    return Spread(tuple(_choose(pool, count, keep, seed, named)), total, size <= MOST_LISTED, reach, dict(blocked), pairs)
+    return Spread(tuple(_choose(pool, count, keep, seed, named)), total, size <= MOST_LISTED, reach, dict(blocked), pairs, frozenset(unseen))
 
 
 def enough(values: dict, rules: Rules, seed: int, named, most: int) -> int:
@@ -79,7 +85,7 @@ def enough(values: dict, rules: Rules, seed: int, named, most: int) -> int:
 
 def _sample(axes: dict, rules: Rules, seed: int, named) -> list[Row]:
     """各轴的取值轮流排在最前，凑成的组合违反规则就换别的取值补成可行的。点名的状态和还没有出现的状态单独再补。"""
-    orders: dict = {}
+    orders, complete = {}, _completer(axes, rules)
 
     def wanted(turn: int) -> dict:
         found = {}
@@ -90,46 +96,67 @@ def _sample(axes: dict, rules: Rules, seed: int, named) -> list[Row]:
             order = orders[axis, cycle]
             found[axis] = order[first:] + order[:first]
         return found
-    pool = {row for turn in range(MOST_LISTED) if (row := _complete(wanted(turn), rules, {}))}
+    pool = {row for turn in range(MOST_LISTED) if (row := complete(wanted(turn), {}))}
     for asked in named:
         fixed = {("s", name): value for name, value in asked}
         if set(fixed) <= set(axes):
-            pool |= {row for turn in range(32) if (row := _complete(wanted(turn), rules, fixed))}
+            pool |= {row for turn in range(32) if (row := complete(wanted(turn), fixed))}
     seen = {item for row in pool for item in row}
     for axis, values in axes.items():
         for turn, value in enumerate(values):
-            if (axis, value) not in seen and (row := _complete(wanted(turn), rules, {axis: value})):
+            if (axis, value) not in seen and (row := complete(wanted(turn), {axis: value})):
                 pool.add(row)
                 seen |= set(row)
     return sorted(pool)
 
 
-def _complete(wanted: dict, rules: Rules, fixed: dict) -> Row | None:
-    """按各轴的先后偏好取值，违反规则就回头换。fixed 的轴只取写明的值。步数用尽仍凑不成就返回空。"""
-    bound = {name for states, _ in rules.conflicts for name, _ in states} | {name for state, needs, _ in rules.conditions for name, _ in (state, needs)}
-    # 受约束的轴先定，才不会到最后才发现不行。
-    order = sorted(wanted, key=lambda axis: (axis not in fixed, axis[0] != "s" or axis[1] not in bound, axis))
-    later = [{name for kind, name in order[i + 1:] if kind == "s"} for i in range(len(order))]
-    left = [STEPS]
+def _completer(axes: dict, rules: Rules):
+    """按各轴的先后偏好取值，违反规则就回头换。fixed 的轴只取写明的值。步数用尽仍凑不成就返回空。
 
-    def fits(states: set[Held], waiting: set[str]) -> bool:
-        have = rules.settled | states
-        return not any(conflict <= have for conflict, _ in rules.conflicts) and all(
-            needs in have or needs[0] in waiting for state, needs, _ in rules.conditions if state in have)
+    取了一个状态，它依次要先有的随即一起定下，与已经定下的矛盾就不再往下试。
+    """
+    needs, clashes, varied = {}, {}, {name for kind, name in axes if kind == "s"}
+    for state, needed, _ in rules.conditions:
+        needs.setdefault(state, []).append(needed)
+    for states, _ in rules.conflicts:
+        for state in states:
+            clashes.setdefault(state, []).append(states)
+    bound = {name for states in (*clashes, *needs, *(item for items in needs.values() for item in items)) for name in states[:1]}
 
-    def go(depth: int, row: dict, states: set[Held]):
-        if depth == len(order):
-            return tuple(sorted(row.items()))
-        axis = order[depth]
-        for value in [fixed[axis]] if axis in fixed else wanted[axis]:
-            left[0] -= 1
-            if left[0] < 0:
+    def more(have: dict, added) -> dict | None:
+        """已经定下的再加上 added，连同它们要先有的。做不成就为空。"""
+        have, waiting = dict(have), list(added)
+        while waiting:
+            name, state = item = waiting.pop()
+            if name in have:
+                if have[name] != state:
+                    return None
+                continue
+            have[name] = state
+            if any(all(have.get(key) == value for key, value in states) for states in clashes.get(item, ())):
                 return None
-            more = states | {(axis[1], value)} if axis[0] == "s" else states
-            if fits(more, later[depth]) and (found := go(depth + 1, {**row, axis: value}, more)):
-                return found
-        return None
-    return go(0, {}, set())
+            waiting += needs.get(item, ())
+        return have if have.keys() <= varied | {name for name, _ in rules.settled} else None
+    settled = more({}, rules.settled)
+
+    def complete(wanted: dict, fixed: dict) -> Row | None:
+        # 受约束的轴先定，才不会到最后才发现不行。
+        order, left = sorted(wanted, key=lambda axis: (axis not in fixed, axis[0] != "s" or axis[1] not in bound, axis)), [STEPS]
+
+        def go(depth: int, row: dict, have: dict):
+            if depth == len(order):
+                return tuple(sorted(row.items()))
+            axis = order[depth]
+            for value in [fixed[axis]] if axis in fixed else wanted[axis]:
+                left[0] -= 1
+                if left[0] < 0:
+                    return None
+                then = more(have, [(axis[1], value)]) if axis[0] == "s" else have
+                if then is not None and (found := go(depth + 1, {**row, axis: value}, then)):
+                    return found
+            return None
+        return go(0, {}, settled) if settled is not None else None
+    return complete
 
 
 def match(options: list[list]) -> dict:

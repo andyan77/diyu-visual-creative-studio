@@ -153,29 +153,38 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
     )
 
 
-def short(state: SearchState, want: Want) -> int:
-    """这类作用还差几个合格且确证的方案。"""
-    met = sum(
-        verdict.verdict == "qualified" and (trait := state.features[name].traits[want.relation]).effect == want.effect
-        and trait.level == "confirmed" for name, verdict in state.verdicts.items())
-    return max(want.count - met, 0)
-
-
 def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Due, ...]:
     """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。一个方案只抵一项，按能抵上的最多项数分配，与次序无关。"""
     wanted = state.wanted if wanted is None else wanted
+    slots, given = _given(state, wanted)
+    return tuple(
+        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
+        for want in wanted)
 
-    def fits(name: str, want: Want) -> bool:
-        # 要用的关系已隔离的，没有方案能抵。
-        trait = state.features[name].traits.get(want.relation)
-        return bool(trait) and (trait.effect, trait.level) == (want.effect, "confirmed")
-    names = [name for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"]
+
+def fillable(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Want, ...]:
+    """再补一份只做到这一类的，能多交一份的那几类。已有的方案可以改抵别的，所以不只是现在空着的那一类。真正空着的排在前面。"""
+    wanted = state.wanted if wanted is None else wanted
+    return tuple(sorted((want for want in wanted if gain(state, wanted, (want,))), key=lambda want: not owing(state, (want,))[0].short))
+
+
+def gain(state: SearchState, wanted: tuple[Want, ...], more) -> int:
+    """假设再有 more 这几份，每份只做到写明的那一类，约定的能多交几份。假设的不算已经有。"""
+    return len(_given(state, wanted, more)[1]) - len(_given(state, wanted)[1])
+
+
+def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> tuple[list[Want], dict]:
+    """约定逐份排开，和哪个方案抵哪一份。还缺几份、补哪一类有用，都只从这一处数。"""
+    # 要用的关系已隔离的，没有方案能抵。
+    able = {name: {(key, trait.effect) for key, trait in state.features[name].traits.items() if trait.level == "confirmed"}
+            for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"}
+    able |= {number: {(item.relation, item.effect)} for number, item in enumerate(more)}
     slots = [want for want in wanted for _ in range(want.count)]
-    given: dict[str, int] = {}
+    given: dict = {}
 
-    def place(slot: int, seen: set[str]) -> bool:
-        for name in names:
-            if name not in seen and fits(name, slots[slot]):
+    def place(slot: int, seen: set) -> bool:
+        for name, effects in able.items():
+            if name not in seen and (slots[slot].relation, slots[slot].effect) in effects:
                 seen.add(name)
                 if name not in given or place(given[name], seen):
                     given[name] = slot
@@ -183,9 +192,13 @@ def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[D
         return False
     for slot in range(len(slots)):
         place(slot, set())
-    return tuple(
-        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
-        for want in wanted)
+    return slots, given
+
+
+def own_work(state: SearchState) -> SearchState:
+    """只留下任务自己做出来的成果：核实收到的就是实发内容、有响应、是原返而不是主责改的。只有它们说明任务做出了什么。"""
+    visible = {name for item in state.progress.values() if item.visible for name in item.candidates if name not in item.revised}
+    return replace(state, features={name: item for name, item in state.features.items() if name in visible and item.response in TRIED})
 
 
 def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:

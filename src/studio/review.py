@@ -9,6 +9,7 @@ from contracts.codec import digest, dump, parse
 from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
 from contracts.search import LOCK
 from studio import apart
+from studio.express import NOTE
 
 # Harness 的请求状态 → 搜索看到的进展。
 STATES = {
@@ -170,8 +171,21 @@ def follow(plan, matrix, places, features, verdicts, gaps=(), doubts=()) -> Adva
     return result
 
 
-def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) -> dict:
-    """一个候选的方案、来源、实际作用和评价。"""
+def unsaid(item: CandidateVersion, positions) -> str | None:
+    """条件栏空着的，判断之前先说明：空着只说明这一栏没有列，不等于确认没有条件。
+
+    说明栏另有文字的提一句，原文不转，备注不当成要求。主责改出的那一版是他定的，不再提。
+    """
+    if item.conditions or item.parent:
+        return None
+    notes = [found["item"].get(NOTE) for place in positions for found in place["items"] if (found["request_id"], found["index"]) == (item.request_id, item.index)]
+    noted = any(str(note).strip().rstrip("。") not in ("", "无") for note in notes if note)
+    return ("条件栏是空的，作者没有列出成立条件" + ("，原返的说明栏另有文字，没有进方案" if noted else "")
+            + "。方案要靠没有写明的条件才成立的，在依据里写明是哪一条，并按现有依据判。确实没有别的条件的，照常判")
+
+
+def candidate_view(item: CandidateVersion, places, tasks, features, verdicts, check: str | None = None) -> dict:
+    """一个候选的方案、来源、实际作用和评价。check 是看它之前要知道的事。"""
     feature, verdict = features.get(item.id), verdicts.get(item.id)
     return {
         **{name: value for name, value in dump(item).items() if name != "task_ref"}, "task": tasks[item.task_id].text,
@@ -183,6 +197,7 @@ def candidate_view(item: CandidateVersion, places, tasks, features, verdicts) ->
             **({"discovery": dump(feature.discovery)} if feature.discovery else {}),
         },
         "verdict": verdict and {key: value for key, value in dump(verdict).items() if key not in ("candidate", "premise")},
+        **({"check": [check]} if check else {}),
     }
 
 
@@ -245,7 +260,12 @@ def owed(account: dict) -> list[str]:
     """约定需要、或这次答应补而还交不出的，写进清单的说明。约定里已经写了的不重复。"""
     due = {(item["relation"], item["effect"]): item for item in account.get("due", []) if item["short"]}
     more = [item for item in account.get("promised", []) if item["short"] and (item["relation"], item["effect"]) not in due]
+    group = account.get("group", {"apart": True})
+    doubt = [] if group["apart"] else [
+        f"约定的各类作用由 {'、'.join(group['candidates'])} 来抵。交出的这几份之间是不是实质不同，还没有核实：{'，'.join(' 与 '.join(pair) for pair in group['unclear'])}。"
+        "约定的“至少几个实质不同”数的是全部合格方案，不替这几份作证"]
     return [
+        *doubt, *(f"{' 与 '.join(item['pair'])} 不能同时采用：{item['why']}" for item in account.get("clash", ())),
         *(f"{word}要 {item['count']} 个“{item['text']}”，现在合格{'且实质不同' if 'same' in item else ''}的有 {len(item['have'])} 个，还缺 {item['short']} 个"
           for word, items in (("约定", due.values()), ("这次接续答应", more)) for item in items),
         *(f"约定要{item['what']}，{item['why']}" for item in account.get("lacking", ()) if item.get("kind") == "distinct" or "count" in item and "short" not in item)]
@@ -264,6 +284,12 @@ def reassigned(item: dict) -> str:
 NOTHING_AGREED, UNKNOWN_AGREED = "没有约定", "未知"
 
 
+def _either(state, key: tuple[str, str]) -> str:
+    """补别的哪一类也行：那一类本身不缺，但补了它，已有的方案就能改抵这一项。"""
+    others = [want for want in cie.fillable(state) if (want.relation, want.effect) != key and not cie.owing(state, (want,))[0].short]
+    return f"，或改补{'、'.join(f' --fill {want.relation}={want.effect}' for want in others)}（补了它，已有的方案就能抵这一项）" if others else ""
+
+
 def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None) -> dict:
     """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
 
@@ -279,10 +305,14 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         if ok:
             continue
         name = item.direction + (f" 的 {item.operator}" if item.operator else "") + "".join(f"，{c.dimension}={c.state}" for c in item.states)
-        lost = next((line for line in plan.unplanned if line.startswith(f"必保任务 {item.direction}" + (f" 的 {item.operator}" if item.operator else "") + " 做不了")), None)
+        mine = f"必保任务 {item.direction}" + (f" 的 {item.operator}" if item.operator else "")
+        lost = next((line for line in plan.unplanned if line.startswith((f"{mine} 做不了", f"{mine} 这次没有排上"))), None)
+        # 没有找到不等于做不成，资料没有坏，不叫人去修资料。
+        again = lost and lost.startswith(f"{mine} 这次没有排上")
         lacking.append({
             "kind": "required", "what": f"必保任务 {name}", "short": 1, "why": lost or ("还没有完整方案" if not done else "这次没有它的方案"),
-            "next": "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "执行 resume 接着做" if not done else "另开运行补它"})
+            "next": "把委托的 seed 换一个数，另开运行再找。仍找不到，就把一起变的变量减少几个。再执行 resume 补不回来" if again else
+                    "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "执行 resume 接着做" if not done else "另开运行补它"})
     gone = {item.part.removeprefix("关系 "): item.reason for item in plan.isolated}
     known, seen = {item.id for item in cie.usable(matrix).relations}, set()
     # 机会不够时，约定的作用可能一项任务也没排上，派发之前就要看得到。
@@ -306,7 +336,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
             "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
-            "next": f"用 extend --fill {item['relation']}={item['effect']} 补，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
+            "next": f"用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if state.unplanned:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
     if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, commission.required, done)):

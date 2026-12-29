@@ -2,11 +2,15 @@
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from casting import WANTED, CastingCase
 from visual import VisualCase
 
+from contracts.codec import parse
+from contracts.search import Chosen, Commission, RequiredTask
+from studio import review
 from studio.desk import Desk
 
 
@@ -34,6 +38,18 @@ class AgreedTest(CastingCase):
         planned = self.ok(self.now.run("r1", self.commission, self.matrix, self.grant, paths=self.paths, rehearse=True, dispatch=False))
         told = {item["what"].partition("（scene=")[2].rstrip("）"): "没有排到专做它的任务" in item["why"] for item in planned["lacking"] if item["kind"] == "wanted"}
         self.assertEqual((told, self.got()), ({"home": False, "street": False, "studio": True, "stage": True, "field": True}, 0))
+
+    def test_not_found_is_not_sent_to_mend_the_material(self):
+        """必保的一项没有找到能成立的组合：资料没有坏，下一步是换种子再找。真做不了的才叫人去修资料。"""
+        self.begin()
+        _, matrix, plan, _ = self.now._saved("r1")
+        way = matrix.search_directions[0]
+        asked = replace(parse(Commission, self.commission), required=(RequiredTask(way.id, None, (Chosen("place", "没有这样的状态"),)),), wanted=())
+        for why, step in (("这次没有排上：place=x，没有找到", "seed"), ("做不了：缺一项", "资料修好")):
+            told = review.fulfilled(asked, matrix, replace(plan, unplanned=(f"必保任务 {way.id} {why}",)), self.now._followed("r1"), {"complete": True})
+            self.assertFalse(told["fulfilled"])
+            self.assertIn(why, told["lacking"][0]["why"])
+            self.assertIn(step, told["lacking"][0]["next"])
 
     def test_everything_done_yet_all_of_one_kind(self):
         """计划都执行完，成果却落在同一种用途上：不能报交齐。"""

@@ -116,7 +116,10 @@ op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变
 每个操作都写 start 和 varies。Relax 可以不写 varies。
 parameters 可选，写这个操作从什么角度去找办法，例如 "parameters":{"viewpoint":["具体取值"]}。用得上、说得出对这个任务有什么用才写，不需要就整项不写，不为写全而写。写了几个取值就各排一次，一般只写一个。取值用一句具体的话，会原样交给创作者。它不能代替 varies，也不能放宽事实和必须保持的。名字只能用这八个：
 "viewpoint" 视角，从谁的位置或立场看，不换服务的对象；"domain_distance" 领域距离，到同一领域、相邻领域还是很远的领域去借办法，写明是哪个领域；"abstraction" 抽象层级，在细节、关系还是系统这一层找原理；"mechanism" 目标机制，靠什么原理起作用；"open_value" 开放项取值，在准许的范围里取哪一端，或先固定哪个开放项；"radicality" 变化幅度，保守、显著还是突破；"temporal_shift" 时间尺度，看一瞬间、使用过程还是长期；"system_boundary" 系统边界，只看单件、看整体，还是连使用环境一起看。
+mechanism 可选，和 parameters 里的目标机制是两回事，写在操作这一层，例如 "mechanism":"kinds 里的 id"：它只给程序比较用，两项任务同一类就算换汤不换药，不同类的优先一起派，不会交给创作者。一个操作整个属于哪一类才写，几个取值分属不同类的、没有依据的不写。不写照样能派。
 fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"作用 id"}]，说不准写 []。""",
+    "kinds": """作用机制的分类，供 directions 里的 mechanism 引用。[{"id":"英文短名","text":"这一类靠什么起作用","quote":"资料里说谁和谁同类、谁和谁不同类的原句，逐字照抄"}]。
+只收资料自己说得出同类还是不同类的，没有这样的话就写 []，不自己推断，不拿目标机制的字面当分类，也不写“未知”“其他”来占位。说法不同、其实是同一类的只列一次。""",
     "delivery": """清单按什么分组给人看。[{"id":"英文短名","label":"叫法","level":"L2","relations":["关系 id"]}]。每个搜索方向用的关系都要进某一组。要再细分的写 L3 并写 "parent":"上一级 id"。""",
     "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"open":null,"why":null}]，至少写一种去向：
 fixed 写 true：每份方案都必须守住的条件。
@@ -131,7 +134,7 @@ why：这次不安排的，写明原因。要求之间冲突、做不到的也�
 SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。只列三类疑点：
 possibility：原文列了某种可能，表里没有展开成状态，也没有在 unused 或 why 里说明。
 condition：原文写了成立条件、限制或依赖，表里用到这一条，却没有带上。
-relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。
+relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。kinds 把原文分开的归成一类、把原文同一类的拆成几类，或引的那句说明不了同类不同类，也列在这里。
 只有一个状态但理由说得通的，不算。变量和状态都列在 variables 里、只是没有操作去变它的，是留给创作者定，原文会照样附给创作者，不算漏，也不算条件没有带上。原文以外新加的变量和关系，不算。不评价好坏，不建议凑数，不提表里没有打开、理由也成立的条目。没有疑点就写 []。"""
 
 
@@ -172,6 +175,7 @@ class Adapter:
 
         def read(answer: dict):
             made, wrong = _table(answer)
+            wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside),

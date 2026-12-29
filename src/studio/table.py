@@ -100,6 +100,15 @@ class Unused:
 
 
 @dataclass(frozen=True)
+class Kind:
+    """一类作用机制，供比较几项任务是不是换汤不换药。quote 是资料里说谁和谁同类、谁和谁不同类的原句。"""
+
+    id: str
+    text: str
+    quote: str
+
+
+@dataclass(frozen=True)
 class Table:
     entries: tuple[Use, ...]
     variables: tuple[Opened, ...]
@@ -112,12 +121,13 @@ class Table:
     views: tuple[View, ...] = ()
     defaults: tuple[SharedDefault, ...] = ()
     unused: tuple[Unused, ...] = ()
+    kinds: tuple[Kind, ...] = added(())
 
 
 # 使用表各栏和每一项的类型。
 KINDS = {
     "entries": Use, "variables": Opened, "relations": Relation, "directions": Way, "delivery": DeliveryDirection, "requirements": Fate,
-    "conflicts": Conflict, "conditions": Condition, "views": View, "defaults": SharedDefault, "unused": Unused}
+    "conflicts": Conflict, "conditions": Condition, "views": View, "defaults": SharedDefault, "unused": Unused, "kinds": Kind}
 
 
 @dataclass(frozen=True)
@@ -182,6 +192,16 @@ def adjusted(inventory: Inventory, changes: tuple[Adjustment, ...]) -> list[str]
             wrong.append(f"{item.item} 的调整没有写明内容（text）")
     repeated = [name for name, count in Counter(item.item for item in changes).items() if count > 1]
     return wrong + [f"条目 {name} 调整了不止一次，请合成一条" for name in repeated]
+
+
+def classed(table: Table, texts: tuple[str, ...]) -> list[str]:
+    """作用机制的可比分类有没有依据：每一类都引得出资料原句，操作只引用列出的类。没有依据的类会让换汤不换药的看起来不同。"""
+    known = {item.id for item in table.kinds}
+    return [
+        *_twice((item.id for item in table.kinds), "可比分类"),
+        *(f"可比分类 {item.id} 引的“{item.quote}”不是资料原文，须逐字照抄。资料没有说谁和谁同类的，这一类不写" for item in table.kinds if not item.quote or not any(item.quote in text for text in texts)),
+        *(f"搜索方向 {item.id} 的 {use.op} 写的 mechanism“{use.mechanism}”不在可比分类（kinds）里。没有依据就不写这一项"
+          for item in table.directions for use in item.operators if use.mechanism is not None and use.mechanism not in known)]
 
 
 # ---- 要求 ----

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from itertools import combinations
 
 import cie
+from contracts.review import ABSENT
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,18 @@ class Apart:
                 at, left - 1, rest, (*taken, name), used | {name}) or pick(at, left, rest, taken, used)
         return not needs or pick(0, *needs[0], (), frozenset())
 
+    def together(self, needs: list[tuple[int, list[str]]]) -> list[str] | None:
+        """能不能由同一组方案把各项都凑够，而且这一组两两确实不同，与分到哪一项无关。凑得出就给出这一组。"""
+        slots = [options for count, options in needs for _ in range(count)]
+
+        def pick(at: int, taken: tuple[str, ...]) -> tuple[str, ...] | None:
+            if at == len(slots):
+                return taken
+            return next((found for name in slots[at] if name not in taken and all(self.clear(name, other) for other in taken)
+                         and (found := pick(at + 1, (*taken, name)))), None)
+        found = pick(0, ())
+        return found and sorted(found)
+
     def share(self, needs: list[tuple[int, list[str]]]) -> list[list[str]]:
         """说不清的都算不同，各项最多凑得出哪几份。同一项里可以互换的只算一个，一份方案只抵一项。"""
         given: dict[str, int] = {}
@@ -122,6 +135,55 @@ def recount(due: list[dict], apart: Apart, state) -> None:
     for n in doubtful:
         if not due[n]["short"]:
             due[n]["unclear"] = [list(pair) for pair in apart.unsure if set(pair) <= set(needs[n][1])]
+
+
+def handed(due: list[dict], apart: Apart, state) -> dict | None:
+    """约定的各类作用由哪几份来抵，这几份彼此是不是实质不同。
+
+    约定几个不同的（distinct）数的是全部合格方案，不等于抵约定的这几份也彼此不同，所以另说。
+    有一组两两确实不同的就给出它，没有的给出现在抵着的几份，写明哪几对说不清、哪几对可以互换。
+    """
+    if any(item["short"] for item in due) or sum(item["count"] for item in due) < 2:
+        return None
+    needs = [(item["count"], _able(apart.names, state, item["relation"], item["effect"])) for item in due]
+    if group := apart.together(needs):
+        return {"candidates": group, "apart": True}
+    group = sorted({name for item in due for name in item["have"]})
+    pairs = [list(pair) for pair in combinations(group, 2) if not apart.clear(*pair)]
+    return {"candidates": group, "apart": False, "unclear": pairs}
+
+
+def between(apart: Apart, features, clash) -> list[dict]:
+    """合格的方案两两之间：interchangeable 可互换，complementary 互补，conflict 不能同时采用，different 有差别，unknown 说不清。
+
+    按双向替换算：去掉其中一份，另一份给不了的确证作用写进 gives。各有对方给不了的，又核过可以同时采用，才算互补，只有一方多出的算有差别。
+    clash 是主责核过的哪几对不能同时采用，没有核过为空。
+    """
+    held = {item.candidate: item for item in features if item.candidate in apart.names}
+    gives: dict[tuple, dict[str, list[str]]] = {}
+    for item in cie.compare(list(held.values())).assessments:
+        if (item.result, item.level) == ("different", "confirmed"):
+            for name in item.pair:
+                if (trait := held[name].traits[item.relation]).effect != ABSENT:
+                    gives.setdefault(tuple(sorted(item.pair)), {}).setdefault(name, []).append(trait.text or trait.effect)
+    found = []
+    for a, b in combinations(apart.names, 2):
+        key, mine = f"{a}、{b}", gives.get((a, b), {})
+        mine |= {name: [*mine.get(name, []), "资料里没有的新关系"] for name in (a, b) if held[name].discovery}
+        told = {"pair": [a, b], **({"gives": mine} if mine else {})}
+        if apart.groups[a] == apart.groups[b]:
+            found.append({**told, "relation": "interchangeable", "why": "主责确认用于这份委托时可以互换，合并展示还要用户看图同意"})
+        elif clash and key in clash.pairs:
+            found.append({**told, "relation": "conflict", "why": f"不能同时采用：{clash.pairs[key]}"})
+        elif not apart.clear(a, b):
+            found.append({**told, "relation": "unknown", "why": "是不是实质不同还说不清，两份都保留"})
+        elif len(mine) < 2:
+            found.append({**told, "relation": "different", "why": "只有一方多出作用" if mine else "主责判定不能互换"})
+        elif clash is None or key in clash.unsure:
+            found.append({**told, "relation": "different", "why": "各有对方给不了的作用，能不能同时采用还" + ("没有核" if clash is None else "说不清")})
+        else:
+            found.append({**told, "relation": "complementary", "why": "各有对方给不了的作用，可以同时采用"})
+    return found
 
 
 def unsettled(matrix, state, apart: Apart, due, required, pairs, only=None) -> dict[str, str]:

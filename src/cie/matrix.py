@@ -96,6 +96,23 @@ class Rules:
                 return f"缺前置条件：取 {name}={state} 须先有 {needs[0]}={needs[1]}。{reason}"
         return None
 
+    def implied(self, states) -> frozenset[Held] | None:
+        """取了这些状态，连同已定的和它们依次要先有的，一共要取哪些。自相矛盾、怎么配都不成立的为空。"""
+        have, waiting = {}, [*states, *self.settled]
+        while waiting:
+            name, state = waiting.pop()
+            if have.setdefault(name, state) != state:
+                return None
+            waiting += [needs for held, needs, _ in self.conditions if held == (name, state) and have.get(needs[0]) != needs[1]]
+        whole = frozenset(have.items())
+        return None if any(conflict <= whole for conflict, _ in self.conflicts) else whole
+
+    def barred(self, states, within) -> str | None:
+        """单凭规则就说得定取不得的，说明为什么。within 是会一起变的变量，要先有的不在里面也取不得。说不定的为空。"""
+        whole = self.implied(states)
+        known = {*within, *(name for name, _ in (*states, *self.settled))}
+        return self.broken(states) if whole is None or any(name not in known for name, _ in whole) else None
+
 
 @dataclass
 class Aside:

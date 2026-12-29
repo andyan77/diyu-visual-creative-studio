@@ -243,6 +243,47 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class Habit:
+    """没有看过矩阵的一方对一批成果的归纳。works 是方案 → 最后靠什么起作用，同一种写同一句。
+
+    shared 是这几份都采用、委托却没有提出的做法或前提。
+    """
+
+    question_id: str
+    works: dict[str, str]
+    shared: tuple[str, ...]
+    by: str
+    stand_in: bool
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Origin:
+    """主责对一处共同点的核对：从哪来，去掉它方案还成不成立（needed），有没有挡住用户要的选择（limits）。"""
+
+    question_id: str
+    source: Literal["commission", "fact", "professional", "template", "model", "unknown"]
+    needed: Literal["yes", "no", "unknown"]
+    limits: Literal["yes", "no", "unknown"]
+    by: str
+    stand_in: bool
+    basis: str
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Clash:
+    """主责对一批合格方案的核对：哪几对不能同时采用。pairs 是“甲、乙”→ 原因，unsure 是说不清的几对，没有列出的可以同时采用。"""
+
+    question_id: str
+    pairs: dict[str, str]
+    unsure: tuple[str, ...]
+    by: str
+    stand_in: bool
+    model: str | None = None
+
+
+@dataclass(frozen=True)
 class Reviews:
     schema: Literal["reviews/1"]
     observations: tuple[Observation, ...] = ()
@@ -251,6 +292,9 @@ class Reviews:
     rankings: tuple[Ranking, ...] = ()
     viewings: tuple[Viewing, ...] = added(())
     findings: tuple[Finding, ...] = added(())
+    habits: tuple[Habit, ...] = added(())
+    origins: tuple[Origin, ...] = added(())
+    clashes: tuple[Clash, ...] = added(())
 
 
 # ---- 接续 ----
@@ -329,7 +373,7 @@ class Gap:
 
 @dataclass(frozen=True)
 class Doubt:
-    """方案要守住的锁定待复核。用户重新锁定或解除之前，不判它合格。"""
+    """这一版先不判合格：要守住的锁定待复核，等用户重新锁定或解除；或作者标明的成立条件放错了栏，等主责改一版放回去。"""
 
     candidate: str
     reason: Verbatim
@@ -557,6 +601,35 @@ class AdvanceResult:
     due: tuple[Due, ...] = ()
     promised: tuple[Due, ...] = ()
     complete: bool = False
+
+
+@dataclass(frozen=True)
+class Repeat:
+    """实际成果里反复出现的一处。只是线索，核过来源、是否必要、有没有挡住选择之后才有结论。
+
+    kind：single 同一项关系反复落在同一种作用上，pairing 单项分散、两项的搭配却总是同一种，mechanism 作用不同、靠的却是同一种机制，
+    premise 委托没有提出、成果却共同采用。ruling：necessary 必要的共同点，不算固着，open 可以另试，noted 说不清，只留记录。没有核过为空。
+    """
+
+    kind: Literal["single", "pairing", "mechanism", "premise"]
+    text: Verbatim
+    tasks: tuple[str, ...]
+    candidates: tuple[str, ...]
+    ruling: Literal["necessary", "open", "noted"] | None = None
+    why: Verbatim | None = None
+
+
+@dataclass(frozen=True)
+class RecurResult:
+    """mechanisms 是归纳出的机制 → 靠它的方案，连没有集中的也列。clash 是哪几份不能同时采用，没有核过为空。"""
+
+    status: Status
+    repeats: tuple[Repeat, ...] = ()
+    mechanisms: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    clash: Clash | None = None
+    needs: tuple[Question, ...] = ()
+    used: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
 
 
 # ---- C08：反馈改派 ----
