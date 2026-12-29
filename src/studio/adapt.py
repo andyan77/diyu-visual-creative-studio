@@ -73,7 +73,7 @@ class Spot:
     end: int
 
 
-KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化", "forced": "加了委托和资料都没有要求的限制", "clash": "同一张画面的要求互相矛盾"}
+KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化", "forced": "加了委托和资料都没有要求的限制", "clash": "同一张画面或同一项任务的要求互相矛盾"}
 
 INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐条核对有没有漏用。不取舍，不改写，不评价。
 资料每行前面的“12|”是行号，不是原文。
@@ -113,7 +113,7 @@ effects 写一份成果自己就看得出来的作用，彼此不同，不写任
 states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
 一个方向只改一项关系，varies 只能写这项关系 dimensions 里的变量，会同时改到的另一项关系写进 links。
-varies 只写这个任务非由你定不可的变量：换掉其中任何一个，这个任务就成了另一件事。只是跟着调、怎样配都还是同一件事的不写，留给创作者按委托和专业判断定。几个变量要一起变、互相配合，才形成另一种完整做法的，写进同一个操作；只变一个就足够的，仍只写一个。各个操作该写几个就写几个，不求一样多，也不为凑数增减。要求里点名了状态的、必须同时成立才有意义的几样，照样写全。
+varies 只写这个任务非由你定不可的变量：换掉其中任何一个，这个任务就成了另一件事。只是跟着调、怎样配都还是同一件事的不写，留给创作者按委托和专业判断定。几个变量要一起变、互相配合，才形成另一种完整做法的，写进同一个操作；只变一个就足够的，仍只写一个。程序会从写进 varies 的变量的全部状态里挑一个配给这个任务，所以每个状态和 text、fills 放在一起都要说得通。text 已经说定取哪个状态的，那个变量不写进 varies；要分开试几个状态的，text 不说定是哪一个。各个操作该写几个就写几个，不求一样多，也不为凑数增减。要求里点名了状态的、必须同时成立才有意义的几样，照样写全。
 priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。
 op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的，也不能靠它独自承担 required 和 wanted；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
@@ -146,12 +146,12 @@ open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
 }
 
-SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。另外看有没有反过来多加了限制，画面要求有没有自相矛盾。只列五类疑点：
+SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。另外看有没有反过来多加了限制，画面和任务的要求有没有自相矛盾。只列五类疑点：
 possibility：原文列了某种可能，表里没有展开成状态，也没有在 unused 或 why 里说明。
 condition：原文写了成立条件、限制或依赖，表里用到这一条，却没有带上。
 relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。kinds 把原文分开的归成一类、把原文同一类的拆成几类，或引的那句说明不了同类不同类，也列在这里。
 forced：任务点名的变量和起点，或者问题、范围、叫法、画面要求里暗含的唯一主角、固定成员、先后次序、固定角度，委托和原文都没有要求，却把创作者限在一条路上。要求里的 wanted 把一种具体做法写成必须交的，或委托没有说要分开交、shared 却写了 false，也算。只要成果里有、却又写成 required 专门派人去试，或委托只要几份之间有变化、却把变成哪几类写进 wanted，也算。exclusive 说互相排除、其实一份成果能同时做到的，也算。conflicts 和 conditions 逐条看：同一件东西换一个对象、位置或用途就能同时成立，原文和委托又没有不许的，却写成不能同时或非先有不可，也算。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
-clash：views 里同一张画面的要求互相矛盾，照着拍必有一条做不到，例如既要整个人入画，又要裁掉一段。先后次序和说法怎样写都算。与展示规范矛盾的也算。分别写在两张上的不算，只是要看清某个局部的不算。entry 写最相关的条目，quote 照抄那一条的原句，table 写矛盾的那几句。
+clash：views 里同一张画面的要求互相矛盾，照着拍必有一条做不到，例如既要整个人入画，又要裁掉一段。先后次序和说法怎样写都算。与展示规范矛盾的也算。分别写在两张上的不算，只是要看清某个局部的不算。directions 里也逐个操作看：程序会从 varies 每个变量的全部状态里任取一个配给它，有哪个状态和它的 text 或 fills 说的正相反，也算，例如 text 说的是早上那一段，varies 的变量里却有只在晚上的状态。entry 写最相关的条目，quote 照抄那一条的原句，table 写矛盾的那几句。
 只有一个状态但理由说得通的，不算。变量和状态都列在 variables 里、只是没有操作去变它的，是留给创作者定，原文会照样附给创作者，不算漏，也不算条件没有带上。原文以外新加的变量和关系，不算。不评价好坏，不建议凑数，不提表里没有打开、理由也成立的条目。没有疑点就写 []。"""
 
 
@@ -428,8 +428,8 @@ class Adapter:
             *([checked.pinned] if checked.pinned else checked.late),
             *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *unread]
         if clashing := [item for item in open_ if item["kind"] == "clash"]:
-            # 照着拍必有一条做不到，图出了也用不上，不能留到派发之后。
-            return self._stopped("同一张画面的要求互相矛盾，还没有消解", [f"“{item['table']}”：{item['text']}。{item['open']}" for item in clashing], prepared.requirements)
+            # 照着做必有一条做不到，机会和图用掉了也用不上，不能留到派发之后。
+            return self._stopped(f"{KINDS['clash']}，还没有消解", [f"“{item['table']}”：{item['text']}。{item['open']}" for item in clashing], prepared.requirements)
         rest = table.leftover(self.text, inventory)
         result = {
             "status": "GAP" if checked.short else "NEEDS" if checked.needs else "OK", "complete": not (checked.short or checked.needs),

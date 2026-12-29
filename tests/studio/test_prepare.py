@@ -800,7 +800,7 @@ class SpaceTest(PackingCase):
         Scribe.script |= {"usage": [self.good["usage"], better], "again": [{"left": [{"doubt": "D1", "why": "两句都还在"}]}]}
         done = self.adapt(run_id="a2")
         self.assertEqual((done["status"], done["files"]), ("GAP", {}))
-        self.assertIn("同一张画面的要求互相矛盾，还没有消解", done["reasons"][0])
+        self.assertIn("要求互相矛盾，还没有消解", done["reasons"][0])
         self.assertIn("最下面一层不用出现", done["reasons"][1])
 
 
