@@ -129,6 +129,25 @@ class WholeTest(DisplayCase):
         self.matrix = good
         self.assertEqual(self.start(self.studio())["status"], "OK")
 
+    def test_a_whole_picture_that_is_also_cut_is_stopped_before_anything_goes_out(self):
+        """既要头到脚，又说只拍一段：先写哪句、怎样说都拦下，一笔也不派发。同样的话写在另一张局部图上照常走。"""
+        given, whole = dump(experts.assigned(parse(Matrix, self.plain), EXPERT)), f"全身，{experts.WHOLE}，背景纯白"
+        for cut in ("只拍上身局部，不拍下身和双脚", "画面截到膝盖为止", "脚不入画", "拍成半身像", "腰部以上取景", "下半身出画"):
+            for text in (f"{whole}。{cut}", f"{cut}。{whole}"):
+                self.matrix = {**given, "views": [{**view, "text": text} if view["id"] == "full" else view for view in given["views"]]}
+                done = self.start(self.studio())
+                with self.subTest(text):
+                    self.assertEqual((done["status"], self.texts()), ("INVALID_INPUT", []))
+                    self.assertIn("照着拍必有一条做不到", done["reasons"][0])
+        self.matrix = {**given, "views": [view if view["id"] == "full" else {**view, "text": "只拍上身局部，不拍下身和双脚"} for view in given["views"]]}
+        self.assertEqual(self.start(self.studio())["status"], "OK")
+        self.assertTrue([text for _, text in self.texts() if "只拍上身局部，不拍下身和双脚" in text])
+
+    def test_words_about_the_clothes_are_not_taken_for_a_cut(self):
+        for text in ("不裁掉头和脚", "裤长盖住鞋面，只露鞋尖", "裙子裁到膝下，露出小腿", "头脚都不能出画", "不能只拍上身", "领口特写另拍一张", "画面里要看到腰线的位置", "双脚和鞋都要拍到",
+                     "大衣长到膝盖以下", "画面从头到脚都要清楚", "图中看得到膝盖以下的裙摆"):
+            self.assertEqual(experts.cropped(f"{experts.WHOLE}。{text}"), (), text)
+
     def test_the_judge_is_told_which_picture_must_be_whole(self):
         """局部图作补充照常可用，看图的一方知道只有 full 那张必须头到脚。"""
         studio, asked = self.studio(), []

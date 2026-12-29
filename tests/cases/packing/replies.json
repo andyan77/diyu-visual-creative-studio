@@ -18,6 +18,7 @@
   "你是这份委托的专业主责。逐条判断": [
     {
       "entries": "[{\"id\": \"K1\", \"use\": \"open\"}, {\"id\": \"K2\", \"use\": \"open\"}, {\"id\": \"K3\", \"use\": \"open\"}, {\"id\": \"K4\", \"use\": \"limited\", \"why\": \"只在用到可拆内袋时起作用\"}, {\"id\": \"K5\", \"use\": \"fixed\", \"why\": \"每套都要守住\"}, {\"id\": \"K6\", \"use\": \"fixed\", \"why\": \"作为判断标准\"}, {\"id\": \"water\", \"use\": \"fixed\", \"why\": \"每套都要守住\"}]",
+      "exclusive": "[]",
       "kinds": "[]",
       "unused": "[]",
       "variables": "[{\"id\": \"opening\", \"label\": \"开口\", \"basis\": [\"K1\"], \"found\": null, \"states\": [{\"id\": \"top\", \"text\": \"从顶部打开\"}, {\"id\": \"side\", \"text\": \"从侧面打开\"}, {\"id\": \"front\", \"text\": \"整片前翻打开\"}], \"settled\": null}, {\"id\": \"cells\", \"label\": \"分格\", \"basis\": [\"K2\", \"K4\"], \"found\": null, \"states\": [{\"id\": \"one\", \"text\": \"一整格\"}, {\"id\": \"wet_dry\", \"text\": \"干湿两格\"}, {\"id\": \"pouch\", \"text\": \"一只可拆内袋\"}], \"settled\": null}, {\"id\": \"order\", \"label\": \"先后\", \"basis\": [\"K3\"], \"found\": null, \"states\": [{\"id\": \"outer\", \"text\": \"常用的放最外\"}, {\"id\": \"back\", \"text\": \"重的贴背\"}, {\"id\": \"hours\", \"text\": \"按一天里用到的时间排\"}], \"settled\": null}, {\"id\": \"use\", \"label\": \"场合\", \"basis\": [], \"found\": \"委托同时要两种场合，资料没有写\", \"states\": [{\"id\": \"meeting\", \"text\": \"开会：坐着单手取文件和电脑\"}, {\"id\": \"hike\", \"text\": \"徒步：走动中取水和雨具\"}], \"settled\": null}]",

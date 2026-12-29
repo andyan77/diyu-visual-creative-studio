@@ -418,6 +418,108 @@ class CheckedTest(PackingCase):
         self.assertIn("要求 R2 的约定作用 layout=apart 没有写 shared，只能按要单独占一份方案算", str(done["notices"]))
         self.assertEqual([item.get("shared") for item in done["files"]["commission"]["wanted"]], [True, None, True, False])
 
+    def lumped(self, **changes):
+        """两种场合的要求都只要成果里有。写在同一项关系上，一份只记得下一类；分成两项关系，各看各的。"""
+        def change(found):
+            for item, effect in zip(found["requirements"][:2], ("seated", "moving")):
+                item.update(required=[], wanted=[{"relation": "reach", "effect": effect, "shared": True}])
+            found["directions"][0]["operators"][0]["fills"] = [{"relation": "reach", "effect": effect} for effect in ("seated", "moving")]
+            found.update(changes)
+        return self.changed("usage", change)
+
+    def test_kinds_one_scheme_can_both_reach_are_seen_apart(self):
+        """同一项关系上约定两类又准许兼证：先问一次能不能同时做到。分成两项的照新的走；说明互相排除的不再问；不答的写进提醒，不悄悄放过。"""
+        apart = self.lumped()
+        seen, = [item for item in apart["relations"] if item["id"] == "reach"]
+        apart["relations"] += [{**seen, "id": "moving", "label": "走动时取用", "effects": seen["effects"][1:]}]
+        seen["effects"] = seen["effects"][:1]
+        apart["requirements"][1]["wanted"][0]["relation"] = "moving"
+        apart["directions"][0]["operators"][0]["fills"][1]["relation"] = "moving"
+        apart["delivery"][0]["relations"].append("moving")
+        Scribe.script["usage"] = [self.lumped(), apart]
+        done = self.made()
+        again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+        self.assertIn("关系 reach 上约定了 seated、moving 这 2 类作用。一份方案在一项关系上只记一类", again)
+        self.assertEqual({item["relation"] for item in done["files"]["commission"]["wanted"]}, {"reach", "moving"})
+        self.assertNotIn("只记一类", str(done["notices"]))
+        Scribe.script["usage"], Scribe.asked = [self.lumped(exclusive=[{"relation": "reach", "why": "坐着和走动取法相反"}])], []
+        done = self.made(run_id="a2")
+        self.assertEqual(self.steps().count("usage"), 1)
+        self.assertEqual(done["files"]["usage"]["table"]["exclusive"][0]["why"], "坐着和走动取法相反", "凭什么说互相排除，查得到")
+        Scribe.script["usage"], Scribe.asked = [self.lumped()], []
+        self.assertIn("只记一类", str(self.adapt(run_id="a3")["notices"]))
+
+    def test_more_kinds_than_schemes_can_carry_is_told_at_once(self):
+        """说了互相排除，机会却不够各做一份：全部做完也交不齐，派发之前就说。"""
+        self.commission["opportunities"] = 1
+        Scribe.script["usage"] = [self.lumped(exclusive=[{"relation": "reach", "why": "取法相反"}])]
+        self.assertIn("照这样至少要 2 份，这次计划最多做到 1 份，全部做完也交不齐", str(self.adapt()["notices"]))
+
+    def test_what_changes_between_schemes_is_carried_and_checked(self):
+        """几份之间要变的写进 between，原样进生效委托，不变成某几类必交的作用。写错关系、分不出两类的退回。"""
+        def comparing(*keys, effects=None):
+            def change(found):
+                found["requirements"][2].update(fixed=False, between=list(keys))
+                if effects:
+                    found["relations"][1]["effects"] = found["relations"][1]["effects"][:effects]
+            return self.changed("usage", change)
+        Scribe.script["usage"] = [comparing("nowhere"), comparing("reach", "layout")]
+        done = self.made()
+        again, = [text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text]
+        self.assertIn("between 写了关系 nowhere，relations 里没有", again)
+        commission = done["files"]["commission"]
+        self.assertEqual((commission["prepared"]["requirements"][2]["between"], commission.get("wanted", [])), (["reach", "layout"], []))
+        self.assertEqual(done["requirements"][2]["between"], ["reach", "layout"])
+        ran = self.go(done)
+        self.assertFalse(ran["fulfilled"], "没有判过，不说做到了")
+        Scribe.script["usage"], Scribe.asked = [comparing("layout", effects=1)], []
+        self.assertIn("分不出两类", str(self.adapt(run_id="a2")["reasons"]))
+
+    def rivals(self, *ranks, broken=(), extra=()):
+        """只剩一类约定作用没有人做，有两种合法补法，各自都做得到。ranks 依书写次序给出（名字，优先级）。broken 是做不成的那一种。"""
+        def change(found):
+            found["relations"].append({**found["relations"][1], "id": "weight", "label": "轻重", "observe": "方案里写明的轻重位置", "dimensions": ["order", "cells", "opening"],
+                                       "effects": [{"id": "steady", "text": "背着走不晃"}]})
+            found["delivery"][1]["relations"].append("weight")
+            for name, rank in ranks:
+                found["directions"].append({
+                    "id": name, "label": name, "relation": "weight", "priority": rank, "serves": ["R3"], "explore": None, "operators": [
+                        {"op": "Vary", "start": None, "varies": ["order"], "text": f"用 {name} 的办法稳住", "scope": name, "links": [], "fills": [{"relation": "weight", "effect": "steady"}]}]})
+                if name in broken:
+                    found["directions"][-1]["operators"][0]["varies"] = ["order", "cells", "opening"]
+                    states = {item["id"]: [state["id"] for state in item["states"]] for item in found["variables"]}
+                    found["conflicts"] = [*found.get("conflicts", []), *({"states": [{"dimension": "order", "state": a}, {"dimension": "cells", "state": b}], "reason": "放不下"}
+                                                                         for a in states["order"] for b in states["cells"])]
+            found["requirements"][2].update(fixed=False, wanted=[{"relation": "weight", "effect": "steady", "shared": True}])
+        return self.changed("usage", change)
+
+    def pinned(self, *ranks, **options):
+        self.commission["opportunities"] = 3
+        Scribe.script["usage"] = [self.rivals(*ranks, **options)]
+        self.count = getattr(self, "count", 0) + 1
+        done = self.made(run_id=f"p{self.count}")
+        commission = done["files"]["commission"]
+        held = [item["direction"] for item in commission["prepared"].get("pinned", [])]
+        self.assertTrue(all(item in commission["required"] for item in commission["prepared"].get("pinned", [])))
+        self.go(done, f"q{self.count}", dispatch=False)
+        plan = self.sessions[-1].recorded(f"q{self.count}", "plan")["plan"]
+        self.assertIn(held[0], [item["direction"] for item in plan["tasks"] if item["id"] in {row["task_id"] for row in plan["rows"]}], "真的排上了")
+        return held
+
+    def test_which_way_is_protected_follows_priority_not_the_order_written(self):
+        """两种补法都行，优先级 3 和 9。换书写次序，都保 3 的那一种；换优先级才换；优先的那种做不成，就换另一种。"""
+        self.grant["limits"]["calls"] = 200
+        self.assertEqual(self.pinned(("near", 3), ("far", 9)), ["near"])
+        self.assertEqual(self.pinned(("far", 9), ("near", 3)), ["near"])
+        self.assertEqual(self.pinned(("near", 9), ("far", 3)), ["far"])
+        self.assertEqual(self.pinned(("far", 3), ("near", 9)), ["far"])
+        self.assertEqual(self.pinned(("near", 5), ("far", 5)), self.pinned(("far", 5), ("near", 5)))
+        for separate in (None, True):
+            # 可以分开交的委托，做不成的一项会先放下、照样出计划，不能因此当成补好了。
+            self.commission["separate"] = separate
+            for order in ((("near", 3), ("far", 9)), (("far", 9), ("near", 3))):
+                self.assertEqual(self.pinned(*order, broken=("near",)), ["far"])
+
     def test_what_the_user_wrote_as_separate_is_never_loosened(self):
         """两条要求说的是同一类作用：都准许兼证才算准许。用户自己写明的约定没有准许，照旧要单独一份。"""
         made = table.settle
@@ -657,6 +759,20 @@ class SpaceTest(PackingCase):
         done = self.made()
         self.assertEqual((self.steps().count("space"), done["files"]["usage"]["doubts"]), (2, []))
         self.assertIn("没有采用", str(done["notices"]))
+
+    clash = {"kind": "clash", "entry": "K1", "quote": "", "table": "整套都要看见；最下面一层不用出现", "text": "照着拍必有一条做不到"}
+
+    def test_a_picture_that_cannot_be_taken_never_leaves(self):
+        """同一张画面自相矛盾，换了说法、程序认不出的，由没有参与起草的一方指出。改了就照常走；没有消解的不写文件，派不出去。"""
+        doubt = {**self.clash, "quote": self.good["inventory"]["entries"][0]["name"] if isinstance(self.good["inventory"]["entries"], list) else "双肩包"}
+        better = {**dict.fromkeys(self.good["usage"], "照旧"), "answers": [{"doubt": "D1", "changed": True, "why": "去掉了后一句"}]}
+        Scribe.script |= {"usage": [self.good["usage"], better], "space": [{"doubts": [doubt]}]}
+        self.assertTrue(self.made()["files"]["matrix"])
+        Scribe.script |= {"usage": [self.good["usage"], better], "again": [{"left": [{"doubt": "D1", "why": "两句都还在"}]}]}
+        done = self.adapt(run_id="a2")
+        self.assertEqual((done["status"], done["files"]), ("GAP", {}))
+        self.assertIn("同一张画面的要求互相矛盾，还没有消解", done["reasons"][0])
+        self.assertIn("最下面一层不用出现", done["reasons"][1])
 
 
 class InterruptedTest(PackingCase):

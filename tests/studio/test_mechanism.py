@@ -39,7 +39,7 @@ class MechanismCase(PackingCase):
     def usage(kinds=KINDS, given=RIGHT, goals=True):
         """使用表。given 是方向 → 归到哪一类，goals 为假时不写目标机制。"""
         return {
-            "entries": [{"id": f"F{n}", "use": "open", "why": None} for n in (1, 2, 3)], "unused": [], "kinds": list(kinds),
+            "entries": [{"id": f"F{n}", "use": "open", "why": None} for n in (1, 2, 3)], "unused": [], "exclusive": [], "kinds": list(kinds),
             "variables": [
                 {"id": name, "label": name, "basis": [f"F{n}"], "found": None, "states": [{"id": f"s{i}", "text": text} for i, text in enumerate(states)], "settled": None}
                 for n, (name, states, _) in enumerate(WAYS.values(), 1)],

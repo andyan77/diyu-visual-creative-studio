@@ -7,6 +7,7 @@ from test_feedback import KEPT, ONE, TWO, Board, linked
 
 from cie import state as counting
 from cie.state import owing
+from contracts.review import Feature, SearchState, Trait, Verdict
 from contracts.search import Want
 
 BOTH = [{"relation": "ra", "effect": "e2"}, {"relation": "rb", "effect": "e2"}]
@@ -102,6 +103,30 @@ class OwedTest(unittest.TestCase):
                     self.assertEqual(sum(counts) - sum(item.short for item in owing(state, asked)), listed(state, asked))
                     fresh = {(want.relation, want.effect) for want in counting.fillable(state, asked)}
                     self.assertEqual(fresh, {(want.relation, want.effect) for want in asked if listed(self.plus(state, want), asked) > listed(state, asked)})
+
+    def test_uses_seen_on_their_own_are_shared_and_never_guessed(self):
+        """四份合格方案，另一项依次是 a b c d。甲用途和乙用途各看各的：一份两样都确证，就同时给两样作证。四项约定的 24 种次序，结论都一样，并与逐种列出的相同。"""
+        def made(uses, sure=True):
+            features = {name: Feature(name, name, "full", {
+                "first": Trait("yes", "confirmed") if "甲" in use else Trait("absent", "confirmed"),
+                "second": Trait("yes", "confirmed" if sure else "claimed") if "乙" in use else Trait("absent", "confirmed"),
+                "way": Trait(way, "confirmed")}, "主责", True, "看过") for name, use, way in zip("一二三四", uses, "abcd")}
+            return SearchState({}, {}, {}, features=features, verdicts={name: Verdict(name, "qualified", "主责", True, "看过", "p") for name in features})
+        wants = [Want("first", "yes", shared=True), Want("second", "yes", shared=True), Want("way", "c", shared=True), Want("way", "d", shared=True)]
+        cases = [(("甲", "乙", "甲", "甲"), True, 0, "各有一份"), (("甲", "甲乙", "甲", "甲"), True, 0, "只把第二份换成兼用"), (("甲",) * 4, True, 1, "没有一份做到乙"),
+                 (("甲乙",) * 4, True, 0, "全是兼用"), (("甲", "甲乙", "甲", "甲"), False, 1, "兼用没有图证，只是自称")]
+        for uses, sure, short, why in cases:
+            state = made(uses, sure)
+            for order in itertools.permutations(wants):
+                with self.subTest(why, order=order):
+                    self.assertEqual(sum(item.short for item in owing(state, order)), short)
+        for marks in itertools.product((True, None), repeat=4):
+            mixed = [Want(want.relation, want.effect, shared=mark) for want, mark in zip(wants, marks)]
+            for uses in (case[0] for case in cases):
+                state = made(uses)
+                self.assertEqual(4 - sum(item.short for item in owing(state, mixed)), listed(state, mixed), (uses, marks))
+        twice = [Want("first", "yes", 2, True), *wants[1:]]
+        self.assertEqual([sum(item.short for item in owing(made(uses), twice)) for uses in (("甲乙", "", "", ""), ("甲乙", "甲", "", ""))], [1, 0], "同一类要两份的，还是两份")
 
     @staticmethod
     def plus(state, want: Want):

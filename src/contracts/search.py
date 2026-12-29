@@ -78,6 +78,7 @@ class Requirement:
     quote 是委托里的原话。alone 表示两次互不相见的列举里只有一次列出它。
     required 管哪些任务必须派出去，派发前核。wanted 管成果里哪类作用至少要几个合格的，成果判过之后核。
     distinct 是这句原话里写明的数目：至少要几个明显不同的方案。原话没有写数目的不填。
+    between 是几份之间要一起变的几项关系，单看一份看不出来：要有同一对合格方案，在这几项上都确证不同。成果判过之后核。
     """
 
     id: str
@@ -90,6 +91,7 @@ class Requirement:
     open: str | None = None
     why: str | None = None
     distinct: int | None = added(None)
+    between: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -106,12 +108,14 @@ class Prepared:
     """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。
 
     separate 是委托里说各项能不能分开交的那句原话，委托没有说就为空。
+    pinned 是程序为了不让约定作用被挤掉而写成必保的几项。它们只保证排得上，不是用户点名要的做法，那一类作用由别的方案交出来了也算数。
     """
 
     commission_ref: str
     requirements: tuple[Requirement, ...]
     confirmed: Confirmed | None = None
     separate: str | None = None
+    pinned: tuple[RequiredTask, ...] = added(())
 
 
 @dataclass(frozen=True)

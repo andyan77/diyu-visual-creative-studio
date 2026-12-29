@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import cie
 from contracts.codec import digest, dump, parse
-from contracts.review import AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
+from contracts.review import ABSENT, UNKNOWN, AdvanceResult, CandidateVersion, DeliveryList, Event, Preview, Progress, SearchStart
 from contracts.search import LOCK
 from studio import apart
 from studio.express import NOTE
@@ -294,7 +294,8 @@ def _either(state, key: tuple[str, str], first) -> str:
 def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None, first=lambda *key: ()) -> dict:
     """用户约定要的，现在交得出来没有。与这次运行做没做完（complete）分开回答。
 
-    约定有三种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案。都没有就是没有约定，不写成已交齐。
+    约定有四种：必保任务，要有完整方案；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案；几份之间要一起变的，要有同一对合格方案都变了。
+    都没有就是没有约定，不写成已交齐。程序自己写成必保的几项（pinned）只保证排得上，不算约定。
     委托里提了、这次没有安排的要求，不论别的交齐没有，都算还缺。
     found 是现在的搜索状态。counted 是实质不同的怎样数，只在约定了数目时才有。first 给出补某一类之前先要解除的锁定。
     lacking 逐条写明缺什么、为什么、怎样补。
@@ -302,8 +303,9 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
     if commission is None:
         return {"fulfilled": UNKNOWN_AGREED, "lacking": [{"what": "没有留下当时的委托，说不清约定了什么"}]}
     state, done, lacking = found.state, account["complete"], []
+    musts = tuple(item for item in commission.required if not commission.prepared or item not in commission.prepared.pinned)
     whole = {place.task_id for place in state.progress.values()} - {place.task_id for place in state.progress.values() if place.state != "returned"}
-    for item, ok in zip(commission.required, cie.met(matrix, commission.required, [task for name, task in state.tasks.items() if name in whole])):
+    for item, ok in zip(musts, cie.met(matrix, musts, [task for name, task in state.tasks.items() if name in whole])):
         if ok:
             continue
         name = item.direction + (f" 的 {item.operator}" if item.operator else "") + "".join(f"，{c.dimension}={c.state}" for c in item.states)
@@ -327,43 +329,120 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         usable = item["relation"] in known
         if not item["short"]:
             lacking.append({"kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"],
-                            **apart.unsettled(matrix, state, counted, found.due, commission.required, item["unclear"], key)})
+                            **apart.unsettled(matrix, state, counted, found.due, musts, item["unclear"], key)})
             continue
         if usable and "same" in item:
             lacking.append({
                 "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
                 "why": f"现在合格且实质不同的有 {len(item['have'])} 个：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
-                "next": apart.refill(matrix, state, counted, found.due, commission.required, item["short"], key)})
+                "next": apart.refill(matrix, state, counted, found.due, musts, item["short"], key)})
             continue
         steps = first(*key)
         lacking.append({
             "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
-            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
+            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}{_unasked(state, item)}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
             "next": f"{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if state.unplanned:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(state.unplanned)}", "why": "还没有排进计划", "next": "执行 resume"})
-    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, commission.required, done)):
+    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, musts, done)):
         lacking.append(gap)
-    left = unplaced(commission)
-    if not (left or commission.required or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
+    left, (compared, unlike) = unplaced(commission), between(commission, matrix, state, done, first)
+    lacking += unlike
+    if not (left or musts or compared or unlike or commission.distinct or account.get("due") or account.get("promised") or state.unplanned or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     if not done and not lacking:
         lacking.append({"kind": "run", "what": "这次运行还没有做完", "next": "照各位置的 next 接着做"})
     lacking += left
-    return {"fulfilled": not lacking, **({"lacking": lacking} if lacking else {})}
+    return {"fulfilled": not lacking, **({"compared": compared} if compared else {}), **({"lacking": lacking} if lacking else {})}
+
+
+def _unasked(state, item: dict) -> str:
+    """准许兼证的一类，矩阵却把几类放在同一项关系上：一份只记得下一类，记成别的那几份有没有也做到，没有核过，不说它们没有做到。"""
+    others = sorted(name for name, verdict in state.verdicts.items() if verdict.verdict == "qualified" and (
+        trait := state.features[name].traits.get(item["relation"])) and trait.effect not in (item["effect"], ABSENT, UNKNOWN)) if item.get("shared") else []
+    return f"。{'、'.join(others)} 在这项关系上记的是别的作用，一份只记一类，有没有也做到这一类没有核过" if others else ""
+
+
+def between(commission, matrix, state, done: bool, first=lambda *key: ()) -> tuple[list[dict], list[dict]]:
+    """委托要几份之间一起变的，有没有同一对合格方案真的都变了。返回（做到的，和是哪一对；还没有的，和差在哪里）。
+
+    只看成果里确证的作用，不看任务名和计划的目标。几条要求共用一项关系的说的是同一件事，须由同一对同时做到，不拿两对各做到一半的拼。
+    一方看不清、没有图证或不涉及这项关系的没法比，写明待核，不当成变了，也不当成没有变。
+    """
+    names, groups = {item.id: item.same_as or item.id for item in matrix.relations}, []
+    for item in commission.prepared.requirements if commission.prepared else ():
+        if item.between:
+            quotes, keys = [item.quote], {names.get(key, key) for key in item.between}
+            for other in [other for other in groups if other[1] & keys]:
+                groups.remove(other)
+                quotes, keys = [*other[0], *quotes], keys | other[1]
+            groups.append((quotes, keys))
+    if not groups:
+        return [], []
+    good = {name: state.features[name] for name, item in sorted(state.verdicts.items()) if item.verdict == "qualified" and name in state.features}
+    usable, compared, lacking = {item.id: item for item in cie.usable(matrix).relations}, [], []
+    for quotes, keys in groups:
+        told = {"kind": "between", "what": f"几份之间要变的“{'”“'.join(dict.fromkeys(quotes))}”"}
+        if gone := sorted(keys - set(usable)):
+            lacking.append({**told, "why": f"要看的关系 {'、'.join(gone)} 这次用不了，没法比", "next": "先修好资料，换一个运行 ID 重新来"})
+            continue
+        found = []
+        for item in cie.compare(list(good.values())).assessments:
+            if item.relation in keys:
+                traits = [good[name].traits[item.relation] for name in item.pair]
+                fair = item.level == "confirmed" and item.result in ("same", "different") and all(trait.effect != ABSENT for trait in traits)
+                found.append((item.pair, item.relation, item.result if fair else "unknown", item.reason))
+        pairs = {pair: {relation: (result, reason) for mine, relation, result, reason in found if mine == pair} for pair, *_ in found}
+        label = {key: usable[key].label or key for key in keys}
+
+        def count(pair, *results) -> int:
+            return sum(result in results for result, _ in pairs[pair].values())
+        if right := next((pair for pair in pairs if count(pair, "different") == len(keys)), None):
+            compared.append({"what": told["what"], "pair": list(right), "changed": {label[key]: pairs[right][key][1] for key in sorted(keys)}})
+            continue
+        # 没有确证不变的那几对里，先看差得最少的。都有确证没变的，就是没有做到。
+        open_ = [pair for pair in pairs if not count(pair, "same")]
+        if near := max(open_ or pairs, key=lambda pair: count(pair, "different"), default=None):
+            changed = [label[key] for key in sorted(keys) if pairs[near][key][0] == "different"]
+            rest = {key: reason for key, (result, reason) in sorted(pairs[near].items()) if result == ("unknown" if open_ else "same")}
+            why = f"{near[0]} 与 {near[1]} {'之间 ' + '、'.join(changed) + ' 变了，' if changed else '之间，'}{'、'.join(label[key] for key in rest)}" + (
+                " 还没有双方都看清、都有图证，待核" if open_ else f" 没有变（{'；'.join(dict.fromkeys(rest.values()))}）")
+        else:
+            why = "现在合格的方案不到两份，还没得比"
+        aims = [] if open_ else _other(matrix, good, near, sorted(rest) if near else sorted(keys))
+        steps = first(*aims[0]) if aims else ()
+        if not done:
+            step = "先照各位置的 next 把这次运行做完，再看"
+        elif near and open_:
+            step = "执行 deliver，照 actions 核这几份的作用。核不清的，用 redo 重出看不清的那张"
+        elif aims:
+            step = f"{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {aims[0][0]}={aims[0][1]} 补一份，补回来再与现有的一起核。占一次机会，不保证一次就成"
+        else:
+            step = "矩阵里没有操作能把它变成别的，补一个这样的操作，换一个运行 ID 重新来"
+        lacking.append({**told, "why": why, "next": step})
+    return compared, lacking
+
+
+def _other(matrix, good: dict, near, keys: list[str]) -> list[tuple[str, str]]:
+    """没有变的那几项，哪些操作能做出与现有两份都不同的一类。"""
+    has = {key: {good[name].traits[key].effect for name in near or ()} for key in keys}
+    rules = {item.id: item.same_as or item.id for item in matrix.relations}
+    ways = sorted((bool(use.opens), way.priority, rules.get(aim.relation, aim.relation), aim.effect)
+                  for way in cie.usable(matrix).search_directions for use in way.operators for aim in use.fills)
+    return [(key, effect) for _, _, key, effect in ways if key in has and effect not in has[key]]
 
 
 def unstarted(commission) -> dict:
     """还没有计划时，约定交齐没有。"""
     left = unplaced(commission)
-    if not (left or commission.required or commission.wanted or commission.distinct):
+    if not (left or commission.required or commission.wanted or commission.distinct or (commission.prepared and any(item.between for item in commission.prepared.requirements))):
         return {"fulfilled": NOTHING_AGREED}
     return {"fulfilled": False, "lacking": [{"kind": "run", "what": "还没有计划，什么都还没有派出", "next": "照返回的原因和问题处理，再执行 run 或 resume"}, *left]}
 
 
 def untold(item) -> str:
     """一条要求没有安排的地方。另有去向的，写明只是一部分。"""
-    return f"{'有一部分' if item.fixed or item.required or item.wanted or item.open else ''}这次没有安排：{item.why}"
+    return f"{'有一部分' if item.fixed or item.required or item.wanted or item.between or item.open else ''}这次没有安排：{item.why}"
 
 
 def unplaced(commission) -> list[dict]:

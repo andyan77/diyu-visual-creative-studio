@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from contracts.codec import ContractError
@@ -22,6 +23,19 @@ class Norm:
 
 # 必有的那张图要写明这一句。规范只管头到脚完整，不管从哪个角度拍。背景要求在规范正文里，不靠它认。
 WHOLE = "头顶到鞋底完整入画"
+# 同一张图又说只取一段、裁掉或不拍哪里，照着拍必有一条做不到。只认说取景的话：衣服裁到哪里、裤脚盖住哪里是穿法，不算。
+# 换了说法、这里认不出的，由 prepare 里没有参与起草的一方另看一遍。
+PART = "(?:头|脸|面部|上身|上半身|下身|下半身|躯干|胸|腰|臀|大腿|小腿|腿|膝|脚|足|鞋)"
+SHOT = "(?:镜头|取景|构图|景别|入画|拍)"
+CUTS = tuple(re.compile(text) for text in (
+    f"(?:只|仅|单)(?:要|需|用)?(?:拍|取|截|画|呈现|展示|出现)[^，。；]{{0,6}}{PART}",
+    "(?:半身|七分身|大头|胸像|特写|近景)(?:像|照|图|取景|构图|景别|镜头)?",
+    f"(?:不|无需|不必|不用)(?:要)?(?:拍|画|出现|包括|包含|呈现|展示)[^，。；]{{0,6}}{PART}",
+    f"{PART}[^，。；]{{0,6}}(?:不入画|不用入画|不必入画|出画|在画外|不进画面|不在画面|不拍|不出现|不要拍)",
+    f"(?:画面|照片|图|{SHOT})[^，。；]{{0,8}}(?:裁|截|切)[^，。；]{{0,3}}{PART}|{PART}[^，。；]{{0,6}}(?:裁掉|裁去|裁切|截掉|截去|切掉)",
+    f"(?:画面|镜头|取景|构图)[^，。；看露见]{{0,4}}(?:止于|止在|停在|到){PART}",
+    f"{SHOT}[^，。；]{{0,6}}{PART}(?:部|盖)?(?:以上|以下)|{PART}(?:部|盖)?(?:以上|以下)[^，。；]{{0,4}}{SHOT}"))
+KEEPS = re.compile("全身|头顶到|头到脚|从头|(?:不|别|勿|未|没有|避免|禁止|不得|不能|不可|不要|不许)[^，。；]{0,4}(?:裁|截|切|出画|半身|特写|近景|只|仅)|另(?:外)?(?:一张|拍|加|附|配)|都(?:不能|不得)")
 NORMS = {
     "搭配专家": Norm(
         (
@@ -56,6 +70,11 @@ def assigned(matrix: Matrix, expert: str) -> Matrix:
     return given
 
 
+def cropped(text: str) -> tuple[str, ...]:
+    """整个人都要入画的那张图里，又说只取一段或裁掉哪里的几句。与先写哪一句无关。"""
+    return tuple(clause for clause in re.split(r"[，,。；;！!\n]", text) if any(cut.search(clause) for cut in CUTS) and not KEEPS.search(clause))
+
+
 def check(matrix: Matrix) -> None:
     """新运行派发前核：写明了专家的，规范须与配置逐字相同，必有的那张图须是配置里的那张。手写矩阵没有写明专家的，这里认不出来。"""
     norm = NORMS.get(matrix.expert)
@@ -67,3 +86,6 @@ def check(matrix: Matrix) -> None:
         raise ContractError(
             f"矩阵写明是{matrix.expert}，每份方案必须有一张{norm.view.label}图，局部图不能代替。请把 display.full 写成 {norm.view.id}，"
             f"并在 views 里声明编号为 {norm.view.id} 的视图，text 写明“{WHOLE}”，再写本案的要求。只拍局部的另写一张")
+    if norm and (split := [clause for item in matrix.views if item.id == norm.view.id for clause in cropped(item.text)]):
+        raise ContractError(
+            f"{norm.view.id} 这张既要“{WHOLE}”，又写了“{'”“'.join(split)}”，照着拍必有一条做不到。要整个人入画的去掉后面这几句；要看清局部的，另写一张视图。说的不是取景的，请换个不会误会的说法")

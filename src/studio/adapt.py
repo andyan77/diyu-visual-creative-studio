@@ -41,7 +41,7 @@ class Waiting(Exception):
 class Doubt:
     """没有参与起草的一方提出的疑点：原文有的可能没展开也没说明，漏了成立条件，或关系被简化。两边的原句都附上。"""
 
-    kind: Literal["possibility", "condition", "relation", "forced"]
+    kind: Literal["possibility", "condition", "relation", "forced", "clash"]
     entry: str
     quote: str
     table: str
@@ -73,7 +73,7 @@ class Spot:
     end: int
 
 
-KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化", "forced": "加了委托和资料都没有要求的限制"}
+KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化", "forced": "加了委托和资料都没有要求的限制", "clash": "同一张画面的要求互相矛盾"}
 
 INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐条核对有没有漏用。不取舍，不改写，不评价。
 资料每行前面的“12|”是行号，不是原文。
@@ -102,10 +102,11 @@ states 有几个真正不同的就写几个，至少两个，不为凑数，也�
     "conflicts": """不能同时成立的状态。[{"states":[{"dimension":"变量 id","state":"状态 id"},{"dimension":"变量 id","state":"状态 id"}],"reason":"为什么"}]，没有就写 []""",
     "conditions": """取了一个状态就必须先有另一个的，照原文的成立条件写全。[{"state":{"dimension":"变量 id","state":"状态 id"},"needs":{"dimension":"变量 id","state":"状态 id"},"reason":"为什么"}]，没有就写 []。
 操作的 varies 里写了 state 那个变量的，needs 那个变量也要写进同一个 varies，或者已经写在 settled 里，否则这个状态做不成。""",
-    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。同一张的要求彼此不能矛盾。
+    "views": """委托要出图的，写每份方案要看哪几张。[{"id":"英文短名","label":"叫法","text":"这张画面里必须看清什么"}]。一张看得清的不分成两张。同一张的要求彼此不能矛盾，写了整个人入画，就不能又写只取一段或裁掉哪里。只拍局部的另写一张。
 写进关系 views 的，每份方案都一定会画，各占一张图的额度，没有“看不清时再补”这种写法。全身图放大就看得清的，只写全身图。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
-effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立的，写在同一项关系里，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
+一项关系只看一种结果。effects 是这种结果的几个类别，互相排除：一份成果在一项关系上只记一类，同时做到了几类也只算一类。同一份成果能同时做到的，是几种结果，分成几项关系，各写各的 effects 和 observe。同一个变量可以写进几项关系的 dimensions。
+effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用，并按要比的那个结果分类，不按靠什么做到来分。例如要比位置变没变，就按落在哪里分，不按用什么标出来分。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立才有某种结果的，都写进看这种结果的那项关系，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
     "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"],"states":[{"dimension":"变量 id","state":"状态 id"}]}]，没有就写 []。
 states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
@@ -125,23 +126,29 @@ fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"
     "kinds": """作用机制的分类，供 directions 里的 mechanism 引用。[{"id":"英文短名","text":"这一类靠什么起作用","quote":"资料里说谁和谁同类、谁和谁不同类的原句，逐字照抄"}]。
 只收资料自己说得出同类还是不同类的，没有这样的话就写 []，不自己推断，不拿目标机制的字面当分类，也不写“未知”“其他”来占位。说法不同、其实是同一类的只列一次。""",
     "delivery": """清单按什么分组给人看。[{"id":"英文短名","label":"叫法","level":"L2","relations":["关系 id"]}]。每个搜索方向用的关系都要进某一组。要再细分的写 L3 并写 "parent":"上一级 id"。""",
-    "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"open":null,"why":null}]，至少写一种去向：
+    "exclusive": """wanted 里有两类以上落在同一项关系上的，写明一份方案为什么只能落在其中一类。[{"relation":"关系 id","why":"为什么做到了一类就做不到另一类"}]，没有就写 []。
+做得到的不写在这里，照 relations 的说明分成几项关系。""",
+    "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"between":[],"open":null,"why":null}]，至少写一种去向：
 fixed 写 true：每份方案都必须守住的条件。
 required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
+  只要成果里有、没有说要专门派人去试的，只写 wanted。程序会保证有任务去做它，别的做法做到了也算数。
   每份方案都该守住的写 fixed，不写 required。只是和某个方向有关的，写进那个方向的 serves，也不写 required。
-wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1,"shared":true}]。必须试的写 required，必须交得出的写 wanted，两样都要就都写。委托要从几份之间看出变化的，把要对照的几类各写一项。
+wanted：成果里必须交得出的一类作用，[{"relation":"关系 id","effect":"作用 id","count":1,"shared":true}]。必须试的写 required，必须交得出的写 wanted，委托两样都说了才都写。
   作用只写到委托要的程度。委托只要看得出变化、没有指定怎样做到的，不把其中一种做法写成必须交的作用。
   shared 写 true：成果里有这一类就行，同一份方案可以同时做到别的约定作用。委托说了这几样要分开、各出一份的才写 false。只说“都要有”，或另外说了一共要几份的，不算分开。
+between：委托要从几份之间看出变化的，写一起变的几项关系 ["关系 id"]。甲变了乙、丙也要跟着变的，甲、乙、丙都写上。成果出来后，程序核有没有同一对方案在这几项上都不同。
+  委托没有指定变成哪几类的，只写 between，不把其中几类写进 wanted。单独一份守不住，也不写进 fixed 和 open。
   required 和 wanted 的每一项，都至少要有一个不写 opens 的操作能去做，wanted 的那一类作用要写进它的 fills。
 open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
 }
 
-SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。另外看一处有没有反过来多加了限制。只列四类疑点：
+SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。另外看有没有反过来多加了限制，画面要求有没有自相矛盾。只列五类疑点：
 possibility：原文列了某种可能，表里没有展开成状态，也没有在 unused 或 why 里说明。
 condition：原文写了成立条件、限制或依赖，表里用到这一条，却没有带上。
 relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。kinds 把原文分开的归成一类、把原文同一类的拆成几类，或引的那句说明不了同类不同类，也列在这里。
-forced：任务点名的变量和起点，或者问题、范围、叫法、画面要求里暗含的唯一主角、固定成员、先后次序、固定角度，委托和原文都没有要求，却把创作者限在一条路上。要求里的 wanted 把一种具体做法写成必须交的，或委托没有说要分开交、shared 却写了 false，也算。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
+forced：任务点名的变量和起点，或者问题、范围、叫法、画面要求里暗含的唯一主角、固定成员、先后次序、固定角度，委托和原文都没有要求，却把创作者限在一条路上。要求里的 wanted 把一种具体做法写成必须交的，或委托没有说要分开交、shared 却写了 false，也算。只要成果里有、却又写成 required 专门派人去试，或委托只要几份之间有变化、却把变成哪几类写进 wanted，也算。exclusive 说互相排除、其实一份成果能同时做到的，也算。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
+clash：views 里同一张画面的要求互相矛盾，照着拍必有一条做不到，例如既要整个人入画，又要裁掉一段。先后次序和说法怎样写都算。与展示规范矛盾的也算。分别写在两张上的不算，只是要看清某个局部的不算。entry 写最相关的条目，quote 照抄那一条的原句，table 写矛盾的那几句。
 只有一个状态但理由说得通的，不算。变量和状态都列在 variables 里、只是没有操作去变它的，是留给创作者定，原文会照样附给创作者，不算漏，也不算条件没有带上。原文以外新加的变量和关系，不算。不评价好坏，不建议凑数，不提表里没有打开、理由也成立的条目。没有疑点就写 []。"""
 
 
@@ -417,6 +424,9 @@ class Adapter:
             *(f"约定作用 {want.relation}={want.effect}：{told['next']}" for want in commission.wanted if "next" in (told := table.aimed(checked.plan, want))),
             *([checked.pinned] if checked.pinned else checked.late),
             *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *unread]
+        if clashing := [item for item in open_ if item["kind"] == "clash"]:
+            # 照着拍必有一条做不到，图出了也用不上，不能留到派发之后。
+            return self._stopped("同一张画面的要求互相矛盾，还没有消解", [f"“{item['table']}”：{item['text']}。{item['open']}" for item in clashing], prepared.requirements)
         rest = table.leftover(self.text, inventory)
         result = {
             "status": "GAP" if checked.short else "NEEDS" if checked.needs else "OK", "complete": not (checked.short or checked.needs),
