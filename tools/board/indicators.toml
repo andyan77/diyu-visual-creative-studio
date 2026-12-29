@@ -1,0 +1,957 @@
+# 工作台的指标。只写判断依据、通过条件和去哪里取证，不写结论。结论由 board.py 从证据算出。
+# tests 是统一检查里的用例，可用 * 。code 是结论依赖的文件，改了就要重验。fact 是从真实运行账本另行核对的一项。
+# fault 只说明已查明的位置和原因，不影响状态。na 写明为什么不适用。
+
+[layers]
+eng = "工程正确性"
+sys = "系统集成有效性"
+ops = "生产运行可靠性"
+value = "专业创造与商业效力"
+
+[lines]
+1 = "专业知识与语义完整性"
+2 = "创意搜索与抗收敛"
+3 = "上下文工程完整性"
+4 = "创意决定与成立条件"
+5 = "用户需求与履约完整性"
+6 = "性能、成本与可靠性"
+
+[[node]]
+id = "01"
+name = "委托与商品事实"
+ask = "系统有没有遗漏用户真正要的结果？"
+owner = "Studio · 委托入口"
+input = "用户原话、商品事实及原图、参考用途、有效锁定、专业资料版本、资源与权限"
+work = "区分固定条件、必试任务、必交作用、独立份数和可分交性，另记自主项和未安排理由"
+context = "保留原句与事实，把用户明示、专业推断、演练确认和未知分别标明。不得从人数、图数或示例推断方案数"
+output = "原委托、生效委托、确认来源、限制及未安排项"
+next = ["02", "05", "11"]
+
+[[node]]
+id = "02"
+name = "PCM 专业适配"
+ask = "条目登记齐全后，仍有哪些专业可能性被无依据地压缩？"
+owner = "Studio · 专业适配与复核"
+input = "原话和事实、PCM 原文与清单、版本、临时调整、前版引用及专业适用范围"
+work = "逐条核打开、固定、受限、不适用或未知，按原文复核取值和联动，隔离断链部分"
+context = "适配方可见必要原件，复核方看原件与待核使用表。起草结论不能替代复核，作废项不回流"
+output = "条目清单、使用表、生效委托、矩阵和疑点"
+next = ["03", "05", "06"]
+
+[[node]]
+id = "03"
+name = "CVF 任务与联动"
+ask = "专业机制是否真正影响探索任务，哪些变量仍由专家决定？"
+owner = "CIE · 任务生成，专业方供语义"
+input = "变量、取值、关系、六种操作、八个可选方法参数、约束和可比机制依据"
+work = "同义归并，区分已定、自主、指定、禁止，把相依状态作为同一要求"
+context = "计算只消费所需结构。不把意图当作已证实机制，不把商品专规写进内核"
+output = "可计算的轴、任务约束、合法性依据与隔离原因"
+next = ["04", "05", "06"]
+
+[[node]]
+id = "04"
+name = "组合采样与缩减"
+ask = "有价值的选择在进入比较之前丢了，还是比较后落选了？"
+owner = "CIE · 有界搜索"
+input = "合法性规则、必保联合、资源、机会、备选上限、种子与方向优先级"
+work = "小空间穷举，大空间轮换、回退和定向补找，分开记录未见、截断、落选及已证冲突"
+context = "纯计算，保留可重放的条件和优先依据。搜索步数用尽不能充当无解证明"
+output = "备选任务、未比较范围、已知合法见证、截断与排除原因"
+next = ["05"]
+
+[[node]]
+id = "05"
+name = "试排与计划"
+ask = "有限的机会是否保住约定，实际选中哪些专业路径？"
+owner = "CIE 选行 · Studio 试排"
+input = "备选、原始委托、必保、约定作用、预算、开放预留、突破前提及可分交性"
+work = "按既有优先顺序选行，机会、份数、图数、费用分别核"
+context = "保存决胜依据、已确认前提和版本。创作侧只接收本行应知材料"
+output = "任务计划、实际行与份次、可用余量、未选理由和未安排项"
+next = ["06"]
+
+[[node]]
+id = "06"
+name = "按角色组包"
+ask = "已隔离的关系为什么又写进专家必须阅读的正文？"
+owner = "Studio · 表达与取材"
+input = "选中的现行任务、有效约束和图片、专业依据、规范及本行条件"
+work = "先按生效范围和角色选字段及原件，再按用途生成请求，与独立预期对照"
+context = "前置和互斥按适用条件送。隔离关系、其他候选、历史赢家及评审答案不得回流"
+output = "本行生效字段与用途、必要正文、来源引用、有序附件和返回契约"
+next = ["07"]
+
+[[node]]
+id = "07"
+name = "实发、实收与恢复"
+ask = "正文及图片真的按顺序送到了吗？中断后是否重复消耗？"
+owner = "Harness · 受控执行与原件"
+input = "待发内容、来源、附件版本及权限，现行任务、余额、超时和已有回执"
+work = "核验来源、权限与登记，追踪受理、实发、接收、原返及恢复"
+context = "只开放获准来源。缺回执不冒充已收，端点一致不推断模型关注"
+output = "请求、事件、正文、回执、原返引用与实际消耗"
+next = ["08"]
+
+[[node]]
+id = "08"
+name = "专家创造与候选"
+ask = "专家实际做了什么，原返中的好决定是否保留在候选里？"
+owner = "专家创作 · Studio 入档"
+input = "收到的本行任务、必要原件，及执行端返回的完整方案、关键关系、成立条件和说明"
+work = "按原返位置核做法、关键关系及条件是否归在正确版本和决定下"
+context = "专家能看本行必要事实与自由项依据。说明栏不能代替应在方案中出现的决定"
+output = "候选版本、来源请求、关键关系、成立条件、未完成项"
+next = ["09", "10"]
+
+[[node]]
+id = "09"
+name = "送拍、真图与独立观察"
+ask = "一项创意在成图时丢失，还是在观察和判断时被看错？"
+owner = "Studio · 视觉执行、观察与主责"
+input = "确切候选版本、视图、商品事实及原图、展示规范，重出时注明前版与问题"
+work = "按视图生成送拍要求，独立观察者先描述可见事实，主责再核商品、关系和条件"
+context = "独立观察只看图和中性观察点。观察点不得预置正确答案，局部不能顶替必需全身"
+output = "同版图、视图身份、事实观察、主责判断、问题和需重出项"
+next = ["10", "12"]
+back = ["09"]
+
+[[node]]
+id = "10"
+name = "固着、差异与消融"
+ask = "两份作品能互相替代吗？哪些共同点确实挡住了用户要的选择？"
+owner = "专业判断 · CIE 组织"
+input = "候选与同版图、响应和实际作用，必要约束、商品事实及各自证据"
+work = "区分目标、可比分类和实际作用，查单项重复、组合或机制集中、非必要共同假设"
+context = "先匿名看作品。发现共同假设的独立方不看矩阵。相似度或名称不能替代专家判断"
+output = "可互换、互补、冲突、确有差异或未知及依据"
+next = ["11", "12"]
+back = ["09"]
+
+[[node]]
+id = "11"
+name = "整批缺口与反馈"
+ask = "用户还差几份，哪项合法补充能让整批多交一份？"
+owner = "CIE 分配 · Studio 履约"
+input = "确证作用、合格独立候选、承诺与要几份不同的、互换关系、未发位、替代条件及余额"
+work = "核承诺范围，允许多归属，同版独立份数只计一次，模拟补充后重新分配"
+context = "改派创作者只看新任务。不向创作者泄露失败候选和排名，预计能补不能当成已补"
+output = "缺口、未知、可补方向及不可改派原因"
+next = ["12"]
+back = ["05", "02"]
+
+[[node]]
+id = "12"
+name = "候选矩阵与接续"
+ask = "哪些可选方案经过筛选后真的交到用户手中？"
+owner = "Studio · 交付和版本"
+input = "合格候选及归属、同版原图、必要视图、排序证据、有效选择及未交项、用户合法决定"
+work = "各方向独立择优，同一确切版本只交一份，其他位置用引用，按用途调层级和名额"
+context = "未展示版本仍能找回。已生成、可交、实交、被选、签收分开。不得借重排补生成"
+output = "图片、同版 CEA、实交清单、未交理由、留存与接续入口"
+next = ["13"]
+back = ["01", "02"]
+
+[[node]]
+id = "13"
+name = "效果、代价与增益"
+ask = "同样资源下，用户多得到了什么，最佳作品和时间成本怎样变化？"
+owner = "独立评测 · 用户决策"
+input = "完整候选池、实际交付清单、匿名原件、失败和未决项、费用与时长、预定判据及对照组"
+work = "分开看方向、新增有效选择、最佳质量、集中程度和代价"
+context = "评价侧看匿名原件和委托。不得泄露算法组别，不得事后改指标或剔除失败"
+output = "观察结果、可比区间、负结果及决策建议"
+next = []
+
+# ---- 01 ----
+[[indicator]]
+id = "01-1"
+node = "01"
+layer = "eng"
+lines = [1, 5]
+works = [1, 2]
+title = "委托里的每条要求都有去向"
+expect = "漏列的、只安排了一部分的、没有安排的，都写明，不说成都齐了"
+clause = "第 3.5 节 C，节点 01"
+tests = ["studio.test_prepare.ListedTest.*", "studio.test_prepare.DirectTest.test_a_requirement_left_out_is_never_called_delivered"]
+code = ["src/studio/adapt.py", "src/studio/table.py", "src/studio/review.py"]
+down = ["02", "05", "11"]
+
+[[indicator]]
+id = "01-2"
+node = "01"
+layer = "sys"
+lines = [5]
+works = [1, 4]
+title = "“做完了”和“交齐了”分开报"
+expect = "任务都做完但约定没交齐时，complete 为真、fulfilled 为假，并写明缺什么"
+clause = "第 3.5 节 第四部分续，工作 1"
+tests = ["studio.test_fulfilled.AgreedTest.*"]
+code = ["src/studio/review.py", "src/studio/app.py"]
+down = ["11", "12"]
+
+[[indicator]]
+id = "01-3"
+node = "01"
+layer = "eng"
+lines = [5]
+works = [1]
+title = "要几个不同的方案，数目只取自用户原话"
+expect = "原话写了几个就是几个，没写不替用户补，只有一种读法时才用"
+clause = "第 3.5 节 第四部分再续"
+tests = ["studio.test_distinct.WordsTest.*"]
+code = ["src/studio/adapt.py", "src/studio/table.py"]
+down = ["05", "11"]
+
+# ---- 02 ----
+[[indicator]]
+id = "02-1"
+node = "02"
+layer = "eng"
+lines = [1]
+works = [2]
+title = "引用的专业原句逐字核对"
+expect = "差一个字的引用被拒，每一行都能从资料追到任务，再从任务追回资料"
+clause = "第 3.5 节 C，工作 2"
+tests = ["studio.test_prepare.CheckedTest.test_a_quote_off_by_one_word_is_refused", "studio.test_prepare.CheckedTest.test_each_slip_is_found_and_told", "studio.test_prepare.DirectTest.test_every_line_can_be_traced_both_ways"]
+code = ["src/studio/adapt.py", "src/studio/table.py"]
+down = ["03", "06"]
+
+[[indicator]]
+id = "02-2"
+node = "02"
+layer = "eng"
+lines = [1]
+works = [2]
+title = "资料换版后，列出受影响的条目和方向"
+expect = "增、减、改的条目和依赖它们的方向都列出，旧版封存不变"
+clause = "第 3.5 节 B，工作 2 PCM 演进"
+tests = ["studio.test_prepare.RevisedMaterialTest.*", "studio.test_kept.TraceTest.test_a_matrix_that_changes*"]
+code = ["src/studio/table.py", "src/studio/adapt.py"]
+down = ["03", "12"]
+
+[[indicator]]
+id = "02-3"
+node = "02"
+layer = "eng"
+lines = [1, 5]
+works = [1, 2]
+title = "资料坏一处，只停受影响的部分"
+expect = "断链只隔离用到它的方向。必保受损而没写能否分开交的，整份先停"
+clause = "第 3.5 节 B"
+tests = ["cie.test_isolation.*", "studio.test_fulfilled.ApartTest.*"]
+code = ["src/cie/matrix.py", "src/cie/planning.py"]
+down = ["03", "05", "06"]
+
+[[indicator]]
+id = "02-4"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "机制的可比分类从正常入口交到计算"
+expect = "适配说明分清“目标机制”和“可比分类”，按专业原句填分类，占位、照抄目标或没有依据的不算"
+clause = "工作 3，正常专业入口如何把机制交给计算"
+tests = ["studio.test_mechanism.*"]
+code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/tasks.py", "src/cie/planning.py"]
+down = ["03", "05"]
+[indicator.fault]
+last = "02 适配：专业原句里写明了同类与异类"
+first = "02 适配说明：只介绍目标参数，没有交代可比分类怎么填"
+cause = "六份历史适配产物共 32 项操作，分类一项都没有填"
+basis = "已证实（产物逐份核过）。32 项是否都该填，未证实"
+
+[[indicator]]
+id = "02-5"
+node = "02"
+layer = "value"
+lines = [1]
+works = [2]
+title = "使用表选得准不准，由专家看过"
+expect = "专业方对照原件确认取舍、联动和适用范围"
+clause = "工作 2，节点 02"
+down = ["03"]
+
+# ---- 03 ----
+[[indicator]]
+id = "03-1"
+node = "03"
+layer = "eng"
+lines = [1, 2]
+works = [1, 3]
+title = "等义拆写不多占机会，点名不同作用的不被归并"
+expect = "换名、拆列、换序机会数不变，分别点名而作用不同的两项各占一行"
+clause = "第 3.5 节 A，工作 1 ②"
+tests = ["cie.test_space.CoverageTest.test_equivalent_states_and_columns_add_nothing", "cie.test_space.WordsTest.test_two_named_for_different_effects_each_get_their_own", "cie.test_space.WordsTest.test_the_way_that_fits_the_limits_is_kept", "cie.test_tasks.TaskTest.*", "cie.test_planning.FourPickThreeTest.test_ten_equivalent_columns_change_nothing"]
+code = ["src/cie/tasks.py", "src/cie/matrix.py"]
+down = ["04", "05"]
+
+[[indicator]]
+id = "03-2"
+node = "03"
+layer = "sys"
+lines = [1, 4]
+works = [2]
+title = "六种操作从定义走到主责判断"
+expect = "每种操作的定义、任务文字、实收和响应判断对得上，只说不做的不算做到"
+clause = "第 3.5 节 C，节点 03"
+tests = ["studio.test_operations.*", "studio.test_response.SameTextTest.*"]
+code = ["src/cie/matrix.py", "src/cie/tasks.py", "src/cie/observing.py", "src/studio/express.py"]
+down = ["06", "08", "10"]
+
+[[indicator]]
+id = "03-3"
+node = "03"
+layer = "eng"
+lines = [1, 2]
+works = [1, 2]
+title = "指定的、留给专家的、已定的分得清"
+expect = "已定的不重新打开，没有指定的连同原文留给专家，不能同时成立的不出现"
+clause = "第 3.5 节 A，工作 2"
+tests = ["cie.test_space.StandingTest.*", "cie.test_space.WordsTest.test_what_is_not_named_is_left_to_the_creator_with_its_material", "studio.test_prepare.CheckedTest.test_five_ways_a_part_of_the_material_can_reach_the_creator"]
+code = ["src/cie/matrix.py", "src/cie/spread.py", "src/cie/tasks.py"]
+down = ["04", "06"]
+
+# ---- 04 ----
+[[indicator]]
+id = "04-1"
+node = "04"
+layer = "eng"
+lines = [2]
+works = [3]
+title = "没找到的，不说成不可能"
+expect = "已知有合法解时，要么找到，要么写“本次没有找到”。真冲突仍写冲突"
+clause = "工作 3，可直接复现的有限搜索反例"
+tests = ["cie.test_searched.*"]
+code = ["src/cie/spread.py", "src/cie/tasks.py", "src/cie/planning.py"]
+down = ["05", "11", "12"]
+[indicator.fault]
+last = "03 约束：合法解代回规则成立"
+first = "04 采样：spread 把抽样里没出现的状态记成“没有找到能同时成立的组合”，计划再归入“不可行”"
+cause = "抽样步数有限，却和逐一核过的不可行用同一个去处"
+basis = "已证实（4,000 万组合样例，种子 1）"
+
+[[indicator]]
+id = "04-2"
+node = "04"
+layer = "eng"
+lines = [2]
+works = [3]
+title = "三轴九次全覆盖，四轴九次接近最好"
+expect = "换 60 组名字：三轴逐组 9/9 与 27/27，四轴逐组 12/12 且两两不少于 51/54"
+clause = "工作 3，原有基准"
+tests = ["cie.test_space.CoverageTest.test_three_by_three_is_covered_whatever_the_names", "cie.test_space.CoverageTest.test_four_by_three_stays_near_the_best_known"]
+code = ["src/cie/spread.py"]
+down = ["05"]
+
+[[indicator]]
+id = "04-3"
+node = "04"
+layer = "eng"
+lines = [2, 5]
+works = [1, 3]
+title = "非法组合入选为 0，点名的状态不丢"
+expect = "大小空间都遵守互斥和前置，抽样之外点名的状态仍选得到"
+clause = "第 3.5 节 A"
+tests = ["cie.test_space.StandingTest.test_the_large_space_obeys_the_same_rules", "cie.test_space.RequiredTest.*", "cie.test_space.PremiseTest.*"]
+code = ["src/cie/spread.py", "src/cie/tasks.py", "src/cie/matrix.py"]
+down = ["05"]
+
+[[indicator]]
+id = "04-4"
+node = "04"
+layer = "eng"
+lines = [2]
+works = [3]
+title = "备选放不下时，同级的互补机制不被截掉"
+expect = "12 个甲加 1 个乙，备选限 12，乙在 60 个种子里都进备选并入选。乙优先级更低时可以不选"
+clause = "工作 3，可避免损失"
+tests = ["cie.test_kinds.*"]
+code = ["src/cie/tasks.py", "src/cie/planning.py"]
+down = ["05"]
+[indicator.fault]
+last = "03 任务：13 行都已生成"
+first = "04 截断：tasks.propose 按次序留前 12 行，乙排第 13 就丢了"
+cause = "截断时不看机制是否重复"
+basis = "已证实（种子 15、44）"
+
+[[indicator]]
+id = "04-5"
+node = "04"
+layer = "value"
+lines = [2]
+works = [3]
+title = "比随机和简单轮换多带来有用的探索"
+expect = "同资源、同约束下，专业机制和必要联合的保留优于简单基线"
+clause = "工作 3，探索价值诊断"
+down = ["05", "13"]
+
+# ---- 05 ----
+[[indicator]]
+id = "05-1"
+node = "05"
+layer = "eng"
+lines = [5, 6]
+works = [1]
+title = "机会、份数、调用、图数分别核"
+expect = "四次机会共需五份时，按写明的限额如实排或报缺，不超任何一项"
+clause = "工作 1 已有举例的口径，R2"
+tests = ["studio.test_counting.*", "cie.test_planning.ResourceTest.*", "cie.test_space.AmountsTest.*"]
+code = ["src/cie/planning.py", "src/studio/intake.py"]
+down = ["06", "07"]
+
+[[indicator]]
+id = "05-2"
+node = "05"
+layer = "eng"
+lines = [2, 5]
+works = [1]
+title = "6／5／4 次机会分别覆盖 8／7／6 个状态"
+expect = "六行试排样例逐档相符，漏掉的状态各写原因"
+clause = "第 3.5 节 A，节点 05"
+tests = ["cie.test_space.EnoughTest.*"]
+code = ["src/cie/spread.py", "src/cie/planning.py", "src/cie/tasks.py"]
+down = ["06"]
+
+[[indicator]]
+id = "05-3"
+node = "05"
+layer = "sys"
+lines = [5]
+works = [1]
+title = "约定的作用不被挤掉，排不下先停"
+expect = "排得下却被挤掉的退回一次请写成必保，备选装不下必保时一条请求也不发"
+clause = "工作 1 ③"
+tests = ["studio.test_prepare.CheckedTest.test_what_was_agreed_is_never_crowded_out", "studio.test_prepare.CheckedTest.test_too_few_chances*", "cie.test_space.WordsTest.test_too_few_candidates_for_the_musts_stops_everything", "studio.test_counting.CountingTest.test_a_candidate_limit_too_small_sends_nothing"]
+code = ["src/studio/table.py", "src/cie/planning.py", "src/cie/tasks.py"]
+down = ["06", "11"]
+
+[[indicator]]
+id = "05-4"
+node = "05"
+layer = "ops"
+lines = [6]
+works = [3]
+title = "16 行规划在 5 秒内"
+expect = "同机同输入不超过 5 秒"
+clause = "节点 05 既定 A"
+tests = ["cie.test_space.CoverageTest.test_sixteen_rows_are_planned_in_time"]
+code = ["src/cie/"]
+down = ["06"]
+
+[[indicator]]
+id = "05-5"
+node = "05"
+layer = "ops"
+lines = [5, 6]
+works = [1, 6]
+title = "旧版封存的计划换新版接着做，不变"
+expect = "计划、编号和已同意的改派逐字不变"
+clause = "第 3.5 节 F"
+tests = ["cie.test_space.SealedBeforeTest.*", "studio.test_older.*", "studio.test_kept.TraceTest.test_each_run_shows_the_version_it_really_used"]
+code = ["src/cie/planning.py", "src/cie/tasks.py", "src/harness/core.py"]
+down = ["06", "12"]
+
+# ---- 06 ----
+[[indicator]]
+id = "06-1"
+node = "06"
+layer = "sys"
+lines = [3, 4]
+works = [1, 2]
+title = "有效条件已送达"
+expect = "互斥和前置条件在适用的定向与开放请求实收里各出现恰好一次"
+clause = "工作 1 ①"
+tests = ["studio.test_prepare.DirectTest.test_rules_between_what_the_creator_settles_reach_the_executor", "cie.test_space.WordsTest.test_open_discovery_is_told_what_cannot_go_together", "cie.test_space.WordsTest.test_rules_reach_as_far_as_the_task_does", "cie.test_space.WordsTest.test_a_clash_is_sent_only_while_it_can_still_happen"]
+code = ["src/cie/matrix.py", "src/studio/express.py"]
+down = ["07", "08"]
+
+[[indicator]]
+id = "06-2"
+node = "06"
+layer = "sys"
+lines = [1, 3]
+works = [2]
+title = "失效关系已隔离"
+expect = "断链 0／1／50／100 条时，定向和开放请求实收里的失效标记都是 0，有效条件照样在"
+clause = "工作 2，第八部分的隔离要求"
+tests = ["studio.test_set_aside.SetAsideTest.*"]
+code = ["src/studio/express.py", "src/studio/app.py", "src/cie/matrix.py"]
+down = ["07", "08"]
+[indicator.fault]
+last = "05 计划：断链关系已隔离，不进任何任务"
+first = "06 取材：开放发现的“已列关系”直接遍历原始矩阵"
+cause = "express.statements 取 matrix.relations，绕过了生效范围"
+basis = "已证实（0／1／50／100 条逐档复现）"
+
+[[indicator]]
+id = "06-3"
+node = "06"
+layer = "sys"
+lines = [3]
+works = [2]
+title = "同一条边界只说一次"
+expect = "加 0／1／50 个写明同义的别名，开放请求实收里同一句都只有 1 次，定向请求不变"
+clause = "工作 2 关闭条件"
+tests = ["studio.test_set_aside.SaidOnceTest.*", "cie.test_space.WordsTest.test_a_source_shared_by_several_variables_is_sent_once"]
+code = ["src/studio/express.py", "src/studio/app.py", "src/cie/matrix.py"]
+down = ["07", "08"]
+[indicator.fault]
+last = "03 归并：别名已归到规范关系"
+first = "06 取材：开放发现逐条列原始关系，别名也各列一次"
+cause = "与失效关系回流同一处"
+basis = "已证实（修前同句 1／2／51 次）"
+
+[[indicator]]
+id = "06-4"
+node = "06"
+layer = "sys"
+lines = [3]
+works = [2, 6]
+title = "别的方案、评语和选择不进构思"
+expect = "其他候选、排名、选定、评语和别的运行一字不进"
+clause = "第 3.5 节 B、C，节点 06"
+tests = ["studio.test_visual.IsolationTest.*", "studio.test_extend.GapTest.test_nothing_judged_or_chosen_reaches_a_new_scheme", "studio.test_reassign.ReassignTest.test_the_new_task_carries_nothing_from_other_branches"]
+code = ["src/studio/express.py", "src/studio/app.py"]
+down = ["07", "08", "10"]
+
+[[indicator]]
+id = "06-5"
+node = "06"
+layer = "sys"
+lines = [3]
+works = [6]
+title = "真实请求里没有别的方案和评语"
+expect = "逐笔核真实构思请求，命中 0"
+clause = "第 3.5 节 C，工作 6 同案追踪"
+fact = "isolated"
+code = ["src/studio/express.py", "src/studio/app.py"]
+down = ["08"]
+
+# ---- 07 ----
+[[indicator]]
+id = "07-1"
+node = "07"
+layer = "eng"
+lines = [3, 6]
+works = [1, 2]
+title = "少发、错序、错附件都拦得住"
+expect = "必带内容漏一句就不发，附图错序或缺图的回答作废并保留原返"
+clause = "H02、H06，R6"
+tests = ["harness.test_images.DeliverTest.*", "harness.test_images.RefuseTest.*", "harness.test_recovery.ReturnTest.*", "studio.test_four_pick_three.FourPickThreeTest.test_template_that_swallows_the_difference_is_stopped"]
+code = ["src/harness/"]
+down = ["08"]
+
+[[indicator]]
+id = "07-2"
+node = "07"
+layer = "ops"
+lines = [6]
+works = [1, 6]
+title = "中断、重放、并发都不重复消耗"
+expect = "同一请求只发一次、只扣一次。每一处写入断掉再恢复，结果相同"
+clause = "H04、H05、H09，R8、R9"
+tests = ["harness.test_recovery.RecoveryTest.*", "harness.test_recovery.RedoTest.*", "harness.test_dispatch.OnceTest.*", "harness.test_interleaving.OneSessionTest.*", "studio.test_interrupted_first.*", "studio.test_interrupted_second.*", "studio.test_interrupted_third.*"]
+code = ["src/harness/", "src/studio/app.py"]
+down = ["08", "13"]
+
+[[indicator]]
+id = "07-3"
+node = "07"
+layer = "ops"
+lines = [6]
+works = [6]
+title = "撤权、超时、停止未核实时不越界"
+expect = "撤权后零新发。没核实停止的一直占并发，超时如实写明"
+clause = "H03、H05"
+tests = ["harness.test_dispatch.AuthorityTest.*", "harness.test_interleaving.RevokeTest.*", "harness.test_interleaving.HardLimitTest.*", "harness.test_codex.StopTest.*"]
+code = ["src/harness/"]
+down = ["08", "12"]
+
+[[indicator]]
+id = "07-4"
+node = "07"
+layer = "sys"
+lines = [3]
+works = [6]
+title = "真实请求逐字送到，附图次序一致"
+expect = "每笔真实请求都有收件证明，必带句子和图都对得上"
+clause = "第 3.5 节 C，工作 6"
+fact = "sent"
+code = ["src/harness/packing.py", "src/harness/codex.py", "src/studio/express.py"]
+down = ["08"]
+
+[[indicator]]
+id = "07-5"
+node = "07"
+layer = "ops"
+lines = [6]
+works = [6]
+title = "真实运行没有重复首发"
+expect = "同一位置头一次只发一笔"
+clause = "H04"
+fact = "once"
+code = ["src/harness/core.py"]
+down = ["13"]
+
+# ---- 08 ----
+[[indicator]]
+id = "08-1"
+node = "08"
+layer = "eng"
+lines = [4]
+works = [2, 5]
+title = "候选与原返同一项逐字对应"
+expect = "做法、关键关系和成立条件不漏、不串，不完整的留作草稿"
+clause = "H10，节点 08"
+tests = ["harness.test_candidates.*"]
+code = ["src/harness/cea.py", "src/harness/returns.py", "src/harness/core.py"]
+down = ["09", "12"]
+
+[[indicator]]
+id = "08-2"
+node = "08"
+layer = "sys"
+lines = [4]
+works = [2, 5]
+title = "成立条件放错栏，看得出来"
+expect = "条件写进关键关系、只写在说明里、或与做法相反时，主责判断前能看到，不能凭送拍同文判通过"
+clause = "成立条件错位与恢复对照"
+tests = ["studio.test_misplaced.*"]
+code = ["src/studio/app.py", "src/studio/express.py", "src/studio/receive.py", "src/studio/judge.py", "src/studio/review.py", "src/cie/observing.py"]
+down = ["09", "10", "11", "12"]
+[indicator.fault]
+last = "08 原返：内容逐字保留"
+first = "08 入档：条件表为空也照常往下走，五种错位都报 3/3 交齐"
+cause = "没有一处把“条件栏是空的”或“条件写在别处”告诉主责"
+basis = "行为已证实，对真实作品的影响未证实"
+
+[[indicator]]
+id = "08-3"
+node = "08"
+layer = "sys"
+lines = [4]
+works = [6]
+title = "真实候选与原返一致"
+expect = "真实运行每个候选的三栏与原返同一项逐字相同"
+clause = "工作 6 同案追踪"
+fact = "fields"
+code = ["src/harness/returns.py", "src/harness/cea.py"]
+down = ["09"]
+
+[[indicator]]
+id = "08-4"
+node = "08"
+layer = "value"
+lines = [2, 4]
+works = [5, 6]
+title = "专家确实照任务创作，优秀的偏离保得住"
+expect = "按任务分别报完整、部分、没做、说不清，偏离的方案另判值不值得交"
+clause = "工作 5 任务响应"
+tests = ["studio.test_response.*", "cie.test_response.*"]
+code = ["src/cie/observing.py", "src/studio/judge.py", "src/cie/matrix.py"]
+down = ["10"]
+
+# ---- 09 ----
+[[indicator]]
+id = "09-1"
+node = "09"
+layer = "sys"
+lines = [4]
+works = [6]
+title = "展示规范逐字带到每次构思、出图和重出"
+expect = "搭配专家的规范与契约逐字相同，别的专家一字不变，被改过的一条也不发"
+clause = "第 20 条，候选契约第 3 节第 6 项"
+tests = ["studio.test_display.NormTest.*", "studio.test_display.CarriedTest.*", "studio.test_display.WholeTest.*"]
+code = ["src/studio/experts.py", "src/studio/express.py"]
+down = ["10", "12"]
+
+[[indicator]]
+id = "09-2"
+node = "09"
+layer = "sys"
+lines = [4, 5]
+works = [6]
+title = "不合规范的图不进交付"
+expect = "裁脚、只有局部、有场景的都拦下重出，正常配饰不误退，看不清的不算通过"
+clause = "工作 6 视觉与判断"
+tests = ["studio.test_display.SeenTest.*", "studio.test_display.BroughtTest.*", "studio.test_places.*"]
+code = ["src/studio/judge.py", "src/studio/review.py", "src/studio/experts.py"]
+down = ["10", "12"]
+
+[[indicator]]
+id = "09-3"
+node = "09"
+layer = "sys"
+lines = [3, 4]
+works = [5, 6]
+title = "先盲看，再由主责对照"
+expect = "观察者只拿到图和中性观察点，后面的判断都以它为前提"
+clause = "节点 09，共用证据第 3 条"
+tests = ["studio.test_judge.JudgeTest.*", "studio.test_visual.ChainTest.test_the_viewer_goes_first_and_every_later_step_builds_on_it", "cie.test_evidence.EvidenceTest.*"]
+code = ["src/studio/judge.py", "src/cie/observing.py"]
+down = ["10"]
+
+[[indicator]]
+id = "09-4"
+node = "09"
+layer = "sys"
+lines = [3]
+works = [6]
+title = "真实观察请求不含方案和任务"
+expect = "逐笔核真实观察请求，命中 0"
+clause = "节点 09"
+fact = "blind"
+code = ["src/studio/judge.py"]
+down = ["10"]
+
+[[indicator]]
+id = "09-5"
+node = "09"
+layer = "sys"
+lines = [4]
+works = [6]
+title = "真实送拍带着同版的决定和条件"
+expect = "出图请求逐字带着该版的做法、关键关系和成立条件"
+clause = "工作 6 同案追踪"
+fact = "drawn"
+code = ["src/studio/express.py", "src/studio/app.py"]
+down = ["12"]
+
+[[indicator]]
+id = "09-6"
+node = "09"
+layer = "value"
+lines = [4]
+works = [6]
+title = "真图把关键决定画清楚了"
+expect = "关键联动在同版真图里看得见，符合白底真人规范，商品没有变"
+clause = "工作 6，第 14 至 16、20 条"
+down = ["10", "12", "13"]
+
+# ---- 10 ----
+[[indicator]]
+id = "10-1"
+node = "10"
+layer = "eng"
+lines = [2, 4]
+works = [5]
+title = "说不清的不当成相同，也不当成不同"
+expect = "甲乙、乙丙可互换而甲丙不可时三项都不并，合并要用户看过图"
+clause = "R5，工作 5"
+tests = ["cie.test_delivery.MergeTest.*", "cie.test_observing.CompareTest.*", "cie.test_evidence.MergeTest.*", "studio.test_visual.DecisionTest.*"]
+code = ["src/cie/delivery.py", "src/cie/observing.py", "src/cie/state.py"]
+down = ["11", "12"]
+
+[[indicator]]
+id = "10-2"
+node = "10"
+layer = "sys"
+lines = [2]
+works = [5]
+title = "三类固着都查得到，必要的共同点不误报，两两关系分开记"
+expect = "单项反复、组合或机制集中、没有声明的共同前提各能报出，委托要求的共同点不算。两份之间分别记可互换、互补、冲突、有差别或未知"
+clause = "工作 5 三类固着"
+tests = ["cie.test_recurring.*", "studio.test_fixation.*"]
+code = ["src/cie/recurring.py", "src/cie/state.py", "src/studio/app.py", "src/studio/judge.py", "src/studio/apart.py"]
+down = ["11"]
+
+[[indicator]]
+id = "10-3"
+node = "10"
+layer = "sys"
+lines = [2, 6]
+works = [5]
+title = "只在会改变决定时才做对照图"
+expect = "问之前先看答案会不会改变结论。没有额度或仍说不清，保留两版并记未知"
+clause = "工作 5 按需消融"
+tests = ["cie.test_feedback.AblationTest.*", "studio.test_ablation.*", "studio.test_grounds.*"]
+code = ["src/cie/feedback.py", "src/studio/app.py"]
+down = ["11"]
+
+[[indicator]]
+id = "10-4"
+node = "10"
+layer = "value"
+lines = [2]
+works = [5, 6]
+title = "交到用户手里的方案，彼此确实不能互相替代"
+expect = "独立评价者按同一用途双向替换，确认各有对方给不了的效果"
+clause = "怎样判断优秀、偏离与实质差异"
+down = ["12", "13"]
+
+# ---- 11 ----
+[[indicator]]
+id = "11-1"
+node = "11"
+layer = "eng"
+lines = [5]
+works = [4]
+title = "一份方案不同时抵两份约定"
+expect = "要甲乙各一份而只有一份两样都行时，查询和改派都说还缺 1 份，换需求次序不变"
+clause = "工作 4 一案多用"
+tests = ["cie.test_owed.*", "studio.test_extend.GapTest.test_a_scheme_counts_for_one_promise_only"]
+code = ["src/cie/feedback.py", "src/cie/state.py", "src/studio/app.py"]
+down = ["12"]
+[indicator.fault]
+last = "10 判断：每份方案的实际作用已确认"
+first = "11 反馈：feedback 对每个作用单独数够不够，没有核同一版不能抵两份"
+cause = "“还缺几份”在 feedback.py 和 state.py 两处各数各的"
+basis = "已证实（1.1.0 就有，只在启用反馈改派时出现）"
+
+[[indicator]]
+id = "11-2"
+node = "11"
+layer = "sys"
+lines = [5]
+works = [4]
+title = "查询、改派、清单、网页和接续说的一样"
+expect = "同一批证据下五处的缺口一致，都与独立列出的分法相符"
+clause = "工作 4 判定"
+tests = ["studio.test_same_shortage.*"]
+code = ["src/cie/feedback.py", "src/cie/state.py", "src/studio/app.py", "src/studio/review.py", "src/studio/desk.py"]
+down = ["12"]
+
+[[indicator]]
+id = "11-3"
+node = "11"
+layer = "sys"
+lines = [5]
+works = [4]
+title = "交给用户的正是彼此不同的那几份"
+expect = "要求履约的几份彼此不同时，用同一组证明作用、数量和差异。证不了就说缺哪一对"
+clause = "工作 4 同组证明"
+tests = ["studio.test_same_group.*", "studio.test_distinct.SameEffectTest.*", "studio.test_distinct.DistinctTest.*"]
+code = ["src/studio/apart.py", "src/studio/app.py", "src/studio/review.py"]
+down = ["12"]
+
+[[indicator]]
+id = "11-4"
+node = "11"
+layer = "sys"
+lines = [5, 6]
+works = [4, 5]
+title = "没有授权、余额或证据时不改派"
+expect = "预先规划的运行不问也不改。反馈模式缺任一条件都保留原计划并说明"
+clause = "工作 4 授权，工作 5 反馈决定"
+tests = ["cie.test_feedback.ConditionTest.*", "cie.test_feedback.LimitTest.*", "cie.test_feedback.SpareTest.*", "studio.test_reassign.*", "studio.test_in_force.*", "studio.test_never_taken.*", "studio.test_effect_consent.*"]
+code = ["src/cie/feedback.py", "src/studio/app.py", "src/harness/core.py"]
+down = ["05", "12"]
+
+# ---- 12 ----
+[[indicator]]
+id = "12-1"
+node = "12"
+layer = "sys"
+lines = [4, 5]
+works = [6]
+title = "调名额、换层级不重新生成，原清单还得回来"
+expect = "同一版只列一份，隐藏的写明原因，新增生成 0"
+clause = "第 3.5 节 E，工作 6 交付"
+tests = ["cie.test_delivery.ArrangeTest.*", "cie.test_delivery.PolicyTest.*", "studio.test_visual.ChainTest.test_changing_the_view_draws_nothing_and_comes_back"]
+code = ["src/cie/delivery.py", "src/studio/receive.py"]
+down = ["13"]
+
+[[indicator]]
+id = "12-2"
+node = "12"
+layer = "ops"
+lines = [4, 6]
+works = [6]
+title = "锁定、重出、接续和找回都走得通"
+expect = "写出的每一步照做都成功，父版不变，找回四类留存零生成"
+clause = "工作 6 恢复与成本，I3.4"
+tests = ["studio.test_onward.*", "studio.test_kept.ShelfTest.*", "studio.test_extend.*", "studio.test_standing.*", "studio.test_redraw.*"]
+code = ["src/studio/shelf.py", "src/studio/carry.py", "src/studio/app.py"]
+down = ["01", "02"]
+
+[[indicator]]
+id = "12-3"
+node = "12"
+layer = "sys"
+lines = [4, 5]
+works = [6]
+title = "真实交付的图、条件和 CEA 同版"
+expect = "清单里每一版的图和 CEA 都打得开，成立条件三处一致"
+clause = "工作 6 交付，第 15、16 条"
+fact = "version"
+code = ["src/studio/receive.py", "src/cie/delivery.py", "src/harness/cea.py"]
+down = ["13"]
+
+[[indicator]]
+id = "12-4"
+node = "12"
+layer = "ops"
+lines = [6]
+works = [6]
+title = "照说明书从领取走到移除"
+expect = "干净目录里照每条命令做，运行、恢复、备份、移除、重装都成功"
+clause = "第 6 节 可交付性"
+tests = ["delivery.test_manual.*", "studio.test_command_line.*"]
+code = ["src/studio/__main__.py", "src/studio/app.py"]
+down = ["13"]
+
+[[indicator]]
+id = "12-5"
+node = "12"
+layer = "value"
+lines = [5]
+works = [6]
+title = "用户本人看图选定并签收"
+expect = "用户在选稿页上作出的真实选定，不是演练"
+clause = "工作 6 边界"
+down = ["13"]
+
+[[indicator]]
+id = "12-6"
+node = "12"
+layer = "value"
+lines = [5]
+works = []
+title = "正式制作和制品验收"
+expect = "获准的执行规范、真实制品和独立验收"
+clause = "第 1 节后移，R7"
+na = "正式制作本期不建设，后续接入时再验"
+
+# ---- 13 ----
+[[indicator]]
+id = "13-1"
+node = "13"
+layer = "ops"
+lines = [6]
+works = [6]
+title = "真实运行的实耗如实记下"
+expect = "请求、出图、token、时长和限额逐项有数"
+clause = "计量与增益"
+fact = "cost"
+code = ["src/harness/core.py"]
+
+[[indicator]]
+id = "13-2"
+node = "13"
+layer = "value"
+lines = [2, 6]
+works = [3]
+title = "CVF 指定变量，让合格的不同方案变多"
+expect = "同资源配对 6 对，至少 4 对的合格主类更多"
+clause = "第 3.5 节 D"
+
+[[indicator]]
+id = "13-3"
+node = "13"
+layer = "value"
+lines = [2, 5, 6]
+works = []
+title = "用户多拿到了合格且不同的完整方案"
+expect = "预先约定的同资源对照，质量守住，实交的不同方案增加"
+clause = "计量与增益，仅在需要归因时启动"
+
+[[indicator]]
+id = "13-4"
+node = "13"
+layer = "ops"
+lines = [6]
+works = [6]
+title = "真实负载下的时延、并发和失败率"
+expect = "先定负载、上限和容许失败率，再实测"
+clause = "第 6 节 真实负载。标准还没有定，待明确"

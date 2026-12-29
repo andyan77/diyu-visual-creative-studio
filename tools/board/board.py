@@ -1,0 +1,347 @@
+"""工程全景工作台。读统一检查的逐条结果、运行账本和审查记录，算出每项指标的状态，写成一份本机网页。
+
+只读：不派发、不调用模型、不出图，也不改运行数据。状态只从证据算出，没有手工改状态的入口。
+结果含私有原件，只写到代码仓库外。删掉 tools/board 不影响主工程。
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import html
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    sys.exit("需要 Python 3.12，请照 tools/board/README.md 里的命令运行")
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+
+import ledger  # noqa: E402
+
+STATES = {
+    "fail": ("红", "未通过"), "part": ("黄", "部分成立"), "pass": ("绿", "本范围通过"), "work": ("蓝", "建设或验证中"),
+    "none": ("灰", "缺证或原证失效"), "void": ("黑", "未建设"), "na": ("—", "不适用"),
+}
+# 汇总时谁先露出来。必要项失败不被通过的数量抵消。
+ORDER = ("fail", "part", "none", "work", "void", "pass", "na")
+# 作者自己的说法只作说明，不能让指标变绿。
+INDEPENDENT = {"独立审查", "明确免审"}
+# 专业效果只认这几种依据。可控用例和演练只说明处理得对，照列，不能让效果变绿。
+WORTH = {"真实", "独立评价", "用户决定"}
+
+
+class Unreadable(Exception):
+    """证据读不出来，或内容与登记的不符。"""
+
+
+def blob(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def working_files(root: Path) -> dict[str, str]:
+    """工作区里现在的文件 → 内容指纹。"""
+    found = [path for folder in ("src", "tests", "tools") for path in (root / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+    return {path.relative_to(root).as_posix(): blob(path.read_bytes()) for path in found}
+
+
+def git(root: Path, *words: str) -> str:
+    return subprocess.run(["git", "-c", "core.quotepath=false", *words], cwd=root, capture_output=True, text=True, check=True).stdout
+
+
+def committed_files(root: Path, commit: str) -> dict[str, str]:
+    try:
+        lines = git(root, "ls-tree", "-r", commit, "--", "src", "tests", "tools").splitlines()
+    except subprocess.CalledProcessError as error:
+        raise Unreadable(f"查不到提交 {commit[:7]}：{error.stderr.strip()}") from error
+    return {name: head.split()[2] for head, name in (line.split("\t", 1) for line in lines)}
+
+
+def concerning(files: dict[str, str], patterns) -> dict[str, str]:
+    """指标依赖的那几个文件。以 / 结尾的写法指整个目录。"""
+    return {name: key for name, key in files.items() if any(name == p or p.endswith("/") and name.startswith(p) or fnmatch.fnmatchcase(name, p) for p in patterns)}
+
+
+def test_file(name: str) -> str:
+    group, module, *_ = name.split(".")
+    return f"tests/{group}/{module}.py"
+
+
+class Evidence:
+    """登记过的全部证据，按时间排好。读不出来的留在 broken 里，照样给人看。"""
+
+    def __init__(self, folder: Path, root: Path = ROOT):
+        self.folder, self.root, self.broken = folder, root, []
+        self.sources = tomllib.loads((folder / "sources.toml").read_text(encoding="utf-8")) if (folder / "sources.toml").exists() else {}
+        self.checks = sorted(self._checks(), key=lambda item: item["at"])
+        self.records = sorted(self._records(), key=lambda item: item["at"])
+        self.runs = list(self._runs())
+
+    def _miss(self, what: str, why) -> None:
+        self.broken.append({"what": what, "why": str(why)})
+
+    def _checks(self):
+        for path in sorted((self.folder / "checks").glob("*.json")):
+            try:
+                found = json.loads(path.read_text(encoding="utf-8"))
+                if found["schema"] != "check/1":
+                    raise Unreadable(f"不认识的格式 {found['schema']}")
+                yield {**found, "path": str(path), "id": path.stem}
+            except (OSError, ValueError, KeyError, Unreadable) as error:
+                self._miss(f"检查记录 {path.name}", error)
+
+    def _records(self):
+        """审查、复核、评测和用户决定。结论取自原件：审查报告读它自己的 status，文字记录核对引用的那句确实在原件里。"""
+        for item in self.sources.get("record", []):
+            try:
+                text = Path(item["path"]).expanduser().read_text(encoding="utf-8")
+                result, quote = item.get("result"), item.get("quote")
+                if item["path"].endswith("report.json"):
+                    report = json.loads(text)
+                    result = {"PASS": "pass", "FAIL": "fail"}.get(report["status"], "none")
+                    found = report.get("peer_report", {})
+                    quote = found.get("summary") or quote
+                    item = {**item, "by": f"{report['reviewer']} {report['peer_metadata'].get('observed_model', '')}".strip(), "findings": [
+                        {name: finding.get(name) for name in ("mechanism", "message", "evidence", "consumer", "next_action")} for finding in found.get("findings", []) if finding.get("blocking")]}
+                    named = report["identity"].get("commit")
+                    if named and named != git(self.root, "rev-parse", item["commit"]).strip():
+                        raise Unreadable(f"报告审的是 {named[:7]}，登记成了 {item['commit'][:7]}")
+                elif not quote or quote not in text:
+                    raise Unreadable("引用的那句话不在原件里")
+                files = committed_files(self.root, item["commit"]) if item.get("commit") else {}
+                yield {**item, "result": result, "quote": quote, "files": files, "at": _stamp(item["at"])}
+            except (OSError, ValueError, KeyError, Unreadable, subprocess.CalledProcessError) as error:
+                self._miss(f"{item.get('kind', '记录')}：{item.get('title', item.get('path'))}", error)
+
+    def _runs(self):
+        """只读获准展示的那几次运行。同一账本里没有列出的运行，一个字也不读出来。"""
+        for item in self.sources.get("run", []):
+            try:
+                case = ledger.read(Path(item["home"]).expanduser(), item["run"], item["operator"])
+                files = committed_files(self.root, item["commit"]) if item.get("commit") else {}
+                yield {**item, "files": files, "case": case, "facts": ledger.facts(case), "key": f"{item['name']}"}
+            except (OSError, ValueError, KeyError, Unreadable, ledger.Denied) as error:
+                self._miss(f"运行 {item.get('name', item.get('run'))}", error)
+
+
+def _stamp(value) -> float:
+    return value.timestamp() if hasattr(value, "timestamp") else float(value)
+
+
+def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[dict], runs: list[dict], active: set, known: set[str]) -> dict:
+    """一项指标在 files 这个版本上的状态，只看给出的这些证据。"""
+    if item.get("na"):
+        return {"state": "na", "why": item["na"], "proof": []}
+    if item.get("build"):
+        path, _, symbol = item["build"].partition("::")
+        if path not in files or symbol and symbol not in known:
+            return {"state": "void", "why": f"还没有 {item['build']}", "proof": []}
+    now, proof = concerning(files, item.get("code", [])), []
+    for wanted in item.get("tests", []):
+        names = sorted({name for check in checks for name in check["tests"] if fnmatch.fnmatchcase(name, wanted)} or {wanted})
+        for name in names:
+            last = next((check for check in reversed(checks) if name in check["tests"]), None)
+            if last is None:
+                proof.append({"what": name, "kind": "可控", "result": "none", "why": "没有这条用例的结果"})
+                continue
+            result, detail = last["tests"][name]
+            before = {**concerning(last["files"], item.get("code", [])), test_file(name): last["files"].get(test_file(name))}
+            after = {**now, test_file(name): files.get(test_file(name))}
+            moved = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
+            passed = next((check for check in reversed(checks) if check["tests"].get(name, [""])[0] == "pass"), None)
+            entry = {
+                "what": name, "kind": "可控", "at": last["at"], "version": last["commit"], "changed": bool(last["changed"]), "source": last["path"],
+                "moved": moved, "detail": detail, "last_pass": passed and {"at": passed["at"], "version": passed["commit"]}}
+            if result in ("fail", "error"):
+                # 改了代码不算修好，要等复验。
+                proof.append({**entry, "result": "fail", "why": "代码已改，还没有复验" if moved else "实测不符"})
+            elif result == "skip":
+                proof.append({**entry, "result": "none", "why": "这条用例被跳过"})
+            elif moved:
+                proof.append({**entry, "result": "stale", "why": f"之后改过 {'、'.join(moved[:3])}{' 等' if len(moved) > 3 else ''}，原结果不再算数"})
+            else:
+                proof.append({**entry, "result": "pass", "why": "符合"})
+    if item.get("fact"):
+        proof += _real(item, now, runs)
+    for record in records:
+        if item["id"] in record.get("covers", ()):
+            proof.append({
+                "what": record["title"], "kind": record["kind"], "result": record["result"], "why": record["quote"], "at": record["at"],
+                "version": record.get("commit"), "source": record["path"], "by": record.get("by")})
+    if item.get("layer") == "value":
+        proof = [{**entry, "result": "none", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in WORTH and entry["result"] == "pass" else entry for entry in proof]
+    review = _review(item, now, records)
+    return {**_weigh(item, proof, review, active), "proof": proof, "review": review}
+
+
+def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
+    """从真实运行账本里逐项核出来的结果。旧版本的真实运行照列，但不替现在的版本作证。"""
+    found = []
+    for run in runs:
+        fact = run["facts"].get(item["fact"])
+        if fact is None:
+            continue
+        same = bool(now) and concerning(run["files"], item.get("code", [])) == now
+        result = fact["result"]
+        if result == "pass" and not same:
+            result = "stale"
+        found.append({
+            "what": f"{run['name']}：{fact['expect']}", "kind": run["nature"], "result": result, "why": fact["actual"], "at": run["case"]["opened"],
+            "version": run.get("commit"), "source": f"{run['home']}#{run['run']}", "case": run["key"], "detail": "\n".join(fact.get("detail", []))})
+    if not found:
+        return [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
+    # 每一项只看最近一次能判的运行。更早的照列，不参与判断。
+    latest = max(range(len(found)), key=lambda i: (found[i]["result"] != "none", found[i]["at"]))
+    return [entry if i == latest else {**entry, "past": True} for i, entry in enumerate(found)]
+
+
+def _review(item: dict, now: dict, records: list[dict]) -> dict:
+    """这项指标依赖的代码，有没有哪次独立审查通过或明确免审时就是现在这样。"""
+    if not item.get("code"):
+        return {"result": "na", "why": "不涉及代码"}
+    held = [record for record in records if record["kind"] in INDEPENDENT and record.get("commit") and concerning(record["files"], item["code"]) == now]
+    for kind, word in (("独立审查", "pass"), ("明确免审", "waived")):
+        for record in reversed(held):
+            if record["kind"] == kind and record["result"] == word:
+                return {"result": word, "why": f"{kind}：{record['title']}", "version": record["commit"], "source": record["path"], "at": record["at"], "quote": record["quote"]}
+    failed = next((record for record in reversed(held) if record["kind"] == "独立审查" and record["result"] == "fail"), None)
+    if failed:
+        return {"result": "fail", "why": f"独立审查未通过：{failed['title']}", "version": failed["commit"], "source": failed["path"], "at": failed["at"], "quote": failed["quote"]}
+    return {"result": "none", "why": "现在的代码还没有经过独立审查，也没有免审决定"}
+
+
+def _weigh(item: dict, proof: list[dict], review: dict, active: set) -> dict:
+    live = [entry for entry in proof if not entry.get("past") and entry["result"] in ("pass", "fail", "stale", "none") and (entry["kind"] not in ("作者自验", "审核线程", "用户决定") or item.get("layer") == "value" and entry["kind"] == "用户决定")]
+    if bad := [entry for entry in live if entry["result"] == "fail"]:
+        open_ = [entry for entry in bad if not entry.get("moved")]
+        return {"state": "fail", "why": f"{len(open_)} 条实测不符" + (f"，另有 {len(bad) - len(open_)} 条改过代码还没有复验" if len(open_) < len(bad) else "") if open_ else f"代码已改，{len(bad)} 条还没有复验"}
+    good, old = [entry for entry in live if entry["result"] == "pass"], [entry for entry in live if entry["result"] == "stale"]
+    if live and len(good) == len(live):
+        if review["result"] in ("pass", "waived", "na"):
+            return {"state": "pass", "why": review["why"] if review["result"] != "na" else "必要结果都成立"}
+        return {"state": "part", "why": f"结果成立，{review['why']}"}
+    if good:
+        return {"state": "part", "why": f"{len(good)}/{len(live)} 条有效，其余{'原证失效' if old else '缺证'}"}
+    if old:
+        return {"state": "none", "why": f"原证失效：{old[0]['why']}"}
+    if active & set(item.get("works", ())):
+        return {"state": "work", "why": "正在施工，还没有可用的结果"}
+    return {"state": "none", "why": live[0]["why"] if live else "还没有证据"}
+
+
+def gather(states) -> str:
+    found = list(states)
+    return next((state for state in ORDER if state in found), "none")
+
+
+def build(evidence: Evidence, plan: dict, head: dict) -> dict:
+    """从头重放：每来一份检查记录就重算一遍，得出各版本的状态和变化。最后一站是现在的工作区。"""
+    active = {work["id"] for work in evidence.sources.get("work", []) if work.get("stage") == "进行中"}
+    stops = [{
+        "id": check["id"], "label": f"{check['commit'][:7]}{'＋未提交' if check['changed'] else ''}", "at": check["at"], "files": check["files"],
+        "commit": check["commit"], "upto": check["at"], "known": None} for check in evidence.checks]
+    now = {"id": "now", "label": f"{head['commit'][:7]}{'＋未提交' if head['changed'] else ''}（现在）", "at": head["at"], "files": head["files"], "commit": head["commit"], "upto": head["at"]}
+    views, past = [], {}
+    for stop in [*stops, now]:
+        checks = [check for check in evidence.checks if check["at"] <= stop["upto"]]
+        records = [record for record in evidence.records if record["at"] <= stop["upto"]]
+        runs = [run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]]
+        found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"]) for item in plan["indicator"]}
+        for key, result in found.items():
+            trail = past.setdefault(key, [])
+            if not trail or trail[-1]["state"] != result["state"]:
+                trail.append({"state": result["state"], "why": result["why"], "at": stop["at"], "version": stop["label"], "was": trail[-1]["state"] if trail else None})
+        views.append({
+            "id": stop["id"], "label": stop["label"], "at": stop["at"], "commit": stop["commit"],
+            "found": found if stop is now else {key: {"state": result["state"], "why": result["why"]} for key, result in found.items()}})
+    return {
+        "made": head["at"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
+        "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "todo": evidence.sources.get("todo", []),
+        "about": evidence.sources.get("about", {}), "records": [{key: value for key, value in record.items() if key != "files"} for record in evidence.records],
+        "cases": [{"key": run["key"], "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], **run["case"]} for run in evidence.runs],
+        "checks": [{
+            "id": check["id"], "at": check["at"], "commit": check["commit"], "changed": check["changed"], "steps": check["steps"], "tests": len(check["tests"]),
+            "bad": sum(result in ("fail", "error") for result, _ in check["tests"].values())} for check in evidence.checks]}
+
+
+def symbols(root: Path) -> set[str]:
+    """源码里现有的函数和类名，用来判断一项能力建了没有。"""
+    return {name for path in (root / "src").rglob("*.py") for name in re.findall(r"^\s*(?:def|class) (\w+)", path.read_text(encoding="utf-8"), re.M)}
+
+
+def collect(root: Path, folder: Path) -> str | None:
+    """把刚跑完的检查记录收进证据目录。同一份只收一次。"""
+    made = root / "build" / "check.json"
+    if not made.exists():
+        return None
+    data = made.read_bytes()
+    found = json.loads(data)
+    target = folder / "checks" / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(found['at']))}-{found['commit'][:7]}.json"
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return target.name
+
+
+def inside_repository(place: Path) -> bool:
+    return any((folder / ".git").is_file() or (folder / ".git" / "HEAD").is_file() for folder in (place, *place.parents))
+
+
+def write(out: Path, content: dict, evidence: Evidence) -> Path:
+    """写出网页。用到的图片原样复制到旁边，不改原件。"""
+    pictures = out / "files"
+    pictures.mkdir(parents=True, exist_ok=True)
+    for run in evidence.runs:
+        for ref, name in run["case"]["files"].items():
+            if not (pictures / name).exists():
+                shutil.copyfile(Path(run["home"]).expanduser() / "originals" / ref, pictures / name)
+    data = json.dumps(content, ensure_ascii=False).replace("</", "<\\/")
+    page = (HERE / "page.html").read_text(encoding="utf-8").replace("/*DATA*/null", data).replace("{{MADE}}", html.escape(str(content["made"])))
+    draft = out / ".index.html"
+    draft.write_text(page, encoding="utf-8")
+    draft.replace(out / "index.html")
+    # 打开着的网页隔一会儿读一次这个小文件，发现有更新就提示。
+    (out / "made.js").write_text(f"window.MADE={content['made']!r};\n", encoding="utf-8")
+    return out / "index.html"
+
+
+def main(words=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", type=Path, required=True, help="证据目录，内有 sources.toml 和 checks/，须在代码仓库外")
+    parser.add_argument("--out", type=Path, help="网页写到哪里，默认是证据目录旁的 page")
+    parser.add_argument("--check", action="store_true", help="先跑一遍统一检查再刷新。退出码是检查的结论")
+    options = parser.parse_args(words)
+    folder = options.evidence.expanduser().resolve()
+    out = (options.out or folder.parent / "page").expanduser().resolve()
+    if inside_repository(out) or inside_repository(folder):
+        print("证据和网页含私有原件，请放在代码仓库外")
+        return 2
+    code = subprocess.run([sys.executable, str(ROOT / "tools" / "check.py")], cwd=ROOT).returncode if options.check else 0
+    taken = collect(ROOT, folder)
+    evidence = Evidence(folder)
+    head = {
+        "commit": git(ROOT, "rev-parse", "HEAD").strip(), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
+        "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT)}
+    content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
+    page = write(out, content, evidence)
+    counted = {}
+    for result in content["views"][-1]["found"].values():
+        counted[result["state"]] = counted.get(result["state"], 0) + 1
+    print(f"已写出 {page}\n检查记录 {taken or '没有新的'}，指标 " + "，".join(f"{STATES[state][0]} {counted[state]}" for state in STATES if state in counted))
+    for item in content["broken"]:
+        print(f"读不出：{item['what']}，{item['why']}")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

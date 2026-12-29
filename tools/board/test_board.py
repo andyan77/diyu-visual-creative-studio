@@ -1,0 +1,255 @@
+"""工作台自己的验收，全部用隔离样例，不碰真实证据。不进统一检查：工作台坏了不影响主工程的结论。
+
+运行：uv run --no-cache --offline --no-project --python 3.12 tools/board/test_board.py
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path[:0] = [str(HERE), str(ROOT / "src"), str(ROOT / "tests" / "studio")]
+
+import board  # noqa: E402
+import tomllib  # noqa: E402
+from visual import VisualCase  # noqa: E402
+
+A, B = "g.test_a.T.test_one", "g.test_b.T.test_two"
+PLAN = {"node": [], "layers": {}, "lines": {}, "indicator": [
+    {"id": "a", "title": "甲", "layer": "eng", "node": "01", "works": [1], "tests": ["g.test_a.*"], "code": ["src/a.py"]},
+    {"id": "b", "title": "乙", "layer": "eng", "node": "02", "works": [1], "tests": ["g.test_b.*"], "code": ["src/b.py"]},
+    {"id": "worth", "title": "好不好", "layer": "value", "node": "13", "works": [], "tests": ["g.test_a.*"], "code": ["src/a.py"]},
+    {"id": "never", "title": "还没建", "layer": "eng", "node": "03", "works": [], "tests": [], "code": [], "build": "src/c.py::later"},
+    {"id": "sent", "title": "实发", "layer": "sys", "node": "07", "works": [], "tests": [], "code": ["src/a.py"], "fact": "sent"},
+]}
+
+
+class BoardCase(unittest.TestCase):
+    """一个临时仓库和一个临时证据目录。每次 checked 就像真跑完一遍统一检查。"""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo, self.kept, self.clock = Path(folder.name) / "repo", Path(folder.name) / "evidence", 1000.0
+        (self.kept / "checks").mkdir(parents=True)
+        for name, text in {"src/a.py": "a = 1\n", "src/b.py": "b = 1\n", "tests/g/test_a.py": "", "tests/g/test_b.py": "", "tools/x.py": ""}.items():
+            self.put(name, text)
+        self.git("init", "-q")
+        self.sources = ""
+        self.commit("first")
+
+    def put(self, name, text):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def git(self, *words):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *words],
+                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, said):
+        self.git("add", "src", "tests", "tools")
+        self.git("commit", "-q", "--allow-empty", "-m", said)
+        return self.git("rev-parse", "HEAD")
+
+    def checked(self, **results):
+        """results：a、b 两条用例的结果，缺省都通过，写 None 就是这次没有它。"""
+        self.clock += 10
+        given = {A: results.get("a", "pass"), B: results.get("b", "pass")}
+        (self.kept / "checks" / f"{int(self.clock)}.json").write_text(json.dumps({
+            "schema": "check/1", "at": self.clock, "commit": self.git("rev-parse", "HEAD"), "changed": [], "steps": [], "files": board.working_files(self.repo),
+            "tests": {name: [result, "" if result == "pass" else "预期 1，实际 2"] for name, result in given.items() if result}}), encoding="utf-8")
+
+    def recorded(self, kind, commit, covers=(), result="pass", quote="审过了", text="审过了，没有阻断", at=None):
+        self.clock += 10
+        path = self.kept / f"note-{int(self.clock)}.md"
+        path.write_text(text, encoding="utf-8")
+        self.sources += (f'[[record]]\nkind = "{kind}"\ntitle = "{kind}"\npath = "{path}"\ncommit = "{commit}"\nresult = "{result}"\nquote = "{quote}"\n'
+                         f'covers = {json.dumps(list(covers))}\nat = {at or self.clock}\n')
+
+    def content(self):
+        (self.kept / "sources.toml").write_text(self.sources, encoding="utf-8")
+        self.evidence = board.Evidence(self.kept, self.repo)
+        self.clock += 1
+        return board.build(self.evidence, PLAN, {
+            "commit": self.git("rev-parse", "HEAD"), "changed": False, "at": max(self.clock, time.time()), "files": board.working_files(self.repo), "known": board.symbols(self.repo)})
+
+    def states(self):
+        self.now = self.content()
+        return {key: item["state"] for key, item in self.now["views"][-1]["found"].items()}
+
+
+class StateTest(BoardCase):
+    def test_green_needs_both_results_and_review(self):
+        self.checked()
+        self.assertEqual((self.states()["a"], self.states()["b"]), ("part", "part"), "只有结果，没有审查，不算通过")
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual((self.states()["a"], self.states()["b"]), ("pass", "pass"))
+
+    def test_the_author_cannot_vouch(self):
+        """作者自验和审核线程照列，不能让指标变绿。"""
+        self.checked()
+        for kind in ("作者自验", "审核线程"):
+            self.recorded(kind, self.git("rev-parse", "HEAD"), ["a"])
+        self.assertEqual(self.states()["a"], "part")
+
+    def test_one_failure_is_not_outvoted(self):
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.checked(a="fail")
+        found = self.states()
+        self.assertEqual((found["a"], found["b"]), ("fail", "pass"), "整组里别的都过，不替它变绿")
+        self.assertIn("预期 1，实际 2", self.now["views"][-1]["found"]["a"]["proof"][0]["detail"])
+
+    def test_no_evidence_is_grey_and_unbuilt_is_black(self):
+        self.checked(a=None)
+        found = self.states()
+        self.assertEqual((found["a"], found["never"], found["sent"]), ("none", "void", "none"))
+
+    def test_a_changed_version_only_voids_what_rests_on_it(self):
+        """改了 a.py：甲的原证失效转灰，乙不受影响。"""
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.states()["a"], "pass")
+        self.put("src/a.py", "a = 2\n")
+        found = self.states()
+        self.assertEqual((found["a"], found["b"]), ("none", "pass"))
+        self.assertIn("src/a.py", self.now["views"][-1]["found"]["a"]["why"])
+
+    def test_red_stays_until_it_is_checked_again(self):
+        """退化、改代码、复验：改了代码不算修好。复验通过才离开红灯，新代码没有审过就只到黄。"""
+        first = self.git("rev-parse", "HEAD")
+        self.checked()
+        self.recorded("独立审查", first)
+        self.put("src/a.py", "a = 2\n")
+        self.commit("worse")
+        self.checked(a="fail")
+        found = self.states()
+        self.assertEqual((found["a"], found["b"]), ("fail", "pass"), "只有一处退化")
+        self.assertEqual(self.now["views"][-1]["found"]["a"]["proof"][0]["last_pass"]["version"], first, "上次通过的是哪一版")
+        self.put("src/a.py", "a = 3\n")
+        self.commit("mended")
+        self.assertEqual(self.states()["a"], "fail")
+        self.assertIn("还没有复验", self.now["views"][-1]["found"]["a"]["why"])
+        self.checked()
+        self.assertEqual(self.states()["a"], "part")
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.states()["a"], "pass")
+        self.assertEqual([step["state"] for step in self.now["trail"]["a"]], ["part", "fail", "part", "pass"], "每次变化都由证据更新引起，历史照留")
+        self.assertEqual([step["state"] for step in self.now["trail"]["b"]], ["part", "pass"])
+
+    def test_controlled_results_never_prove_worth(self):
+        """专业效果只认真实证据、独立评价和用户决定。"""
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.states()["worth"], "none")
+
+    def test_evidence_that_does_not_hold_is_shown_as_broken(self):
+        """引用的话不在原件里、检查记录读不出：单列出来，不沿用旧结果，别的照常。"""
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"), quote="原件里没有这句")
+        (self.kept / "checks" / "0.json").write_text("{", encoding="utf-8")
+        self.assertEqual(self.states()["a"], "part")
+        self.assertEqual(len(self.now["broken"]), 2, self.now["broken"])
+
+
+class RunTest(VisualCase):
+    """真的走一遍可控运行，再从账本读。同一份数据里另有别人的运行和没有登记的运行。"""
+
+    def setUp(self):
+        super().setUp()
+        self.now = self.studio()
+        for run_id in ("r1", "r2"):
+            self.start(self.now, run_id)
+        self.now.deliver("r1", stand_in=True)
+        self.settle()
+        self.kept = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.kept)
+
+    def read(self, **changes):
+        item = {"name": "样例", "home": str(self.home), "run": "r1", "operator": "local-user", "nature": "可控", **changes}
+        (self.kept / "sources.toml").write_text("[[run]]\n" + "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in item.items()), encoding="utf-8")
+        return board.Evidence(self.kept, ROOT)
+
+    def print_of(self):
+        return {path.relative_to(self.home).as_posix(): (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns) for path in self.home.rglob("*") if path.is_file()}
+
+    def test_one_case_from_the_brief_to_delivery(self):
+        before = self.print_of()
+        run, = self.read().runs
+        case = run["case"]
+        self.assertEqual((run["facts"]["sent"]["result"], run["facts"]["isolated"]["result"], run["facts"]["fields"]["result"], run["facts"]["version"]["result"]), ("pass",) * 4, run["facts"])
+        listed = case["delivery"]["list"]
+        self.assertTrue(listed)
+        for name in listed:
+            scheme = case["candidates"][name]
+            self.assertIn(scheme["request_id"], {item["id"] for item in case["requests"]}, "从交付能反查到原请求")
+            self.assertIn(scheme["task_id"], case["plan"]["tasks"], "再查到计划里的任务")
+        self.assertEqual(self.print_of(), before, "看一遍，运行数据一个字节、一个时间都没变")
+
+    def test_other_runs_and_other_people_stay_out(self):
+        """没有登记的运行不进网页。登记错操作者的读不出来，不给内容。"""
+        evidence = self.read()
+        others = {item["id"] for item in board.ledger.read(self.home, "r2", "local-user")["requests"]}
+        shown = json.dumps(evidence.runs[0]["case"], ensure_ascii=False)
+        self.assertTrue(others)
+        self.assertFalse([key for key in others if key in shown], "别的运行没有串进来")
+        denied = self.read(operator="someone-else")
+        self.assertEqual((denied.runs, len(denied.broken)), ([], 1))
+        self.assertNotIn(self.commission["text"], json.dumps(denied.broken, ensure_ascii=False))
+
+    def test_a_lost_or_altered_original_is_told(self):
+        """图的原件被换过：不拿它展示，版本那一项记为不符。"""
+        run, = self.read().runs
+        name = run["case"]["delivery"]["list"][0]
+        ref = next(iter(run["case"]["candidates"][name]["listed"][-1]["images"].values()))
+        (self.home / "originals" / ref).chmod(0o644)
+        (self.home / "originals" / ref).write_bytes(b"x")
+        run, = self.read().runs
+        self.assertEqual((run["facts"]["version"]["result"], ref in run["case"]["files"]), ("fail", False))
+
+
+class PageTest(unittest.TestCase):
+    def test_every_indicator_points_at_something_real(self):
+        """依据的用例和代码都确实存在，节点、主线和下游都对得上。没有手工填的结论。"""
+        plan = tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8"))
+        files, nodes = board.working_files(ROOT), {node["id"] for node in plan["node"]}
+        self.assertEqual(len(nodes), 13)
+        self.assertEqual(len({item["id"] for item in plan["indicator"]}), len(plan["indicator"]))
+        for item in plan["indicator"]:
+            with self.subTest(item["id"]):
+                self.assertFalse({"state", "color", "pass", "result"} & set(item), "不许手工写状态")
+                self.assertIn(item["node"], nodes)
+                self.assertLessEqual(set(item.get("down", [])), nodes)
+                self.assertLessEqual({str(line) for line in item["lines"]}, set(plan["lines"]))
+                self.assertTrue(item["expect"] and item["clause"])
+                for name in item.get("code", []):
+                    self.assertTrue(board.concerning(files, [name]), name)
+                for name in item.get("tests", []):
+                    group, module, *_ = name.split(".")
+                    self.assertTrue("*" in module or f"tests/{group}/{module}.py" in files, name)
+        self.assertEqual({str(line) for item in plan["indicator"] for line in item["lines"]}, set(plan["lines"]), "六条主线都有指标")
+        self.assertEqual({item["node"] for item in plan["indicator"]}, nodes, "十三个节点都有指标")
+
+    def test_private_places_are_refused(self):
+        """证据和网页放在代码仓库里就不写。"""
+        self.assertEqual(board.main(["--evidence", str(ROOT / "build")]), 2)
+
+    def test_the_main_project_does_not_know_the_board(self):
+        """源码、用例和统一检查都不提到工作台，拿掉它什么都不少。"""
+        for folder in ("src", "tests"):
+            for path in (ROOT / folder).rglob("*.py"):
+                self.assertNotIn("tools/board", path.read_text(encoding="utf-8"), path)
+        self.assertNotIn("board", (ROOT / "tools" / "check.py").read_text(encoding="utf-8").replace("tools/board/README.md", ""))
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    unittest.main()

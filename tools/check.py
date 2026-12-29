@@ -1,6 +1,7 @@
 """统一检查入口，本地与 CI 共用。任一必要项失败返回非零并指出失败项。
 
 先核依赖方向，再从源码构建四个可导入产物和一份交付包，用同一批产物分别验证独用、集成，和照使用说明从领取走到移除。
+每条用例的结果连同所验文件的指纹另写一份 build/check.json，供查看用，不影响这里的判定。
 """
 
 from __future__ import annotations
@@ -8,9 +9,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -47,7 +50,17 @@ import json, sys, unittest
 paths, tests, pattern = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
 sys.dont_write_bytecode = True
 sys.path[:0] = paths + [tests]
-result = unittest.TextTestRunner(verbosity=1).run(unittest.defaultTestLoader.discover(tests, pattern, top_level_dir=tests))
+class Result(unittest.TextTestResult):
+    def startTest(self, test):
+        super().startTest(test)
+        seen[test.id()] = ["pass", ""]
+seen = {}
+result = unittest.TextTestRunner(verbosity=1, resultclass=Result).run(unittest.defaultTestLoader.discover(tests, pattern, top_level_dir=tests))
+for kind, found in (("skip", result.skipped), ("fail", result.failures), ("error", result.errors)):
+    for test, detail in found:
+        name = getattr(test, "test_case", test).id()
+        seen[name] = [kind, "\\n".join(filter(None, (seen.get(name, ["", ""])[1], detail)))]
+print(json.dumps(seen))
 sys.exit(0 if result.wasSuccessful() and result.testsRun else 1)
 """
 
@@ -121,8 +134,8 @@ def build() -> tuple[Path, dict]:
     return target, manifest
 
 
-def run_tests(group: str, file: str) -> tuple[list[str], int]:
-    """在独立进程中运行一个测试文件，返回失败明细和用例数。各文件互不依赖，由调用方并行启动。"""
+def run_tests(group: str, file: str) -> tuple[list[str], int, dict[str, list[str]]]:
+    """在独立进程中运行一个测试文件，返回失败明细、用例数和逐条结果。各文件互不依赖，由调用方并行启动。"""
     paths = [str(BUILD / f"{package}.zip") for package in GROUPS[group]]
     done = subprocess.run(
         [sys.executable, "-I", "-c", BOOT, json.dumps(paths), str(TESTS / group), file],
@@ -130,7 +143,31 @@ def run_tests(group: str, file: str) -> tuple[list[str], int]:
     )
     summary = done.stderr.strip().splitlines()
     ran = sum(int(line.split()[1]) for line in summary if re.match(r"Ran \d+ tests? in", line))
-    return ([] if done.returncode == 0 else summary or [f"退出码 {done.returncode}"]), ran
+    try:
+        each = json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        each = {}  # 没跑到最后就断了，逐条结果留空，由退出码报失败。
+    return ([] if done.returncode == 0 else summary or [f"退出码 {done.returncode}"]), ran, {f"{group}.{name}": kept for name, kept in each.items()}
+
+
+def fingerprints() -> dict[str, str]:
+    """所验文件 → 内容指纹，算法与 git 相同，所以能与任一提交逐个文件对照。"""
+    files = [path for folder in ("src", "tests", "tools") for path in (ROOT / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+    return {path.relative_to(ROOT).as_posix(): hashlib.sha1(b"blob %d\0" % path.stat().st_size + path.read_bytes()).hexdigest() for path in sorted(files)}
+
+
+def write_record(steps: list[dict], manifest: dict, each: dict, files: dict[str, str]) -> None:
+    """写下这次验了什么、各条结果如何。只供查看，写不成也不改检查结论。"""
+    def git(*words: str) -> str:
+        return subprocess.run(["git", *words], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
+    try:
+        content = {
+            "schema": "check/1", "at": time.time(), "commit": git("rev-parse", "HEAD"), "changed": git("diff", "--name-only", "HEAD").splitlines(),
+            "packages": manifest["packages"], "steps": steps, "files": files, "tests": each}
+        (BUILD / "check.json").write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+    except OSError as error:
+        print(f"逐条结果没有写成：{error}")
 
 
 def check_public_files() -> list[str]:
@@ -150,9 +187,10 @@ def check_public_files() -> list[str]:
 
 
 def main() -> int:
-    failed = []
+    failed, steps, each, files = [], [], {}, fingerprints()
 
     def report(name: str, problems: list[str]) -> None:
+        steps.append({"name": name, "ok": not problems, "problems": problems})
         print(f"{'失败' if problems else '通过'} {name}", flush=True)
         for line in problems:
             print("     " + line)
@@ -164,16 +202,19 @@ def main() -> int:
     report("构建产物 " + "、".join(f"{name} {item['version']} {item['sha256'][:12]}" for name, item in manifest["packages"].items()), [])
     report(f"交付包 {target.name} {hashlib.sha256(target.read_bytes()).hexdigest()}", [])
     names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成", "delivery": "交付包，从领取到移除"}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=max(8, os.cpu_count() or 8)) as pool:
         running = {
             group: [pool.submit(run_tests, group, path.name) for path in sorted((TESTS / group).glob("test_*.py"))]
             for group in GROUPS
         }
-        for group, files in running.items():
-            done = [file.result() for file in files]
-            problems = [line for lines, _ in done for line in lines] if done else ["没有测试"]
-            report(f"{names[group]}：{sum(ran for _, ran in done)} 项", problems)
+        for group, started in running.items():
+            done = [file.result() for file in started]
+            problems = [line for lines, _, _ in done for line in lines] if done else ["没有测试"]
+            for _, _, kept in done:
+                each |= kept
+            report(f"{names[group]}：{sum(ran for _, ran, _ in done)} 项", problems)
     report("公开仓库检查", check_public_files())
+    write_record(steps, manifest, each, files)
     print("全部通过" if not failed else "未通过：" + "、".join(failed))
     return 1 if failed else 0
 
