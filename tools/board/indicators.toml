@@ -760,6 +760,11 @@ clause = "工作 5 三类固着"
 tests = ["cie.test_recurring.*", "studio.test_fixation.*"]
 code = ["src/cie/recurring.py", "src/cie/state.py", "src/studio/app.py", "src/studio/judge.py", "src/studio/apart.py"]
 down = ["11"]
+[indicator.fault]
+last = "10 主责回答：哪几对、什么原因都写了"
+first = "10 读回答：按分号切开几对，原因里的分号把后半句切成另一对"
+cause = "真实模型两次作答都读不出，两份能不能同时采用一直空着。题目举的例子又把同一件东西的两种用法引成冲突"
+basis = "已证实（真实回答原件，反例先红后绿）"
 
 [[indicator]]
 id = "10-3"
