@@ -38,7 +38,7 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 - I7 第三步（1.3.0，整批缺口只在一处数、看出固着、真图走完交付，并按用户确认的八节补充指令补创意保障与有界创意）在分支 `worktree-i7-next` 施工，还没有送审和合入。已做的、实测和没有验证的见实施方案 3.5 节第十一部分。1.2.0 的两项已知缺陷都在这里改了。1.3.0 要经独立审查，合入由用户决定。
 - 工程全景工作台在 `tools/board`，只读，可以单独移除，用法见 [tools/board/README.md](tools/board/README.md)。指标的结论只从证据算出，不手工改。另出一份脱敏摘要，用户同意上传到本人的 claude.ai 私有页面并持续更新（2026-12-28），只限 `share.py` 里列明的字段，名单变了要重新取得同意。链接、台账和证据都不入库。
 - 接续：锁定人物时要不要保住同一张脸，等用户决定，现在只保住写明的那句作用。以后可以做：计划还没有封存、锁定依据又取不到时，提示仍写“重新锁定或解除”，其中重新锁定会返回 `NOT_FOUND`，解除能走通，提示应只写走得通的；同一项目超过 25 次旧运行后变慢，查慢在哪里。
-- 真实出图从 I3.1 起累计实收 16 张，I4 另有 1 张中断没有收到、占用照计。I6 施工另实收 9 张，含试验用的错图 4 张；I6 之前的大衣试用也另计，见实施方案 3.4 节。I3.2 里普通模型直接出的三张对照图没有作过评价，不得据此声称 CIE 有增益。
+- 真实出图从 I3.1 起累计实收 16 张，I4 另有 1 张中断没有收到、占用照计。I6 施工另实收 9 张，含试验用的错图 4 张；I6 之前的大衣试用也另计，见实施方案 3.4 节。I7 第三步另实收 29 张，见 3.5 节第十一部分。I3.2 里普通模型直接出的三张对照图没有作过评价，不得据此声称 CIE 有增益。
 
 **未验证**
 
@@ -88,11 +88,12 @@ uv run --no-cache --offline --no-project --python 3.12 tools/check.py
 - 备选装不下时，同一优先级里先各留一种机制，只由 `src/cie/tasks.py` 的 `_varied` 决定。机制的可比分类由 `prepare` 引资料原句声明（使用表的 `kinds`），与任务里给创作者的目标机制是两回事。
 - 哪里反复出现只由 `src/cie/recurring.py` 给出，两份之间的关系只由 `src/studio/apart.py` 的 `between` 给出，入口是 `across`。归纳机制和共同前提的那一方看不到任务和矩阵。
 - 约定交齐没有（`fulfilled`）只由 `src/studio/review.py` 的 `fulfilled` 给出，`complete` 的含义不能动。有几个实质不同的、不够时怎样补，只由 `src/studio/apart.py` 给出，写出的每一步都要照做走得通，用例在 `tests/studio/test_distinct.py`。
-- `prepare` 的提问文字和返回栏在 `src/studio/adapt.py`，核对在 `src/studio/table.py`。提问里不提任何专业。改了提问要用真实模型重跑一次。专家的展示规范只在 `src/studio/experts.py`，与候选契约逐字相同，由 `tests/studio/test_display.py` 核对。
-- 一份方案在一项关系上只记一类作用，这一条不改。能同时做到的几类由适配分成几项关系，挤在一起的由 `table.py` 的 `_lumped` 退回。不要在 CIE 里加“谁包含谁”。几份之间要一起变的写在 `Requirement.between`，做到没有只由 `src/studio/review.py` 的 `between` 判断，用例在 `tests/studio/test_between.py`。
+- `prepare` 的提问文字和返回栏在 `src/studio/adapt.py`，核对在 `src/studio/table.py`。提问里不提任何专业。改了提问要用真实模型重跑一次。专家的展示规范只在 `src/studio/experts.py`，与候选契约逐字相同，由 `tests/studio/test_display.py` 核对。先决条件已经说了的互斥由 `table.py` 的 `_conflicts` 去掉，同一条限制只送一遍。任务和画面自相矛盾的由没有参与起草的一方指出（`clash`），没有消解就不写文件，改这一段提问要拿已知有矛盾和没有矛盾的使用表各问一次。
+- 一份方案在一项关系上只记一类作用，这一条不改。能同时做到的几类由适配分成几项关系，挤在一起的由 `table.py` 的 `_lumped` 退回。不要在 CIE 里加“谁包含谁”。几份之间要一起变的写在 `Requirement.between`，做到没有只由 `src/studio/review.py` 的 `between` 判断，用例在 `tests/studio/test_between.py`。没有变时补哪一类，只由 `src/cie/tasks.py` 的 `toward` 写进任务，用例在 `tests/cie/test_extending.py`。
 - 约定作用会被挤掉时由程序补的必保，只由 `table.py` 的 `_pinned` 决定，另记在 `Prepared.pinned`，算欠交时不看它。
 - 已列关系之外的新关系，同不同只由 `src/cie/novel.py` 给出。与以前各次比多了什么只由 `src/studio/earlier.py` 给出。每份方案的四种依据只由 `apart.py` 的 `standing` 给出，不合成总分。
 - 展示规范只管头到脚完整和白底，不管角度。全身图里自相矛盾的取景说法由 `experts.py` 的 `cropped` 认，只认说取景的，加说法时先把说衣服长短的反例写进 `tests/studio/test_display.py`。
+- 选稿页上方案只用一个叫法（`page.html` 的 `named`），被合并的写明由谁代表（`spoken`），没有放上来的商品原图写明张数。改了页面要用真图的数据副本在真浏览器里再点一遍。
 - 图位状态只由 `src/studio/review.py` 的 `Places` 给出，口径见实施方案 I3.2 第 8 条。先改这一处和 `tests/studio/test_places.py`，不在入口另加判断。
 - 一个机会现在是哪项任务，只由 `src/harness/core.py` 的 `current_plan` 给出，口径见实施方案 I3.3 第 1 至 3 条。先改这一处和 `tests/studio/opportunities.py`。留下的机会该做什么，只由 `src/studio/app.py` 的 `_settle` 决定，生效时由 `_still` 重算，不在别的入口另加核对。
 - 锁定现在有没有效，只由 `src/studio/app.py` 的 `_standing` 决定。没有派发的机会怎样接着做，只由 `src/studio/shelf.py` 的 `onward` 给出，写出的每一步都要照做走得通，用例在 `tests/studio/test_onward.py`。口径见实施方案 I3.4。

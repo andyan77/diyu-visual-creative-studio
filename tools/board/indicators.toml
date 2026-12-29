@@ -356,6 +356,24 @@ cause = "起草时没有说清哪些才算真的做不到，另一方复核时�
 basis = "已证实（五次真实适配都有同一条，另一方一次都没有指出）"
 
 [[indicator]]
+id = "03-6"
+node = "03"
+layer = "sys"
+lines = [1, 2]
+works = [2, 6]
+title = "任务正文和程序会挑到的状态不互相矛盾"
+expect = "为短途找做法的任务，不会被配上“围绕通勤”。起草时写明，没有参与起草的一方逐个操作查，没有消解不写出文件；没有矛盾的不误拦"
+clause = "补充指令第八节 3，工作 2"
+tests = ["studio.test_prepare.SpaceTest.test_a_picture_that_cannot_be_taken_never_leaves"]
+code = ["src/studio/adapt.py"]
+down = ["04", "06", "08"]
+[indicator.fault]
+last = "03 使用表：任务正文说定了为哪种用途找做法"
+first = "03 使用表：又把“用途”交给程序，从通勤、短途、两用里任取一个"
+cause = "起草时没有说清程序会从全部状态里挑，另一方也没有被要求逐个操作查"
+basis = "已证实（第二、第九次真实适配）"
+
+[[indicator]]
 id = "04-1"
 node = "04"
 layer = "eng"
@@ -1051,10 +1069,10 @@ layer = "sys"
 lines = [3, 5]
 works = [4]
 title = "几份之间要一起变的，由同一对作品核"
-expect = "标签齐全、露层变了而腰线落点没变的，不算达成；看不清的待核；两对各做到一半的不拼在一起；查询、清单和网页说的一样"
+expect = "标签齐全、露层变了而腰线落点没变的，不算达成；看不清的待核；两对各做到一半的不拼在一起；查询、清单和网页说的一样；没有变时有走得通的补法，补哪一类写进创作者收到的正文"
 clause = "补充指令第八节 2，工作 4"
-tests = ["studio.test_between.PairTest.*", "studio.test_between.AccountTest.*", "studio.test_prepare.CheckedTest.test_what_changes_between_schemes_is_carried_and_checked"]
-code = ["src/studio/review.py", "src/studio/table.py", "src/studio/adapt.py", "src/cie/observing.py"]
+tests = ["studio.test_between.PairTest.*", "studio.test_between.AccountTest.*", "studio.test_prepare.CheckedTest.test_what_changes_between_schemes_is_carried_and_checked", "cie.test_extending.ExtendingTest.test_which_kind_to_make_up_reaches_whoever_does_it"]
+code = ["src/studio/review.py", "src/studio/table.py", "src/studio/adapt.py", "src/cie/observing.py", "src/cie/tasks.py", "src/cie/planning.py"]
 down = ["12"]
 [indicator.fault]
 last = "01 委托：大衣开合变了，露层和腰线也跟着变"
@@ -1218,13 +1236,13 @@ id = "01"
 name = "矩阵边界"
 ask = "适用能力有无漏交？普通任务的新关系是否保留，同义发现是否虚增？"
 nodes = ["02", "03", "05", "08", "09", "10", "12"]
-items = ["02-3", "02-4", "02-5", "03-1", "03-2", "03-3", "03-4", "05-3", "08-4", "10-7", "10-8", "10-9", "12-3", "05-6", "03-5"]
+items = ["02-3", "02-4", "02-5", "03-1", "03-2", "03-3", "03-4", "05-3", "08-4", "10-7", "10-8", "10-9", "12-3", "05-6", "03-5", "03-6"]
 [[risk]]
 id = "02"
 name = "组合爆炸"
 ask = "有依据的联合在适配、构造、缩减还是选行时消失，为什么？"
 nodes = ["02", "03", "04", "05", "13"]
-items = ["02-1", "02-4", "02-5", "03-1", "03-3", "04-1", "04-2", "04-3", "04-4", "04-5", "05-1", "05-2", "05-3", "13-2", "04-6", "03-5"]
+items = ["02-1", "02-4", "02-5", "03-1", "03-3", "04-1", "04-2", "04-3", "04-4", "04-5", "05-1", "05-2", "05-3", "13-2", "04-6", "03-5", "03-6"]
 [[risk]]
 id = "03"
 name = "变量分散、机制集中"
@@ -1291,7 +1309,7 @@ name = "专业上值得探索"
 items = ["02-1", "02-2", "02-3", "02-4", "02-5"]
 [[path]]
 name = "算法可构造"
-items = ["03-1", "03-2", "03-3", "03-4", "04-1", "04-2", "04-3", "04-4", "04-5", "04-6", "03-5"]
+items = ["03-1", "03-2", "03-3", "03-4", "04-1", "04-2", "04-3", "04-4", "04-5", "04-6", "03-5", "03-6"]
 [[path]]
 name = "获得机会"
 items = ["05-1", "05-2", "05-3", "05-4", "05-5", "05-6"]
