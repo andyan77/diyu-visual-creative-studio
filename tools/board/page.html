@@ -48,7 +48,7 @@ th,td{padding:9px 12px;border-top:1px solid var(--line);text-align:left;vertical
 thead th{border-top:0;font-size:13px;color:var(--dim);font-weight:600;background:var(--bg)}
 .grid td,.grid th{text-align:center;padding:6px}.grid th:first-child{text-align:left;min-width:190px}
 .grid a{display:inline-flex;gap:3px;flex-wrap:wrap;justify-content:center}
-.dot{width:13px;height:13px;border-radius:50%;background:var(--c);display:inline-block}.part.dot,.part i{background:#e3a008}
+.dot{width:13px;height:13px;border-radius:50%;background:var(--c);display:inline-block}.part.dot,.chip.part i{background:#e3a008}
 dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;margin:0}dt{color:var(--dim)}dd{margin:0}
 details{border-top:1px solid var(--line);padding:9px 0}details:first-of-type{border-top:0}summary{cursor:pointer}
 details[open]>summary{margin-bottom:8px}
@@ -63,7 +63,7 @@ ul{margin:0;padding-left:20px}
 </style>
 </head>
 <body>
-<header><div class="wrap bar"><b>工程全景工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label></div></header>
+<header><div class="wrap bar"><b>工程全景工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 06-2、R1、D3" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
 <main class="wrap" id="main"></main>
 <script>
 const D=/*DATA*/null;
@@ -92,12 +92,14 @@ function home(){
   return `<section><h1>${esc(about.goal||'')}</h1><p class="dim" style="margin-top:8px">正在看 ${esc(view().label)}，更新于 ${when(view().at)}。${last?`最近一次统一检查 ${last.tests} 条用例，不符 ${last.bad} 条。`:'还没有统一检查的记录。'}真实运行 ${D.cases.length} 次，审查与决定 ${D.records.length} 条。</p>
   ${now()?'':'<p class="new" style="margin-top:10px">这是当时版本的状态。证据明细只在现在的版本里展开。</p>'}
   ${D.broken.length?`<p class="new" style="margin-top:10px">有 ${D.broken.length} 份证据读不出来，相关指标没有沿用旧结果：${D.broken.map(b=>esc(b.what+'，'+b.why)).join('；')}</p>`:''}</section>
+  ${tracks()}
   <section><h2>四个层次分开看</h2><div class="cards">${layers}</div></section>
   <section><h2>已确认的故障</h2>${lines(bad,'没有实测不符的指标。')}</section>
-  <section><h2>等你决定</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<div class="item"><span class="tag">待裁决</span><b>${esc(a.what)}</b><p>${esc(a.effect)}</p><p><small>建议：${esc(a.advice)}</small></p></div>`).join('')}</div>`:'<p class="dim">目前没有要你裁决的事。</p>'}</section>
+  <section><h2>等你决定</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<div class="item"><span class="tag">待裁决</span><b>${esc(a.what)}</b><p>${esc(a.facts||'')}</p><p>影响：${esc(a.effect)}</p>${(a.options||[]).length?`<p>可选：${a.options.map(esc).join('；')}</p>`:''}<p><small>建议：${esc(a.advice)}${a.meanwhile?`。等待期间：${esc(a.meanwhile)}`:''}</small></p></div>`).join('')}</div>`:'<p class="dim">目前没有要你裁决的事。</p>'}</section>
   <section><h2>十三个技术节点</h2><div class="flow">${flow}</div></section>
   <section><h2>六项工作</h2><div class="scroll"><table><thead><tr><th>工作</th><th>施工进度</th><th>验收状态</th><th>现在</th><th>下一步</th></tr></thead><tbody>${works}</tbody></table></div><p style="margin-top:8px"><small>施工进度由施工方填写。验收状态只从证据算出，两者互不影响。</small></p></section>
   <section><h2>三个步骤</h2><div class="cards">${D.steps.map(s=>`<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.state)}</p><small>${esc(s.left)}</small></div>`).join('')}</div></section>
+  ${sync()}
   <section><h2>部分成立</h2>${lines(part,'没有。')}</section>
   <section><h2>还没有有效证据</h2>${lines(wait,'没有。')}</section>`}
 
@@ -107,7 +109,7 @@ function node(id){const n=N.find(x=>x.id===id),l=I.filter(i=>i.node===id);if(!n)
   <section><h2>指标</h2>${lines(l,'这个节点还没有指标。')}</section>`}
 
 const names={pass:'符合',fail:'不符',none:'缺证',stale:'原证失效',waived:'免审'};
-function proof(p){return `<details><summary>${chip(p.result==='stale'?'stale':p.result,names[p.result])} ${p.past?'<span class="tag">更早的运行，不参与判断</span> ':''}<span>${esc(p.what)}</span> <small>${esc(p.kind)}　${short(p.version)}${p.changed?'＋未提交':''}　${when(p.at)}</small></summary><dl><dt>结果</dt><dd>${esc(p.why)}</dd>${p.moved&&p.moved.length?`<dt>之后改过</dt><dd>${p.moved.map(m=>`<code>${esc(m)}</code>`).join('<br>')}</dd>`:''}<dt>上次通过</dt><dd>${p.last_pass?short(p.last_pass.version)+'　'+when(p.last_pass.at):p.result==='pass'?'就是这一次':'没有通过的记录'}</dd>${p.by?`<dt>作出判断的</dt><dd>${esc(p.by)}</dd>`:''}<dt>原件</dt><dd><code>${esc(p.source||'没有')}</code>${p.case?`　<a href="#/case/${encodeURIComponent(p.case)}">打开这次运行</a>`:''}</dd></dl>${p.detail?`<pre style="margin-top:8px">${esc(p.detail)}</pre>`:''}</details>`}
+function proof(p){return `<details><summary>${chip(p.result==='stale'?'stale':p.result,names[p.result])} ${p.past?'<span class="tag">更早的运行，不参与判断</span> ':''}<span>${esc(p.what)}</span> <small>${esc(p.kind)}　${short(p.version)}${p.changed?'＋未提交':''}　${when(p.at)}</small></summary><dl><dt>结果</dt><dd>${esc(p.why)}</dd>${p.moved&&p.moved.length?`<dt>之后改过</dt><dd>${p.moved.map(m=>`<code>${esc(m)}</code>`).join('<br>')}</dd>`:''}<dt>上次通过</dt><dd>${p.last_pass?short(p.last_pass.version)+'　'+when(p.last_pass.at):p.result==='pass'?'就是这一次':'没有通过的记录'}</dd>${p.by?`<dt>作出判断的</dt><dd>${esc(p.by)}</dd>`:''}<dt>编号和原件</dt><dd>${p.no?`<a href="${p.no[0]==='R'?`#/case/${encodeURIComponent(p.case)}`:`#/doc/${encodeURIComponent(p.no)}`}">${esc(p.no)}</a>　`:''}<code>${esc(p.source||'没有')}</code>${p.case?`　<a href="#/case/${encodeURIComponent(p.case)}">打开这次运行</a>`:''}</dd></dl>${p.detail?`<pre style="margin-top:8px">${esc(p.detail)}</pre>`:''}</details>`}
 function one(id){const i=byId[id];if(!i)return '<p>没有这项指标。</p>';const r=st(i),n=N.find(x=>x.id===i.node),f=i.fault,full=D.views[D.views.length-1].found[id],trail=D.trail[id]||[];
   const bad=(full.proof||[]).filter(p=>p.result==='fail'),lp=bad.map(p=>p.last_pass).find(Boolean);
   const seen=bad.map(p=>(p.detail||p.why||'').trim().split('\n').filter(Boolean).pop()).filter(Boolean);
@@ -137,26 +139,27 @@ function cases(key,pickd,back){
   const cur=things.find(t=>t.id===pickd)||things[0];
   const facts=Object.values(c.facts).map(f=>`<tr><td>${chip(f.result==='none'?'none':f.result,names[f.result])}</td><td>${esc(f.expect)}</td><td>${esc(f.actual)}${f.detail.length?`<ul>${said(f.detail)}</ul>`:''}</td></tr>`).join('');
   return `<section><h1>同案追踪</h1><div class="row" style="margin-top:10px">${D.cases.map(x=>`<a class="tag" ${x===c?'style="background:var(--ink);color:#fff"':''} href="#/case/${encodeURIComponent(x.key)}">${esc(x.key)}</a>`).join('')}</div></section>
-  <section class="card"><dl><dt>运行</dt><dd>${esc(c.run)}　<span class="tag">${esc(c.nature)}</span> ${c.rehearsal?'<span class="tag">选定、确认和同意都是演练</span>':''}　程序 ${short(c.commit)}　${when(c.opened)}</dd><dt>说明</dt><dd>${esc(c.note)}</dd><dt>委托原话</dt><dd>${esc(c.commission.text)}</dd></dl></section>
+  <section class="card"><dl><dt>运行</dt><dd><code>${esc(c.no)}</code>　${esc(c.run)}　<span class="tag">${esc(c.nature)}</span> ${c.rehearsal?'<span class="tag">选定、确认和同意都是演练</span>':''}　程序 ${short(c.commit)}　${when(c.opened)}</dd><dt>说明</dt><dd>${esc(c.note)}</dd><dt>委托原话</dt><dd>${esc(c.commission.text)}</dd></dl></section>
   <section><h2>逐项核对</h2><div class="scroll"><table><tbody>${facts}</tbody></table></div></section>
   <section class="two"><div><h2>选一项来追</h2>${things.map(t=>`<a class="pick" ${t===cur?'aria-current="true"':''} href="${base}/${encodeURIComponent(t.id)}${back?'/back':''}">${esc(t.name)}<br><small>${esc(t.mark)}　${esc(t.id)}</small></a>`).join('')||'<p class="dim">这次运行没有规划任务。</p>'}</div>
   <div>${cur?`<div class="row" style="margin-bottom:16px"><a class="tag" ${back?'':'style="background:var(--ink);color:#fff"'} href="${base}/${encodeURIComponent(cur.id)}">从委托往后追</a><a class="tag" ${back?'style="background:var(--ink);color:#fff"':''} href="${base}/${encodeURIComponent(cur.id)}/back">从交付往回查</a></div>${chain(c,cur,R,back)}`:''}</div></section>`}
 function chain(c,cur,R,back){
   const k=cur.k,t=cur.t,rel=t&&c.matrix.relations[t.relation],req=k?R[k.request_id]:c.requests.find(r=>cur.place&&r.position.startsWith(cur.place));
   const drawn=k?k.drawn:[],last=k&&k.listed[k.listed.length-1],cea=last?c.ceas[last.cea]:k&&Object.values(c.ceas).filter(a=>a.candidate===k.id).pop();
+  const have=(c.stages[cur.id]||{have:[]}).have;
   const steps=[
-   ['01','委托与商品事实',!!c.commission.text,`<p>${esc(c.commission.text)}</p><details><summary>商品事实 ${c.commission.facts.length} 条，必须保持 ${c.commission.fixed.length} 条</summary><ul>${said(c.commission.facts.map(f=>f.text))}${said(c.commission.fixed.map(f=>'必须保持：'+f.text))}</ul></details>${pics(c.commission.images.map(i=>({...i,label:i.source})))}`],
-   ['02–03','专业关系与任务字段',!!rel||!!(t&&t.relation==='open'),rel?`<p><b>${esc(rel.label)}</b>　看哪里：${esc(rel.observe)}</p><ul>${said(rel.effects.map(e=>'可能的作用：'+e.text))}</ul>${(rel.sources||[]).length?`<details><summary>专业原文依据</summary><pre>${esc(JSON.stringify(rel.sources,null,1))}</pre></details>`:''}`:'<p>开放发现，不指定已列关系。</p>'],
-   ['04–05','选行',!!t,t?`<p>${esc(t.text)}</p><dl><dt>操作和范围</dt><dd>${esc(t.operator)}　${esc(t.scope)}</dd><dt>指定的状态</dt><dd>${esc((t.states||[]).map(s=>`${s.dimension}=${s.state}`).join('，')||'没有指定，留给专家')}</dd><dt>方法参数</dt><dd>${esc(Object.entries(t.parameters||{}).map(([a,b])=>`${a}=${b}`).join('，')||'没有写')}</dd><dt>想试的作用</dt><dd>${esc((t.fills||[]).map(f=>f.relation+' → '+f.effect).join('，')||'没有写')}</dd></dl>`:''],
-   ['06–07','组包、实发与实收',!!(req&&req.sent),req?`<p>${esc(req.position)}　状态 ${esc(req.state)}　收件证明 ${esc(req.visibility||'未知')}　${req.host?esc(req.host.model+' '+req.host.version):'执行端没有报告型号'}</p>${text('实际发出的全文',req.sent)}`:''],
-   ['08','专家原返',!!(req&&req.raw),req?text('原返全文',req.raw):''],
-   ['08','入档的候选',!!k,k?`<p>${esc(k.proposal)}</p><dl><dt>关键关系</dt><dd><ul>${said(k.key_relations)}</ul></dd><dt>成立条件</dt><dd>${[].concat(k.conditions||[]).length?`<ul>${said(k.conditions)}</ul>`:'<b>这一栏是空的。</b>是确实没有条件，还是写在了别处，要对照原返。'}</dd></dl>`:''],
-   ['09','送拍',drawn.some(d=>R[d.request]&&R[d.request].sent),drawn.map(d=>text(`${d.view}${d.predecessor?'（重出）':''}　${d.state}`,(R[d.request]||{}).sent)).join('')],
-   ['09','真图',drawn.some(d=>d.pictures.length)||!!(cea&&cea.images.length),pics(drawn.length?drawn.flatMap((d,n)=>d.pictures.map(p=>({...p,label:`${d.view} 第 ${n+1} 版${d.predecessor?'，重出':''}`}))):(cea?cea.images.map(p=>({...p,label:p.view||'带来的图'})):[]))],
-   ['09','独立观察',!!(k&&k.viewings.length),k?k.viewings.map(v=>`<details><summary>${esc(v.by||'独立观察者')}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.goods)}</p><ul>${said(Object.entries(v.seen||{}).map(([a,b])=>a+'：'+b))}</ul></details>`).join(''):''],
-   ['10','主责判断',!!(k&&(k.observations.length||k.appraisals.length)),k?k.observations.map(v=>`<details><summary>实际作用　响应 ${esc(v.response)}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.basis)}</p><p>作用：${esc(Object.entries(v.effects||{}).map(([a,b])=>a+'='+b).join('，'))}</p>${(v.flaws||[]).length?`<p>图的问题：${esc(v.flaws.map(f=>f.text).join('；'))}</p>`:''}</details>`).join('')+k.appraisals.map(v=>`<details><summary>值不值得交　${esc(v.verdict)}</summary><p>${esc(v.basis)}</p></details>`).join(''):''],
-   ['11–12','取舍与清单',!!(k&&(k.listed.length||k.left_out.length)),k?`${k.rankings.map(r=>`<details><summary>在“${esc(r.subject)}”里的次序</summary><p>${esc(r.reason||'没有写理由')}</p></details>`).join('')}${k.listed.length?`<p>列入 ${k.listed.length} 份清单，位置 ${esc(JSON.stringify(last.positions||''))}</p>`:''}${k.left_out.length?`<p>没有列入：${esc(k.left_out[k.left_out.length-1].reasons.join('；'))}</p>`:''}`:''],
-   ['12','同版 CEA',!!cea,cea?`<dl><dt>对应的方案</dt><dd>${esc(cea.candidate)} ${k&&cea.candidate===k.id?'，与候选同版':''}</dd><dt>成立条件</dt><dd><ul>${said(cea.conditions)||'空'}</ul></dd><dt>图</dt><dd>${cea.images.map(i=>`<code>${esc(i.ref.slice(0,12))}</code>`).join('　')||'没有'}</dd><dt>还没定的</dt><dd>${esc((cea.unresolved||[]).map(u=>typeof u==='string'?u:JSON.stringify(u)).join('；')||'没有')}</dd></dl>`:'']];
+   ['01','委托与商品事实',have[0],`<p>${esc(c.commission.text)}</p><details><summary>商品事实 ${c.commission.facts.length} 条，必须保持 ${c.commission.fixed.length} 条</summary><ul>${said(c.commission.facts.map(f=>f.text))}${said(c.commission.fixed.map(f=>'必须保持：'+f.text))}</ul></details>${pics(c.commission.images.map(i=>({...i,label:i.source})))}`],
+   ['02–03','专业关系与任务字段',have[1],rel?`<p><b>${esc(rel.label)}</b>　看哪里：${esc(rel.observe)}</p><ul>${said(rel.effects.map(e=>'可能的作用：'+e.text))}</ul>${(rel.sources||[]).length?`<details><summary>专业原文依据</summary><pre>${esc(JSON.stringify(rel.sources,null,1))}</pre></details>`:''}`:'<p>开放发现，不指定已列关系。</p>'],
+   ['04–05','选行',have[2],t?`<p>${esc(t.text)}</p><dl><dt>操作和范围</dt><dd>${esc(t.operator)}　${esc(t.scope)}</dd><dt>指定的状态</dt><dd>${esc((t.states||[]).map(s=>`${s.dimension}=${s.state}`).join('，')||'没有指定，留给专家')}</dd><dt>方法参数</dt><dd>${esc(Object.entries(t.parameters||{}).map(([a,b])=>`${a}=${b}`).join('，')||'没有写')}</dd><dt>想试的作用</dt><dd>${esc((t.fills||[]).map(f=>f.relation+' → '+f.effect).join('，')||'没有写')}</dd></dl>`:''],
+   ['06–07','组包、实发与实收',have[3],req?`<p>${esc(req.position)}　状态 ${esc(req.state)}　收件证明 ${esc(req.visibility||'未知')}　${req.host?esc(req.host.model+' '+req.host.version):'执行端没有报告型号'}</p>${text('实际发出的全文',req.sent)}`:''],
+   ['08','专家原返',have[4],req?text('原返全文',req.raw):''],
+   ['08','入档的候选',have[5],k?`<p>${esc(k.proposal)}</p><dl><dt>关键关系</dt><dd><ul>${said(k.key_relations)}</ul></dd><dt>成立条件</dt><dd>${[].concat(k.conditions||[]).length?`<ul>${said(k.conditions)}</ul>`:'<b>这一栏是空的。</b>是确实没有条件，还是写在了别处，要对照原返。'}</dd></dl>`:''],
+   ['09','送拍',have[6],drawn.map(d=>text(`${d.view}${d.predecessor?'（重出）':''}　${d.state}`,(R[d.request]||{}).sent)).join('')],
+   ['09','真图',have[7],pics(drawn.length?drawn.flatMap((d,n)=>d.pictures.map(p=>({...p,label:`${d.view} 第 ${n+1} 版${d.predecessor?'，重出':''}`}))):(cea?cea.images.map(p=>({...p,label:p.view||'带来的图'})):[]))],
+   ['09','独立观察',have[8],k?k.viewings.map(v=>`<details><summary>${esc(v.by||'独立观察者')}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.goods)}</p><ul>${said(Object.entries(v.seen||{}).map(([a,b])=>a+'：'+b))}</ul></details>`).join(''):''],
+   ['10','主责判断',have[9],k?k.observations.map(v=>`<details><summary>实际作用　响应 ${esc(v.response)}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.basis)}</p><p>作用：${esc(Object.entries(v.effects||{}).map(([a,b])=>a+'='+b).join('，'))}</p>${(v.flaws||[]).length?`<p>图的问题：${esc(v.flaws.map(f=>f.text).join('；'))}</p>`:''}</details>`).join('')+k.appraisals.map(v=>`<details><summary>值不值得交　${esc(v.verdict)}</summary><p>${esc(v.basis)}</p></details>`).join(''):''],
+   ['11–12','取舍与清单',have[10],k?`${k.rankings.map(r=>`<details><summary>在“${esc(r.subject)}”里的次序</summary><p>${esc(r.reason||'没有写理由')}</p></details>`).join('')}${k.listed.length?`<p>列入 ${k.listed.length} 份清单，位置 ${esc(JSON.stringify(last.positions||''))}</p>`:''}${k.left_out.length?`<p>没有列入：${esc(k.left_out[k.left_out.length-1].reasons.join('；'))}</p>`:''}`:''],
+   ['12','同版 CEA',have[11],cea?`<dl><dt>对应的方案</dt><dd>${esc(cea.candidate)} ${k&&cea.candidate===k.id?'，与候选同版':''}</dd><dt>成立条件</dt><dd><ul>${said(cea.conditions)||'空'}</ul></dd><dt>图</dt><dd>${cea.images.map(i=>`<code>${esc(i.ref.slice(0,12))}</code>`).join('　')||'没有'}</dd><dt>还没定的</dt><dd>${esc((cea.unresolved||[]).map(u=>typeof u==='string'?u:JSON.stringify(u)).join('；')||'没有')}</dd></dl>`:'']];
   const cut=steps.findIndex(s=>!s[2]);
   const list=back?[...steps].reverse():steps;
   return `${cur.why?`<p class="new" style="margin-bottom:14px">到选行为止。没有选中的原因：${esc(cur.why)}</p>`:cut>=0?`<p class="new" style="margin-bottom:14px">最早缺原件的一步是“${steps[cut][1]}”。${cut?`在它之前的“${steps[cut-1][1]}”有原件。`:''}这一段之后没有原件的，都按未知看。</p>`:''}<div class="chain">${list.map(s=>`<div class="link ${s[2]?'pass':'none'}"><h3>${s[1]} <small>节点 ${s[0]}　${s[2]?'有原件':'没有原件，未知'}</small></h3><div class="body">${s[2]?s[3]:''}</div></div>`).join('')}</div>`}
@@ -168,13 +171,28 @@ function log(){
   <section><h2>统一检查</h2><div class="scroll"><table><thead><tr><th>时间</th><th>版本</th><th>用例</th><th>不符</th><th>各步</th></tr></thead><tbody>${[...D.checks].reverse().map(c=>`<tr><td>${when(c.at)}</td><td>${short(c.commit)}${c.changed.length?`<br><small>另有未提交：${c.changed.map(esc).join('、')}</small>`:''}</td><td>${c.tests}</td><td>${c.bad}</td><td>${c.steps.map(s=>`${s.ok?'通过':'<b>失败</b>'} ${esc(s.name)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div></section>
   <section><h2>审查、复核、评测和用户决定</h2><div class="card">${[...D.records].reverse().map(r=>`<details><summary>${chip(r.result==='waived'?'waived':r.result||'none',{pass:'通过',fail:'未通过',waived:'免审',none:'没有结论'}[r.result||'none'])} ${esc(r.kind)}　${esc(r.title)}　<small>${short(r.commit)}　${when(r.at)}</small></summary><p>${esc(r.quote)}</p>${(r.findings||[]).length?`<ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul>`:''}<p><small>原件 <code>${esc(r.path)}</code></small></p></details>`).join('')||'<p class="dim">没有登记。</p>'}</div></section>`}
 
+// ---- 按编号找。摘要页上复制来的编号，前面可以带快照号 ----
+const seek=t=>{const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
+  if(/^[0-9a-f]{10}$/.test(k))return `#/snap/${k}`;if(byId[k])return snap&&snap!==D.share.snapshot?`#/snap/${snap}/${k}`:`#/i/${k}`;if(N.some(n=>n.id===k))return `#/node/${k}`;
+  const run=D.cases.find(c=>c.no===k)||D.cases.find(c=>c.stages[k]);if(run)return `#/case/${encodeURIComponent(run.key)}${w[1]||run.no!==k?'/'+encodeURIComponent(w[1]||k):''}`;
+  if(D.records.some(x=>x.no===k)||D.checks.some(x=>x.id===k))return `#/doc/${encodeURIComponent(k)}`;return `#/lost/${encodeURIComponent(t.trim())}`};
+function snap(id,key){const l=(D.share||{}).snapshots||[],x=l.find(q=>q.id===id);if(!x)return `<section><h1>没有快照 ${esc(id)}</h1><p>本机没有出过这一份，或不在这份证据目录里。</p></section>`;const show=key?[[key,x.states[key]]]:Object.entries(x.states);
+  return `<section><h1>快照 ${esc(id)}</h1><p class="dim">${esc(x.label)}，${when(x.at)} 算出${id===D.share.snapshot?'，就是现在这一份':'。下面是当时的状态，点开看现在的依据'}</p></section><section class="list">${show.map(([k,v])=>`<a class="item" href="#/i/${k}"><span>${v?chip(v[0]):'那时没有'}</span><span><b>${esc((byId[k]||{}).title||k)}</b> <small>${k}${v&&byId[k]&&v[0]!==st(byId[k]).state?`　现在是 ${S[st(byId[k]).state][1]}`:''}</small></span></a>`).join('')}</section>`}
+function doc(no){const r=D.records.find(x=>x.no===no),c=D.checks.find(x=>x.id===no);
+  if(r)return `<section><small>${esc(no)}　${esc(r.kind)}</small><h1>${esc(r.title)}</h1><p style="margin-top:8px">${esc(r.quote)}</p></section><section class="card"><dl><dt>版本</dt><dd>${short(r.commit)}</dd><dt>时间</dt><dd>${when(r.at)}</dd><dt>作出判断的</dt><dd>${esc(r.by||'没有写')}</dd><dt>原件</dt><dd><code>${esc(r.path)}</code></dd></dl></section>${(r.findings||[]).length?`<section><h2>阻断</h2><div class="card"><ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul></div></section>`:''}`;
+  return c?`<section><small>统一检查</small><h1>${esc(no)}</h1><p style="margin-top:8px">${when(c.at)}，版本 ${short(c.commit)}，${c.tests} 条用例，不符 ${c.bad} 条</p></section><section class="card"><dl><dt>各步</dt><dd>${c.steps.map(q=>`${q.ok?'通过':'<b>失败</b>'} ${esc(q.name)}`).join('<br>')}</dd><dt>原件</dt><dd><code>证据目录 checks/${esc(no)}.json</code></dd></dl></section>`:''}
+const ACT={held:'没有获准，不发',same:'已同步',send:'可以发',verify:'先回读核对',stale:'太旧，不发',refused:'没有出页'};
+const sync=()=>{const x=D.share;if(!x)return '';const u=x.sent[x.sent.length-1];return `<section><h2>可上传的摘要</h2><div class="card"><dl><dt>最新本机结果</dt><dd>${x.snapshot?`快照 <code>${x.snapshot}</code>，${Math.round(x.bytes/1024)} KB，页面在证据目录旁的 <code>share/预览.html</code>`:esc(x.why)}</dd><dt>最后成功发布</dt><dd>${x.done?`快照 <code>${x.done.id}</code>，${when(x.done.made)}　<a href="${esc(x.url)}">${esc(x.url)}</a>`:'还没有'}</dd><dt>待同步</dt><dd>${x.done?(x.pending.length?x.pending.map(k=>`<a href="#/i/${k}">${k}</a>`).join('　'):'没有状态差异'):'全部'}</dd><dt>现在能不能发</dt><dd>${esc(ACT[x.action]||x.action)}：${esc(x.why)}${u&&u.state!=='confirmed'?`。上一次 ${esc(u.id)} ${u.state==='failed'?'没有发成，旧页还停在最后成功的那一版':'结果未知'}`:''}</dd></dl></div></section>`};
+const tracks=()=>D.tracks.length?`<section><h2>两件交付</h2><div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${D.tracks.map(t=>`<div class="card"><h3 style="margin-bottom:8px">${esc(t.name)}</h3><dl>${[['版本',t.version],['正在做',t.now],['已交付',t.done],['待验证',t.wait],['阻断',t.block],['下一步',t.next]].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b||'没有记录')}</dd>`).join('')}</dl></div>`).join('')}</div></section>`:'';
+
 function draw(){
   const [,a,b,c,d]=location.hash.split('/').map(decodeURIComponent);
   const tabs=[['','全景'],['line','六条主线'],['case','同案追踪'],['log','故障与历史']];
   $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['node','i'].includes(a))?'aria-current="page"':''}>${n}</a>`).join('');
   $('#pick').innerHTML=D.views.map((v,n)=>`<option value="${n}" ${n===at?'selected':''}>${esc(v.label)}　${when(v.at)}</option>`).reverse().join('');
-  $('#main').innerHTML=a==='node'?node(b):a==='i'?one(b):a==='line'?cross(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():home();
+  $('#main').innerHTML=a==='node'?node(b):a==='i'?one(b):a==='line'?cross(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?`<section><h1>没有找到 ${esc(b)}</h1><p>可以输入指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`:home();
 }
+$('#find').onsubmit=e=>{e.preventDefault();const t=$('#code').value;if(t.trim())location.hash=seek(t)};
 $('#pick').onchange=e=>{at=+e.target.value;draw()};
 addEventListener('hashchange',()=>{draw();scrollTo(0,0)});draw();
 // 每分钟读一次旁边的 made.js。证据更新、网页重写之后，打开着的旧页会提示。

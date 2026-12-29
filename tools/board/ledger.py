@@ -102,7 +102,7 @@ def read(home: Path, run_id: str, operator: str) -> dict:
             item["left_out"] += [{"delivery": key, "reasons": hidden.get("reasons", [])} for hidden in content["not_listed"] if hidden["id"] == name]
     grant = inputs.get("grant") or {}
     return {
-        "run": run_id, "project": run["project"], "kind": run["kind"], "opened": opened, "rehearsal": bool(inputs.get("rehearsal")),
+        "run": run_id, "continues": "continuation" in inputs, "project": run["project"], "kind": run["kind"], "opened": opened, "rehearsal": bool(inputs.get("rehearsal")),
         "grant": {name: grant.get(name) for name in ("limits", "uses", "concurrency")},
         "commission": {
             "text": commission.get("text") or spec.get("text"), "facts": spec.get("facts", []), "fixed": spec.get("fixed", []), "open": spec.get("open", []),
@@ -164,6 +164,41 @@ def _cea(content: dict, ref: str, kept: Originals) -> dict:
     return {
         "ref": ref, "candidate": inner.get("id"), "conditions": inner.get("conditions"), "key_relations": inner.get("key_relations"), "proposal": inner.get("proposal"), "task": content.get("task"),
         "images": [{**{name: image.get(name) for name in ("ref", "candidate", "view", "request_id", "reused")}, "file": kept.picture(image.get("ref"), image.get("media_type"))} for image in content.get("images", [])], "unresolved": content.get("unresolved"), "verdict": content.get("verdict")}
+
+
+STAGES = (
+    ("01", "委托与商品事实"), ("02–03", "专业关系与任务字段"), ("04–05", "选行"), ("06–07", "组包、实发与实收"), ("08", "专家原返"), ("08", "入档的候选"),
+    ("09", "送拍"), ("09", "真图"), ("09", "独立观察"), ("10", "主责判断"), ("11–12", "取舍与清单"), ("12", "同版 CEA"))
+
+
+def stages(case: dict) -> dict[str, dict]:
+    """每个方案、没成方案的机会和没选中的任务，在 STAGES 的每一步有没有原件。两个网页都读这一份，不各算各的。"""
+    requests, tasks, relations = {item["id"]: item for item in case["requests"]}, case["plan"]["tasks"], case["matrix"]["relations"]
+
+    def line(task, request, scheme=None) -> list[bool]:
+        drawn = scheme["drawn"] if scheme else []
+        cea = None
+        if scheme:
+            cea = case["ceas"].get(scheme["listed"][-1]["cea"]) if scheme["listed"] else next((item for item in reversed(case["ceas"].values()) if item["candidate"] == scheme["id"]), None)
+        return [bool(found) for found in (
+            case["commission"]["text"], task and (task.get("relation") in relations or task.get("relation") == "open"), task, request and request["sent"], request and request["raw"], scheme,
+            any((requests.get(each["request"]) or {}).get("sent") for each in drawn), any(each["pictures"] for each in drawn) or cea and cea["images"],
+            scheme and scheme["viewings"], scheme and (scheme["observations"] or scheme["appraisals"]), scheme and (scheme["listed"] or scheme["left_out"]), cea)]
+
+    found, placed = {}, set()
+    for name, scheme in case["candidates"].items():
+        request = requests.get(scheme["request_id"])
+        if request:
+            placed.add(request["position"].rsplit("/", 1)[0])
+        mark = "已列入清单" if scheme["listed"] else "没有列入" if scheme["left_out"] else "还没有组织清单"
+        found[name] = {"mark": mark, "have": line(tasks.get(scheme["task_id"]), request, scheme)}
+    for row in case["plan"]["rows"]:
+        place = f"{row['batch']}/{row['opportunity']}"
+        if place not in placed:
+            found[place] = {"mark": "没有形成方案", "have": line(tasks.get(row["task_id"]), next((item for item in case["requests"] if item["position"].startswith(f"{place}/")), None))}
+    for item in case["plan"]["unselected"]:
+        found[item["task_id"]] = {"mark": "没有选中", "have": line(tasks.get(item["task_id"]), None)}
+    return found
 
 
 # ---- 另行核对的事实。每项写明预期、实测和不符的地方 ----

@@ -28,6 +28,7 @@ ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 
 import ledger  # noqa: E402
+import share  # noqa: E402
 
 STATES = {
     "fail": ("红", "未通过"), "part": ("黄", "部分成立"), "pass": ("绿", "本范围通过"), "work": ("蓝", "建设或验证中"),
@@ -102,7 +103,8 @@ class Evidence:
 
     def _records(self):
         """审查、复核、评测和用户决定。结论取自原件：审查报告读它自己的 status，文字记录核对引用的那句确实在原件里。"""
-        for item in self.sources.get("record", []):
+        for number, item in enumerate(self.sources.get("record", []), 1):
+            item = {**item, "no": f"D{number}"}
             try:
                 text = Path(item["path"]).expanduser().read_text(encoding="utf-8")
                 result, quote = item.get("result"), item.get("quote")
@@ -125,7 +127,8 @@ class Evidence:
 
     def _runs(self):
         """只读获准展示的那几次运行。同一账本里没有列出的运行，一个字也不读出来。"""
-        for item in self.sources.get("run", []):
+        for number, item in enumerate(self.sources.get("run", []), 1):
+            item = {**item, "no": f"R{number}"}
             try:
                 case = ledger.read(Path(item["home"]).expanduser(), item["run"], item["operator"])
                 files = committed_files(self.root, item["commit"]) if item.get("commit") else {}
@@ -160,7 +163,7 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
             moved = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
             passed = next((check for check in reversed(checks) if check["tests"].get(name, [""])[0] == "pass"), None)
             entry = {
-                "what": name, "kind": "可控", "at": last["at"], "version": last["commit"], "changed": bool(last["changed"]), "source": last["path"],
+                "what": name, "kind": "可控", "at": last["at"], "version": last["commit"], "changed": bool(last["changed"]), "source": last["path"], "no": last["id"],
                 "moved": moved, "detail": detail, "last_pass": passed and {"at": passed["at"], "version": passed["commit"]}}
             if result in ("fail", "error"):
                 # 改了代码不算修好，要等复验。
@@ -177,7 +180,7 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
         if item["id"] in record.get("covers", ()):
             proof.append({
                 "what": record["title"], "kind": record["kind"], "result": record["result"], "why": record["quote"], "at": record["at"],
-                "version": record.get("commit"), "source": record["path"], "by": record.get("by")})
+                "version": record.get("commit"), "source": record["path"], "no": record["no"], "by": record.get("by")})
     if item.get("layer") == "value":
         proof = [{**entry, "result": "none", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in WORTH and entry["result"] == "pass" else entry for entry in proof]
     review = _review(item, now, records)
@@ -196,8 +199,8 @@ def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
         if result == "pass" and not same:
             result = "stale"
         found.append({
-            "what": f"{run['name']}：{fact['expect']}", "kind": run["nature"], "result": result, "why": fact["actual"], "at": run["case"]["opened"],
-            "version": run.get("commit"), "source": f"{run['home']}#{run['run']}", "case": run["key"], "detail": "\n".join(fact.get("detail", []))})
+            "what": f"{run['name']}：{fact['expect']}", "kind": run["nature"], "result": result, "why": fact["actual"] + ("。那是更早的程序，之后代码改过，要在现在的版本上再跑" if result == "stale" else ""), "at": run["case"]["opened"],
+            "version": run.get("commit"), "source": f"{run['home']}#{run['run']}", "no": run["no"], "case": run["key"], "detail": "\n".join(fact.get("detail", []))})
     if not found:
         return [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
     # 每一项只看最近一次能判的运行。更早的照列，不参与判断。
@@ -263,12 +266,12 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
                 trail.append({"state": result["state"], "why": result["why"], "at": stop["at"], "version": stop["label"], "was": trail[-1]["state"] if trail else None})
         views.append({
             "id": stop["id"], "label": stop["label"], "at": stop["at"], "commit": stop["commit"],
-            "found": found if stop is now else {key: {"state": result["state"], "why": result["why"]} for key, result in found.items()}})
+            "found": found if stop is now else {key: {"state": result["state"], "why": result["why"], "review": {"result": result.get("review", {}).get("result", "na")}} for key, result in found.items()}})
     return {
         "made": head["at"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
-        "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "todo": evidence.sources.get("todo", []),
+        "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "tracks": evidence.sources.get("track", []),
         "about": evidence.sources.get("about", {}), "records": [{key: value for key, value in record.items() if key != "files"} for record in evidence.records],
-        "cases": [{"key": run["key"], "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], **run["case"]} for run in evidence.runs],
+        "cases": [{"key": run["key"], "no": run["no"], "stages": ledger.stages(run["case"]), "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], **run["case"]} for run in evidence.runs],
         "checks": [{
             "id": check["id"], "at": check["at"], "commit": check["commit"], "changed": check["changed"], "steps": check["steps"], "tests": len(check["tests"]),
             "bad": sum(result in ("fail", "error") for result, _ in check["tests"].values())} for check in evidence.checks]}
@@ -333,11 +336,14 @@ def main(words=None) -> int:
         "commit": git(ROOT, "rev-parse", "HEAD").strip(), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT)}
     content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
+    # 摘要页出不出得来，都不影响本机这一页。
+    content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"))
     page = write(out, content, evidence)
     counted = {}
     for result in content["views"][-1]["found"].values():
         counted[result["state"]] = counted.get(result["state"], 0) + 1
     print(f"已写出 {page}\n检查记录 {taken or '没有新的'}，指标 " + "，".join(f"{STATES[state][0]} {counted[state]}" for state in STATES if state in counted))
+    print(f"可上传的摘要：{content['share']['why']}" + (f"，快照 {content['share']['snapshot']}，{content['share']['bytes'] // 1024} KB" if "snapshot" in content["share"] else ""))
     for item in content["broken"]:
         print(f"读不出：{item['what']}，{item['why']}")
     return code

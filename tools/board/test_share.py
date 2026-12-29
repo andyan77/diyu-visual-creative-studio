@@ -1,0 +1,273 @@
+"""可上传摘要的验收：字段、私有标记、两端一致、发布先后，以及在真浏览器里点一遍。全部用隔离样例，不联网。
+
+运行：uv run --no-cache --offline --no-project --python 3.12 tools/board/test_share.py
+浏览器那几条要一个 Chromium，用环境变量 BOARD_BROWSER 指明；没有就跳过，并说明没有验过。
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import test_board
+from test_board import A, B, ROOT, BoardCase, RunTest, board
+
+import share  # noqa: E402  test_board 已把工作台目录放进路径
+import tomllib
+
+REAL = tomllib.loads((Path(__file__).resolve().parent / "indicators.toml").read_text(encoding="utf-8"))
+MARK = "隔离标记第七号仓库的秘密原文"
+
+
+def shown(folder: Path) -> dict:
+    """从待发页里读回它带的数据，和看的人拿到的一样。"""
+    return json.loads(re.search(r'id="data">(.*?)</script>', (folder / "待发.html").read_text(encoding="utf-8"), re.S).group(1))
+
+
+class SummaryTest(BoardCase):
+    def setUp(self):
+        super().setUp()
+        self.out = self.kept.parent / "share"
+        self.consent = {"fields": share.contract(), "quote": "同意"}
+
+    def produced(self, consent=None):
+        self.states()
+        named = [{**{name: f"节点{number}的{name}" for name in ("name", "ask", "owner", "input", "work", "context", "output")}, "id": number, "next": []} for number in ("01", "02", "03", "07", "13")]
+        self.now["plan"] = {**self.now["plan"], "node": named, "layers": REAL["layers"], "lines": REAL["lines"]}
+        return share.produce(self.now, self.out, consent)
+
+    def test_both_ends_show_the_same_thing(self):
+        """同一次计算的每项状态、理由和数目，待发页与本机逐项相同；预期另由样例的事实推出，不取自程序。"""
+        approved = self.commit("second")
+        self.recorded("独立审查", approved)
+        self.checked(b="fail")
+        self.produced()
+        told = shown(self.out)["now"]
+        local = self.now["views"][-1]["found"]
+        self.assertEqual({key: value["state"] for key, value in told["views"][-1]["found"].items()}, {key: value["state"] for key, value in local.items()})
+        self.assertEqual(told["views"][-1]["found"]["a"]["state"], "pass", "用例通过，又经过独立审查")
+        self.assertEqual(told["views"][-1]["found"]["b"]["state"], "fail", "用例实测不符")
+        self.assertEqual(sum(told["counts"].values()), len(local))
+        self.assertEqual(told["found"]["b"]["proof"][0]["count"], {"fail": 1})
+        self.assertEqual(told["found"]["b"]["proof"][0]["cases"], [B])
+
+    def test_words_written_by_hand_stay_unless_marked(self):
+        self.sources += f'[[work]]\nid = 1\nname = "工作{MARK}"\nstage = "进行中"\nnow = "{MARK}"\nnext = ""\n[[track]]\nname = "主工程"\nshare = true\nnow = "可以说的进展"\n'
+        self.checked()
+        self.assertEqual(self.produced()["action"], "held")
+        told = shown(self.out)["now"]
+        self.assertEqual((told["works"][0]["name"], told["works"][0]["now"], told["tracks"][0]["now"]), (share.HELD, share.HELD, "可以说的进展"))
+        self.assertNotIn(MARK, (self.out / "待发.html").read_text(encoding="utf-8"))
+
+    def test_anything_unsure_takes_the_page_down_and_leaves_the_local_one(self):
+        """标了可上传，内容却和审查原文相同，或带路径、邮箱：撤下待发页，本机照样出。"""
+        self.recorded("独立审查", self.commit("second"), quote=MARK, text=f"结论：{MARK}")
+        self.checked()
+        self.assertEqual(self.produced()["action"], "held")
+        for words in (f"审查说{MARK}", "见 /home/someone/x", "写信给 a.b@example.com", "sk-abcdefghijklmnop"):
+            with self.subTest(words):
+                kept, self.sources = self.sources, self.sources + f'[[track]]\nname = "主工程"\nshare = true\nnow = "{words}"\n'
+                found = self.produced()
+                self.assertEqual((found["action"], (self.out / "待发.html").exists(), (self.out / "预览.html").exists()), ("refused", False, False), found)
+                self.assertTrue(self.now["views"][-1]["found"], "本机结果照常")
+                self.sources = kept
+        self.assertEqual(self.produced()["action"], "held", "改掉以后又能出页")
+
+    def test_a_field_nobody_approved_is_refused(self):
+        self.checked()
+        self.states()
+        summary = share.summarize(self.now)
+        self.assertLessEqual(share.paths(summary), share.FIELDS)
+        with self.assertRaisesRegex(share.Unsafe, "名单外的字段 detail"):
+            share.inspect("", {**summary, "detail": "多出来的"}, self.now, "")
+
+    def test_what_may_be_sent_and_when(self):
+        """没有同意不发；相同内容不重发；旧的不盖新的；没核对过就先核对；说没发成的，旧页算停在上一版。"""
+        self.checked()
+        self.assertEqual(self.produced()["action"], "held")
+        self.assertEqual(self.produced({**self.consent, "revoked": "2026-12-28"})["action"], "held")
+        self.assertEqual(self.produced({**self.consent, "fields": "别的名单"})["action"], "held")
+        first = self.produced(self.consent)
+        self.assertEqual(first["action"], "send")
+        page, old = (self.out / "待发.html").read_text(encoding="utf-8"), json.loads((self.out / "summary.json").read_text(encoding="utf-8"))
+        outlet = share.Outlet(self.out)
+        outlet.sent(old, "https://claude.ai/artifact/x")
+        self.assertEqual(self.produced(self.consent)["action"], "verify", "结果未知，不接着发")
+        self.assertEqual(share.Outlet(self.out).confirm(page.replace(old["snapshot"], "0000000000")), "unknown", "回读不是这一版")
+        self.assertEqual(share.Outlet(self.out).confirm("<html>打不开</html>"), "unknown")
+        self.assertEqual(share.Outlet(self.out).confirm(page), "confirmed")
+        again = self.produced(self.consent)
+        self.assertEqual((again["action"], again["snapshot"], again["pending"]), ("same", first["snapshot"], []), "内容相同，换个时候算也是同一个快照")
+        self.checked(a="fail")
+        newer = self.produced(self.consent)
+        self.assertEqual((newer["action"], newer["pending"]), ("send", ["a", "worth"]))
+        now = json.loads((self.out / "summary.json").read_text(encoding="utf-8"))
+        outlet = share.Outlet(self.out)
+        with self.assertRaises(share.Unsafe):
+            outlet.sent(now, "https://claude.ai/artifact/other")
+        outlet.sent(now, "https://claude.ai/artifact/x")
+        outlet.failed()
+        self.assertEqual(share.Outlet(self.out).confirmed()["id"], first["snapshot"], "没发成，旧页还是上一版")
+        self.assertEqual(self.produced(self.consent)["action"], "send")
+        outlet = share.Outlet(self.out)
+        outlet.sent(now, "https://claude.ai/artifact/x")
+        self.assertEqual(outlet.confirm((self.out / "待发.html").read_text(encoding="utf-8").replace(str(json.loads((self.out / "summary.json").read_text())["made"]), str(now["made"]))), "confirmed")
+        self.assertEqual(share.Outlet(self.out).decide(old, self.consent)[0], "stale", "晚到的旧快照盖不回去")
+
+    def test_a_past_snapshot_can_be_looked_up(self):
+        self.checked()
+        first = self.produced()["snapshot"]
+        self.checked(a="fail")
+        kept = {item["id"]: item["states"]["a"][0] for item in self.produced()["snapshots"]}
+        self.assertEqual((len(kept), kept[first]), (2, "part"))
+
+    def test_only_more_delivered_counts_as_better(self):
+        """搜索多了、实交没多，不算整体增益。委托或上限不同不比。"""
+        def run(no, planned, given, group="g", continues=False):
+            return {"no": no, "continues": continues, "group": group, "funnel": {"可选任务": 9, "排上": planned, "成方案": planned, "有真图": planned, "合格": planned, "实际交出": given}}
+        self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 6, 2))["verdict"], "没有整体增益")
+        self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 3, 3))["verdict"], "实际交出多了")
+        self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 6, 5, "h"))["verdict"], "不可比")
+        self.assertEqual(share.gain(run("R1", 3, 2), run("R2", 3, 3, continues=True))["verdict"], "不可比", "接续带着前一次的成果")
+
+
+class NodeTest(BoardCase):
+    """用真的指标定义，检查结果是造的。"""
+
+    def told(self, wrong=()):
+        self.clock += 10
+        names = {name for item in REAL["indicator"] for name in item.get("tests", [])}
+        tests = {name.replace("*", "test_x"): ["fail" if any(name.startswith(each) for each in wrong) else "pass", ""] for name in names}
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        (self.kept / "checks" / f"{int(self.clock)}.json").write_text(json.dumps({
+            "schema": "check/1", "at": self.clock, "commit": head["commit"], "changed": [], "steps": [], "files": head["files"], "tests": tests}), encoding="utf-8")
+        (self.kept / "sources.toml").write_text("", encoding="utf-8")
+        content = board.build(board.Evidence(self.kept, ROOT), REAL, head)
+        out = self.kept.parent / "share"
+        self.assertEqual(share.produce(content, out)["action"], "held")
+        return content["views"][-1]["found"], shown(out)["now"]["views"][-1]["found"]
+
+    def test_a_broken_link_shows_red_beside_a_condition_that_arrived(self):
+        """节点 06：有效条件已送达成立，失效关系已隔离失败。后者两端都要显红，前者不受牵连。"""
+        item = next(item for item in REAL["indicator"] if item["id"] == "06-2")
+        other = next(item for item in REAL["indicator"] if item["id"] == "06-1")
+        self.assertFalse(set(item["tests"]) & set(other["tests"]), "两项各有各的用例")
+        for found in self.told(item["tests"]):
+            self.assertEqual((found["06-1"]["state"], found["06-2"]["state"]), ("part", "fail"), found["06-1"])
+
+    def test_one_scheme_fitting_both_still_leaves_one_short(self):
+        """节点 11：甲乙各要一份，只有一份两样都行，真的主工程仍说缺 1 份，换次序不变；这条用例一坏，11-1 两端都红。"""
+        code = ("import sys; sys.path[:0]=['src','tests/cie']; from test_owed import BOTH, board; from cie.state import owing\n"
+                "for want in (BOTH, BOTH[::-1]):\n f=board(('e2','e2'),('e1','e1'),want); print(sum(d.short for d in owing(f.follow().state, f.plan.wanted)))")
+        told = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(told.stdout.split(), ["1", "1"], told.stderr)
+        item = next(item for item in REAL["indicator"] if item["id"] == "11-1")
+        for found in self.told(item["tests"]):
+            self.assertEqual(found["11-1"]["state"], "fail")
+
+
+class PrivateRunTest(RunTest):
+    """真的走一遍可控运行。运行名、说明、委托、方案、收发全文都不许出现在待发页里。"""
+    test_one_case_from_the_brief_to_delivery = test_other_runs_and_other_people_stay_out = test_a_lost_or_altered_original_is_told = None
+
+    def test_nothing_private_leaves(self):
+        evidence = self.read(name=f"运行{MARK}", note=MARK)
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        content = board.build(evidence, REAL, head)
+        self.assertEqual(share.produce(content, self.kept / "share")["action"], "held")
+        text = (self.kept / "share" / "待发.html").read_text(encoding="utf-8") + (self.kept / "share" / "summary.json").read_text(encoding="utf-8")
+        case, = content["cases"]
+        originals = [MARK, case["commission"]["text"], str(self.home), *(item["proposal"] for item in case["candidates"].values()), *(item["text"] for item in case["plan"]["tasks"].values())]
+        self.assertTrue(all(originals))
+        self.assertEqual([part[:20] for part in originals if part in text], [])
+        run, = shown(self.kept / "share")["now"]["runs"]
+        self.assertEqual({key for key in case["stages"]}, {item["id"] for item in run["things"]})
+        listed = [item for item in run["things"] if item["mark"] == "已列入清单"]
+        self.assertEqual((len(listed), run["funnel"]["实际交出"]), (len(case["delivery"]["list"]),) * 2)
+        for item in listed:
+            self.assertEqual(item["have"], [True] * 12, "交出的方案，从委托到同版 CEA 每一步都有原件")
+
+
+CHROME = os.environ.get("BOARD_BROWSER")
+
+
+@unittest.skipUnless(CHROME, "没有指明浏览器（BOARD_BROWSER），页面上的点击没有验过")
+class BrowserTest(SummaryTest):
+    """在真浏览器里打开预览页点一遍。每段脚本把看到的写进 title，再取出来核。"""
+    for _name in [name for name in dir(SummaryTest) if name.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def setUp(self):
+        super().setUp()
+        self.profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.profile.cleanup)
+
+    def see(self, script: str, route="now", width=1280, spoil=""):
+        """打开页面，跑一段脚本，取回它的返回值。同一个 profile，相当于同一台设备。"""
+        page = (self.out / "预览.html").read_text(encoding="utf-8")
+        probe = self.out / "probe.html"
+        probe.write_text(page.replace("<title>", f"<script>{spoil}</script><title>", 1).replace("</body></html>", "<script>addEventListener('load',async()=>{const wait=()=>new Promise(r=>setTimeout(r,60)),Q=s=>document.querySelector(s),T=()=>document.body.innerText;let r;try{r=await(async()=>{" + script + "})()}catch(e){r='出错 '+e}document.documentElement.setAttribute('data-got',JSON.stringify(r))})</script></body></html>"), encoding="utf-8")
+        done = subprocess.run([CHROME, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={self.profile.name}", f"--window-size={width},900", "--virtual-time-budget=4000", "--dump-dom", f"{probe.as_uri()}#{route}"], capture_output=True, text=True, timeout=60)
+        got = re.search(r'data-got="([^"]*)"', done.stdout)
+        self.assertTrue(got, done.stderr[-500:])
+        told = json.loads(got.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+        self.assertFalse(isinstance(told, str) and told.startswith("出错"), told)
+        return told
+
+    def test_change_since_the_last_look(self):
+        """首次说没有记录；点了“看过了”才记；切历史、刷新都不清掉；新快照里的失败标成自上次查看的新增失败。"""
+        self.checked()
+        self.produced()
+        self.assertIn("这台设备还没有查看记录", self.see("return T()"))
+        self.assertIn("这台设备还没有查看记录", self.see("return T()"), "只是刷新，不算看过")
+        self.assertIn("记住了", self.see("Q('#seen').click();await wait();return Q('#said').innerText"))
+        self.assertIn("没有变化", self.see("return T()"))
+        self.checked(a="fail")
+        self.produced()
+        self.assertTrue(self.see("location.hash='history';await wait();Q('[data-at=\"0\"]').click();await wait();return T().includes('回到本次快照')||T().includes('正在看')"))
+        told = self.see("return [Q('#base').selectedOptions[0].innerText,T()]")
+        self.assertIn("自上次查看", told[0])
+        self.assertIn("新增失败 2 项", told[1], "甲坏了，靠同一条用例的“好不好”也坏了")
+        self.assertIn("2 项实测不符，先看这里", told[1])
+
+    def test_without_storage_it_still_works_and_says_so(self):
+        self.checked()
+        self.produced()
+        spoil = "Object.defineProperty(window,'localStorage',{get(){throw new Error('no')}})"
+        self.assertIn("存不下查看记录", self.see("Q('#seen').click();await wait();return Q('#said').innerText", spoil=spoil))
+
+    def test_filter_and_place_are_kept_on_the_way_back(self):
+        self.checked(b="fail")
+        self.produced()
+        told = self.see("""const f=Q('#f-state');f.value='fail';f.dispatchEvent(new Event('change',{bubbles:true}));await wait();const n=document.querySelectorAll('#hits .item').length;
+            Q('#hits .item').click();await wait();const one=T();Q('[data-return]').click();await wait();return [n,one,Q('#f-state').value,document.querySelectorAll('#hits .item').length]""", route="map")
+        self.assertEqual((told[0], told[2], told[3]), (1, "fail", 1))
+        self.assertIn("首次可证偏差", told[1])
+        self.assertIn("还没有定位", told[1], "没有定位过的，写未知")
+
+    def test_history_goes_back_and_returns(self):
+        self.checked()
+        self.checked(a="fail")
+        self.produced()
+        told = self.see("Q('[data-at=\"0\"]').click();await wait();location.hash='i-a';await wait();const old=T();Q('#back').click();await wait();location.hash='i-a';await wait();return [old,T()]", route="history")
+        self.assertIn("当时的状态", told[0])
+        self.assertNotIn("未通过", told[0].split("这项的历史")[0])
+        self.assertIn("未通过", told[1].split("这项的历史")[0])
+
+    def test_no_sideways_scroll_on_a_phone(self):
+        self.checked(b="fail")
+        self.produced()
+        wide = self.see("const l=[];for(const h of ['now','map','runs','worth','asks','history','i-a','i-b']){location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)l.push([h,document.documentElement.scrollWidth])}return l", width=500)
+        self.assertEqual(wide, [])
+
+
+del RunTest, BoardCase
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    unittest.main()

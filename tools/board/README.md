@@ -45,6 +45,30 @@ uv run --no-cache --offline --no-project --python 3.12 tools/board/board.py --ev
 
 指标定义在 `indicators.toml`，只写判断依据和去哪里取证，不写结论。加一项指标时写明用例、依赖的代码和条款。
 
+## 可以离开本机的摘要
+
+每次刷新，同一次计算结果另写一份脱敏摘要，放在证据目录旁的 `share/`：`预览.html` 直接打开看，`待发.html` 是要发布的那一页，`summary.json` 是它带的全部数据，`outlet.json` 是发布台账。
+
+- **带什么**　字段名单写在 `share.py` 的 `FIELDS`，多一个就不出页。手写的说明要在 `sources.toml` 里标 `share = true` 才带，其余写“说明只在本机”。
+- **不带什么**　委托、专业资料、收发全文、方案、判断和审查原文、图、报错明细、路径。出页前拿这些原文逐字比一遍，连续 10 个字相同就撤下待发页，本机页照常。
+- **先看授权**　`sources.toml` 的 `[upload]` 写用户同意的原话和 `fields`（字段名单的指纹）。没有写、写了 `revoked`，或名单变了，都不发。
+- **发布**　这里不联网。由获准的会话发布到同一个链接，发完记回来：
+
+```bash
+uv run --no-cache --offline --no-project --python 3.12 tools/board/share.py --share <share 目录> next
+```
+
+`next` 说现在能不能发，`sent --url <链接>` 记下已提交，`confirm --page <回读到的页面>` 核对快照、时间和每项状态，一致才算发出，`failed` 记没有发成。上一次结果未知时先核对，不接着发。内容相同不重发，旧快照盖不回新的。
+
+- **查回原件**　摘要上的编号粘到本机工作台的“按编号找”。
+- **单独停掉**　删掉 `share.py`、`share.html`、`test_share.py` 和 `board.py` 里用到 `share` 的几行，本机工作台和主工程都不受影响。
+
+验收在 `test_share.py`，全用隔离样例。页面上的点击要一个 Chromium，没有指明就跳过：
+
+```bash
+BOARD_BROWSER=<chrome 路径> uv run --no-cache --offline --no-project --python 3.12 tools/board/test_share.py
+```
+
 ## 移除
 
 删掉 `tools/board` 即可。源码、用例和统一检查都不引用它。证据目录和网页另外保留或删除，不影响主工程。
