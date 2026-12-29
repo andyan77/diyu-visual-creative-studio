@@ -19,8 +19,11 @@ from harness.store import Busy
 
 
 @contextmanager
-def until_stopped(executor):
-    """让模拟的 slow 一直做到取消写进账本才往下走。用先后次序代替抢时间，机器再慢也不会先做完。"""
+def until_stopped(executor, recorded=lambda: True):
+    """让模拟的 slow 一直做到取消写进账本才往下走。用先后次序代替抢时间，机器再慢也不会先做完。
+
+    recorded 是还要等到什么。要核到时处理写下的结论，就等它登记完，不然执行端可能先回报。
+    """
     execute, mine = executor._execute, threading.local()
 
     def begin(request, *rest):
@@ -28,7 +31,7 @@ def until_stopped(executor):
         return execute(request, *rest)
 
     def hold(_):
-        assert until(lambda: executor.ledger()[mine.id]["cancelled"], 30), "一直没有收到取消"
+        assert until(lambda: executor.ledger()[mine.id]["cancelled"] and recorded(), 30), "一直没有收到取消，或没有登记"
 
     with mock.patch.object(executor, "_execute", begin), mock.patch("harness.controlled.time", mock.Mock(wraps=time, sleep=hold)):
         yield
@@ -170,7 +173,7 @@ class HardLimitTest(HarnessCase):
     def test_overtime_is_stopped_at_the_limit(self):
         """时长是硬限：到时先请执行端停止，确认停止后才释放并发。"""
         harness = self.open(faults={"标题": "slow"}, request_timeout_s=1, concurrency=1)
-        with until_stopped(harness.executor):
+        with until_stopped(harness.executor, lambda: harness.query("r1")["positions"][0]["state"] != "sent"):
             done = harness.submit(task())["request"]
         self.assertEqual(done["state"], "failed")
         self.assertIn("已确认停止", done["note"])
@@ -377,7 +380,7 @@ class HardLimitTest(HarnessCase):
                         self.assertTrue(until(lambda: harness.query(name)["positions"][0]["state"] != "sent"))
                     return stopped
 
-                with until_stopped(harness.executor), mock.patch.object(harness.executor, "cancel", cancel_then_wait):
+                with until_stopped(harness.executor, lambda: worker_first or harness.query(name)["positions"][0]["state"] != "sent"), mock.patch.object(harness.executor, "cancel", cancel_then_wait):
                     first = harness.submit(task(run_id=name, grant_id=name))
                 self.assertEqual((first["request"]["state"], first["balance"]), ("failed", {"calls": 1}))
                 after = harness.resume(name)
