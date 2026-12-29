@@ -436,7 +436,7 @@ def looked(matrix) -> tuple[str, ...]:
 
 
 def left(matrix, task: TaskSpec) -> tuple[str, ...]:
-    """这项任务指定了状态之后，同一关系里还有哪些变量留给创作者定。"""
+    """这项任务里还有哪些变量没有指定，留给创作者定。"""
     return normalize(parse(Matrix, matrix)).left(task)
 
 

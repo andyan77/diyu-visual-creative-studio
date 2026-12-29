@@ -180,14 +180,18 @@ class ModelJudge:
             found = {name: answer[f"new_{name}"] for name in new if f"new_{name}" in answer}
             if NONE in found.values() and set(found.values()) != {NONE}:
                 raise ContractError("新关系的各项须一起写明")
-            named = {text: view for view, label in self.views.items() for text in (label, f"{label}图")}
-            found = {} if NONE in found.values() else {
-                **found, **({"views": [named.get(view, view) for view in split(found["views"])]} if "views" in found else {})}
+            found = {} if NONE in found.values() else {**found, **({"views": [self._view(name) for name in split(found["views"])]} if "views" in found else {})}
             shown = [self._shown(item.view, answer[f"display_{item.view}"]) for item in pictures if f"display_{item.view}" in answer]
             return parse(Observation, {
                 **({"display": shown} if shown else {}), "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
                 "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": found or None, **self._signed(q)})
         return {**self._alone(question.subject), **self._seen(pictures)}, pictures, fields, read
+
+    def _view(self, said: str) -> str:
+        """回答里写的视图名对应哪个视图。少写或多写几个字、只对得上一个的也认，对不上的原样留着。"""
+        exact = [view for view, label in self.views.items() if said in (view, label)]
+        near = [view for view, label in self.views.items() if said.removesuffix("图") in label or label in said]
+        return exact[0] if exact else near[0] if len(near) == 1 else said
 
     @staticmethod
     def _shown(view: str, said: str) -> dict:

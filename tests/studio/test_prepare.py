@@ -246,7 +246,6 @@ class CheckedTest(PackingCase):
             "条目 K9 资料里没有": add,
             "条目 K5 没有打开，也没有写原因": lambda found: found["entries"][4].pop("why"),
             "没有去向": lambda found: found["requirements"][2].update(fixed=False),
-            "没有写明这项关系原来是什么": lambda found: found["directions"][0]["operators"][0].update(start=None),
             "也没有标明是自主探索": lambda found: found["directions"][1].update(explore=None),
             "不进任何交付方向": lambda found: found["delivery"].pop(1),
             "却没有挂视图": lambda found: found["relations"][0].update(confirmed_by="preview"),

@@ -9,6 +9,7 @@ import difflib
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
+from itertools import combinations
 from typing import Literal
 
 import cie
@@ -136,6 +137,7 @@ class Checked:
 
     aside 是隔离掉的部分。它不涉及要求，就不拦。needs 是要主责先答的，这时 plan 是都按“未知”试排的。
     crowded 是约定作用排得下却没排上时怎样写就排得上，late 是只在主责确认前提之后才排不上的几项，见 _crowded。
+    alike 是只有正文不同、会被当成同一项的几处。
     """
 
     wrong: tuple[str, ...]
@@ -148,6 +150,7 @@ class Checked:
     estimate: str | None = None
     crowded: str | None = None
     late: tuple[str, ...] = ()
+    alike: tuple[str, ...] = ()
 
 
 # ---- 条目清单 ----
@@ -394,7 +397,17 @@ def check(
     if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
         return Checked(result.reasons)
     aside = tuple(f"{item.part}：{item.reason}" for item in cie.isolated(matrix))
-    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, *_crowded(effective, matrix, result.plan, opened.plan))
+    return Checked((), result.reasons, aside, needs, effective, matrix, result.plan, estimate, *_crowded(effective, matrix, result.plan, opened.plan), _alike(table))
+
+
+def _alike(table: Table) -> tuple[str, ...]:
+    """两处任务只有正文不同，规划只当一项。是不是同一个问题由写表的一方说清，程序不猜字面。"""
+    ways = [(way.relation, use) for way in table.directions for use in way.operators]
+    return tuple(
+        f"关系 {one[0]} 上的两个 {one[1].op}，“{one[1].text}”和“{two[1].text}”写法不同，变量、范围、参数和要一起考虑的关系都相同，只会当成一项，派一次。"
+        "是同一个问题就只留一处。确实是两个问题的，用 scope、parameters 或 links 写明差在哪里"
+        for one, two in combinations(ways, 2) if one[1].text != two[1].text and one[0] == two[0] and all(
+            getattr(one[1], name) == getattr(two[1], name) for name in ("op", "varies", "scope", "parameters", "links", "opens", "start")))
 
 
 def _tried(commission: Commission, matrix: Matrix) -> tuple[str | None, tuple, tuple]:
@@ -478,7 +491,7 @@ def _variables(table: Table) -> list[str]:
     wrong = _twice((item.id for item in table.variables), "变量")
     used = {name for item in table.directions for use in item.operators for name in use.varies}
     # 没有操作去变的留给创作者定。他拿到的是任务所在那项关系的资料，不在里面的谁也看不到。
-    aimed_at = {item.relation for item in table.directions if any(use.varies for use in item.operators)}
+    aimed_at = {item.relation for item in table.directions if item.operators}
     seen = used | {name for item in table.relations if item.id in aimed_at for name in item.dimensions}
     for item in table.variables:
         where = f"变量 {item.id}"
@@ -596,13 +609,9 @@ def _directions(table: Table, commission: Commission, requirements: tuple[Requir
             wrong.append(f"{where} 用的关系 {relation.id} 不进任何交付方向，做出来也交不出去")
         for use in item.operators:
             at = f"{where} 的 {use.op}"
-            if not use.start:
-                wrong.append(f"{at} 没有写明这项关系原来是什么（start）")
             if strange := sorted(set(use.parameters) - set(PARAMETERS)):
                 wrong.append(f"{at} 的方法参数 {'、'.join(strange)} 本版不支持，只能用 {'、'.join(PARAMETERS)}。不需要就不写 parameters")
             wrong += [f"{at} 的方法参数 {name} 没有写取值" for name, values in sorted(use.parameters.items()) if not values]
-            if not use.varies and use.op != "Relax":
-                wrong.append(f"{at} 没有写明变化哪个变量（varies）")
             if relation and (outside := sorted(set(use.varies) - set(relation.dimensions))):
                 wrong.append(f"{at} 变化的 {'、'.join(outside)} 不属于关系 {relation.id}，在它的观察位置看不出来")
     return wrong
@@ -721,8 +730,9 @@ def changes(before: dict, table: Table, inventory: Inventory, material: Material
         changed |= {name: [f"原文提到的 {'、'.join(cited)} 变了"] for name, cited in more.items()}
 
     def touched(table: Table) -> list[str]:
-        hit = {item.id for item in table.variables if set(item.basis) & set(changed)}
-        return sorted(item.id for item in table.directions if any(hit & set(use.varies) for use in item.operators))
+        """用得到变了的原文的方向：由程序去变的，和只给问题、整项关系都交给创作者定的。"""
+        hit, within = {item.id for item in table.variables if set(item.basis) & set(changed)}, {item.id: set(item.dimensions) for item in table.relations}
+        return sorted(item.id for item in table.directions if any(hit & (set(use.varies) or within.get(item.relation, set())) for use in item.operators))
     return {
         "from": {"name": old[1].name, "version": old[1].version, "ref": old[1].ref},
         "entries": [{"id": name, "changed": words} for name, words in sorted(changed.items())],

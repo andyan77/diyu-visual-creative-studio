@@ -41,7 +41,7 @@ class Waiting(Exception):
 class Doubt:
     """没有参与起草的一方提出的疑点：原文有的可能没展开也没说明，漏了成立条件，或关系被简化。两边的原句都附上。"""
 
-    kind: Literal["possibility", "condition", "relation"]
+    kind: Literal["possibility", "condition", "relation", "forced"]
     entry: str
     quote: str
     table: str
@@ -73,7 +73,7 @@ class Spot:
     end: int
 
 
-KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化"}
+KINDS = {"possibility": "原文有的可能没有展开也没有说明", "condition": "漏了成立条件", "relation": "关系被简化", "forced": "加了委托和资料都没有要求的限制"}
 
 INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐条核对有没有漏用。不取舍，不改写，不评价。
 资料每行前面的“12|”是行号，不是原文。
@@ -114,7 +114,10 @@ varies 只写这个任务非由你定不可的变量：换掉其中任何一个�
 priority 数字越小越先，同样要紧的写同一个数。
 serves 写它落实哪几条要求。不对应任何要求的，serves 写 []，在 explore 写明为什么值得自己去试。
 op 按真正要做的事选，不必用全：Vary 换一个状态，方向不变；Invert 把主次、因果或方向对调；Relax 拿掉 defaults 里的一条前提，写成 "opens":"前提 id"，只有它写 opens，每一条都要主责先核过才派得出去，所以只写真的挡住了委托要的选择的，也不能靠它独自承担 required 和 wanted；Reframe 换观察的主体、尺度或问题的说法；Transfer 从别的领域借一种起作用的机制，text 写明从哪个领域借什么原理；Recombine 让两项以上关系一起改变、互相依靠。
-每个操作都写 start 和 varies。Relax 可以不写 varies。
+也可以只给问题：text 写清要解决什么、怎样算解决了，varies 写 []，start 写 null。从哪里入手、动哪几样都由创作者定，程序照样把这项关系的原文、限制和条件全附给他。委托和资料没有要求非取哪几样不可的，先想一想只给问题够不够。点名要的状态、要精确照做的、必须一起变的，照样写进 varies。
+指定了变量的，start 写这项关系原来是什么样，委托和事实里看不出原来是什么样的写 null。不为凑齐格式编一个起点，也不随手挑一个变量。
+同一个问题只写一次，换个说法不算另一个。同一项关系上要问几个不同的问题，用 scope、parameters 或 links 写明差在哪里。
+text、scope、observe 和各处叫法里，不暗含委托和资料都没有要求的唯一主角、固定成员或先后次序。
 parameters 可选，写这个操作从什么角度去找办法，例如 "parameters":{"viewpoint":["具体取值"]}。用得上、说得出对这个任务有什么用才写，不需要就整项不写，不为写全而写。写了几个取值就各排一次，一般只写一个。取值用一句具体的话，会原样交给创作者。它不能代替 varies，也不能放宽事实和必须保持的。名字只能用这八个：
 "viewpoint" 视角，从谁的位置或立场看，不换服务的对象；"domain_distance" 领域距离，到同一领域、相邻领域还是很远的领域去借办法，写明是哪个领域；"abstraction" 抽象层级，在细节、关系还是系统这一层找原理；"mechanism" 目标机制，靠什么原理起作用；"open_value" 开放项取值，在准许的范围里取哪一端，或先固定哪个开放项；"radicality" 变化幅度，保守、显著还是突破；"temporal_shift" 时间尺度，看一瞬间、使用过程还是长期；"system_boundary" 系统边界，只看单件、看整体，还是连使用环境一起看。
 mechanism 可选，和 parameters 里的目标机制是两回事，写在操作这一层，例如 "mechanism":"kinds 里的 id"：它只给程序比较用，两项任务同一类就算换汤不换药，不同类的优先一起派，不会交给创作者。一个操作整个属于哪一类才写，几个取值分属不同类的、没有依据的不写。不写照样能派。
@@ -132,10 +135,11 @@ open：委托留给创作者自己定的，写一句。
 why：这次不安排的，写明原因。要求之间冲突、做不到的也写在这里。""",
 }
 
-SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。只列三类疑点：
+SPACE = """你没有参与起草。对照专业资料原文和这张使用表，只查一件事：原文给出的可能，有没有被无缘无故地压缩。另外看一处有没有反过来多加了限制。只列四类疑点：
 possibility：原文列了某种可能，表里没有展开成状态，也没有在 unused 或 why 里说明。
 condition：原文写了成立条件、限制或依赖，表里用到这一条，却没有带上。
 relation：原文说几样东西要一起成立、有先后或有方向，表里拆开了、合并了或只留了一半。kinds 把原文分开的归成一类、把原文同一类的拆成几类，或引的那句说明不了同类不同类，也列在这里。
+forced：任务点名的变量和起点，或者问题、范围、叫法里暗含的唯一主角、固定成员、先后次序，委托和原文都没有要求，却把创作者限在一条路上。委托或原文确实要求的，不算。entry 写最相关的条目，quote 照抄那一条的原句。
 只有一个状态但理由说得通的，不算。变量和状态都列在 variables 里、只是没有操作去变它的，是留给创作者定，原文会照样附给创作者，不算漏，也不算条件没有带上。原文以外新加的变量和关系，不算。不评价好坏，不建议凑数，不提表里没有打开、理由也成立的条目。没有疑点就写 []。"""
 
 
@@ -179,7 +183,7 @@ class Adapter:
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
-                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside),
+                *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.alike,
                 *(f"试排的结果：{line}" for line in (*checked.short, *filter(None, [checked.crowded])))] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
@@ -265,7 +269,7 @@ class Adapter:
             return good, [*wrong, *(f"“{item.quote}”不是资料原文，须逐字照抄" for item in found if item not in good)], []
         found, wrong = self._ask(name, {
             **self._unseen(wanted), "question": [*SPACE.splitlines(), *self._frame()]}, {
-            "doubts": '[{"kind":"possibility","entry":"条目编号","quote":"资料里的原句，逐字照抄","table":"表里对应的那句，没有就写 没有写","text":"被压缩掉的是什么"}]'}, read)
+            "doubts": '[{"kind":"possibility","entry":"条目编号","quote":"资料里的原句，逐字照抄","table":"表里对应的那句，没有就写 没有写","text":"被压缩掉的，或多加的限制，是什么"}]'}, read)
         return found or [], [f"对照专业空间的那一次有几条没有采用：{line}" for line in wrong]
 
     def _unseen(self, wanted: dict) -> dict:

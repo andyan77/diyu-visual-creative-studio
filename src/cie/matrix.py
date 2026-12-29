@@ -28,8 +28,10 @@ MEANS = {
     "Transfer": "从别的领域借一种起作用的机制，写明来源领域和原理，并让它在成果里起作用，只借外形或名词不算",
     "Recombine": "让几项关系同时改变并互相依靠，去掉一项，核心作用就不成立或明显变弱，并列堆放不算",
 }
-# 指定了状态的任务才有这两样：其余由谁定，和没有指定的变量的专业资料。
+# 指定了状态的任务写明其余由谁定。没有指定的变量，专业资料照样送。
 REST = "上面没有指定的，由你按委托和专业判断决定"
+# 只给问题的任务：研究什么、动哪几处，都不替创作者选。
+WIDE = "没有指定改哪个变量、变成什么样：从哪里入手、动哪几处、要不要换个问法，由你按委托和下面的资料决定"
 LOOSE = "参考资料，没有指定状态"
 OPEN_RULES = "没有指定、由你定的变量，定的时候要守住下面几条："
 # 开放发现不照着已列的做法走，限制只在用到时才管。
@@ -210,10 +212,10 @@ class CanonicalMatrix:
         """这项任务要求做什么。创作方和判断响应的主责拿到的是同样几句，没有指定的参数不写。最后一句是在哪里观察。
 
         只写这一行自己的变量和状态，不列其他行的。quoted 为假时不附专业依据的原文，用在给用户看的问句里。
-        指定了状态的，写明其余由创作者定，并附上同一关系里没有指定的变量的专业资料。没有指定状态的任务不加这两样。
+        指定了状态的，写明其余由创作者定，并附上同一关系里没有指定的变量的专业资料。只给问题的，写明没有指定，资料一样附上。
         留给创作者定的变量之间还可能犯的互斥和前置条件另列一段，见 _terms。
         """
-        observe = {key: item.observe for key, item in self.relations.items()}
+        observe, wide = {key: item.observe for key, item in self.relations.items()}, not task.states and self.left(task)
         lines = [f"本次任务：{task.text}", f"操作：{OPERATORS.get(task.operator, '不指定，由你自己选')}"]
         if task.fills and task.id == number(task, parted=True):
             lines.append(f"这一项去试的作用：{'；'.join(effect.text for aim in task.fills for effect in self.relations[aim.relation].effects if effect.id == aim.effect)}")
@@ -221,8 +223,11 @@ class CanonicalMatrix:
             relation = self.relations[task.relation]
             lines += [f"这种操作要做到：{MEANS[task.operator]}"] if task.operator in MEANS else []
             lines += [f"改的关系：{relation.label or relation.observe}", f"原来是：{task.start}"]
+        elif wide:
+            relation = self.relations[task.relation]
+            lines += [f"这种操作要做到：{MEANS[task.operator]}", f"围绕的关系：{relation.label or relation.observe}"]
         lines += [f"要变成：{self._said(item)}" for item in task.states]
-        lines += [REST] if task.states else []
+        lines += [REST] if task.states else [WIDE] if wide else []
         lines.append(f"作用范围：{task.scope}")
         lines += [f"{PARAMETERS[name]}：{value}" for name, value in sorted(task.parameters.items())]
         lines += [f"本次已定，不再改变：{self._said(Chosen(*item))}" for item in sorted(self.rules.settled)]
@@ -240,11 +245,12 @@ class CanonicalMatrix:
         return f"{variable.label}——{variable.states[item.state]}"
 
     def left(self, task: TaskSpec) -> tuple[str, ...]:
-        """指定了状态的任务，同一关系里还有哪些变量没有指定、本次也没有定下，留给创作者定。"""
-        if not task.states:
+        """同一关系里还有哪些变量没有指定、本次也没有定下，留给创作者定。只给问题的，要一起考虑的关系也算。开放发现不照着已列的走。"""
+        if task.direction == OPEN:
             return ()
         taken = {item.dimension for item in task.states} | {name for name, _ in self.rules.settled}
-        return tuple(name for name in self.relations[task.relation].dimensions if self.variables[name].states and name not in taken)
+        names = dict.fromkeys(name for key in ([task.relation] if task.states else reach(task)) for name in self.relations[key].dimensions)
+        return tuple(name for name in names if self.variables[name].states and name not in taken)
 
     def _sources(self, task: TaskSpec) -> list[str]:
         """指定的变量的专业依据，和留给创作者定的变量的参考资料。同一段原文只附一次，写明是哪几条、用于哪几个变量。

@@ -10,7 +10,7 @@ from collections import Counter
 from support import direction, matrix, spec, vary
 
 from cie import brief, left, plan, wished
-from cie.matrix import IF_USED, LOOSE, MEANS, OPEN_RULES, REST, normalize, number
+from cie.matrix import IF_USED, LOOSE, MEANS, OPEN_RULES, REST, WIDE, normalize, number
 from cie.planning import FIRST
 from cie.questions import Answers
 from cie.tasks import propose, rebound
@@ -656,7 +656,7 @@ class WordsTest(unittest.TestCase):
         self.assertEqual(brief(plain, task), tuple(line for line in lines if line != IF_USED and not line.startswith("- ")))
 
     def test_what_is_not_named_is_left_to_the_creator_with_its_material(self):
-        """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。没有指定状态的任务一个字不变。"""
+        """只指定关键变量：其余写明由创作者定，专业原文照样附上，标明没有指定状态。一个都没有指定的，整项关系的原文都附上。"""
         given = self.given()
         given["relations"][0]["dimensions"] = ["松紧", "明暗", "层次", "远近"]
         given["dimensions"][2]["basis"] = [{"id": "K8", "text": "原文：明暗看交界"}, {"id": "K7", "text": "原文：松紧看外沿"}]
@@ -672,9 +672,12 @@ class WordsTest(unittest.TestCase):
         self.assertNotIn("要变成：明暗", str(lines))
         given["search_directions"][0]["operators"][0]["varies"] = []
         bare = next(task for task in solve(given, 4).plan.tasks if task.direction == "甲")
-        self.assertEqual((bare.states, left(given, bare)), ((), ()))
-        for words in (REST, LOOSE):
-            self.assertNotIn(words, str(brief(given, bare)))
+        self.assertEqual((bare.states, set(left(given, bare))), ((), {"松紧", "明暗", "层次"}))
+        told = brief(given, bare)
+        self.assertEqual((told.count(WIDE), told.count(REST), [line for line in told if line.startswith("要变成")]), (1, 0, []))
+        for words in ("原文：松紧看外沿", "原文：明暗看交界", "“层次多少”是本次新发现的"):
+            self.assertEqual(str(told).count(words), 1)
+        self.assertNotIn("原文：远近", str(told), "已经定下的，不当成留给创作者定的")
 
     def test_a_source_shared_by_several_variables_is_sent_once(self):
         """三个变量共用一条原文，其中一个没有指定：只附一次，分开写明哪两个是指定的、哪一个没有指定。两个编号引的是同一段的也只附一次，两个编号都写。不同的原文一条不少，同号不同文的也算不同。"""
