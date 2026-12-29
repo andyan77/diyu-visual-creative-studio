@@ -54,6 +54,8 @@ class Desk:
             "materials": [
                 {"source": image.source, "role": image.role, "ref": image.ref}
                 for image in self.commission.images if image.source in self.commission.shown],
+            # 没有准许外露的只报张数，来源名也不带到页面上。
+            "hidden": sum(image.role == "product" and image.source not in self.commission.shown for image in self.commission.images),
         }
         key = (wanted.get("delivery") or [None])[0]
         if key:

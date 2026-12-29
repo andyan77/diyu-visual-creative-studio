@@ -285,7 +285,7 @@ class PrivacyTest(DeskCase):
                 self.assertFalse([body for body in bodies if ref in body])
             self.assertFalse([body for body in bodies if request["request_id"] in body or request["sent_text"] in body])
         self.assertEqual(self.get(f"image/{product}")[0], 404)
-        self.assertEqual(json.loads(bodies[0])["materials"], [])
+        self.assertEqual([json.loads(bodies[0])[name] for name in ("materials", "hidden")], [[], 1], "没有准许放上来的只说有几张")
         for word in ("balance", "settled", "calls", "events", str(self.home)):
             self.assertFalse([body for body in bodies if word in body], word)
         for path in ("cea/A-0000000000000000", "query", "image/", "image/../state", "record/input"):
@@ -296,6 +296,7 @@ class PrivacyTest(DeskCase):
         self.open()
         (material,) = self.state()["materials"]
         self.assertEqual(self.get(f"image/{material['ref']}")[2], (self.shelf / "product.png").read_bytes())
+        self.assertEqual(self.state()["hidden"], 0)
 
     def test_other_pages_and_other_people_cannot_get_in(self):
         self.prepared()

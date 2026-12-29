@@ -186,8 +186,10 @@ function controls() {
 }
 const title = id => data.directions.find(d => d.id === id)?.label || id;
 
+// 判断和说明里写的是方案编号，页面上叫“方案 1”，换成同一个叫法。
+const named = text => text?.replace(/C-[0-9a-f]{16}/g, id => data.cards[id]?.name || id);
 function notices() {
-  const lines = [...data.notices];
+  const lines = data.notices.map(named);
   if (data.receipt?.short.length) {
     lines.unshift(`入选 ${data.receipt.listed} 项，交齐 ${data.receipt.delivered} 项。没交齐的：` +
       data.receipt.short.map(item => `${data.cards[item.candidate]?.name || item.candidate}（${item.reasons.join("；")}）`).join("，"));
@@ -210,7 +212,7 @@ function standing() {
   const agreed = data.fulfilled === true ? "你约定要的都交齐了" : data.fulfilled === false ? "你约定要的还没有交齐" : data.fulfilled === "没有约定" ? "委托没有约定必保的任务或作用" : "约定交齐没有：未知";
   return h("div", {class: "note"}, h("p", {}, `${data.complete ? "这次派出去的方案和图都收齐了" : "这次派出去的方案和图还没有收齐"}。${agreed}`),
     data.compared?.length ? list(data.compared.map(item => `${item.what}：${item.pair.map(name => data.cards[name]?.name || name).join(" 与 ")}，${Object.entries(item.changed).map(([key, value]) => `${key}：${value}`).join("；")}`)) : null,
-    data.lacking?.length ? list(data.lacking.map(item => `还缺：${item.what}${item.short ? `，${item.short} 个` : ""}。${item.why ? item.why + "。" : ""}${item.next || ""}`)) : null);
+    data.lacking?.length ? list(data.lacking.map(item => named(`还缺：${item.what}${item.short ? `，${item.short} 个` : ""}。${item.why ? item.why + "。" : ""}${item.next || ""}`))) : null);
 }
 // 约定要几个、还缺几个。清单组织好之后，由清单自己的说明写明。
 function due() {
@@ -268,9 +270,9 @@ function tile(id, place) {
   return h("article", {class: "card" + (chosen ? " chosen" : "")}, shot(id, place?.direction), h("div", {class: "body"},
     h("div", {class: "title"}, h("span", {}, card.name), place && h("span", {class: "tag"}, `第 ${place.rank} 名`)),
     h("p", {class: "clip"}, card.proposal),
-    place && h("p", {class: "soft clip"}, place.reason), place && h("div", {}, who(place)),
+    place && h("p", {class: "soft clip"}, named(place.reason)), place && h("div", {}, who(place)),
     place?.members.length ? h("p", {class: "soft"}, "同时代表 ", place.members.map(m => h("button", {class: "link", onclick: () => view(m)}, data.cards[m].name + " "))) : null,
-    card.reasons.map(line => h("p", {class: "soft"}, line.replace(/^([\w-]+)：/, (all, name) => title(name) + "：").replace(/C-[0-9a-f]{16}/g, x => data.cards[x]?.name || x))),
+    card.reasons.map(line => h("p", {class: "soft"}, named(line.replace(/^([\w-]+)：/, (all, name) => title(name) + "：")))),
     chosen && h("span", {class: "tag"}, "已选定"), card.problems.length ? h("span", {class: "tag warn"}, "没有交齐") : null));
 }
 
@@ -283,11 +285,13 @@ async function view(id, showing) {
   const now = shots.find(item => item.ref === showing) || shots[0], chosen = data.choices.some(item => item.candidate === id);
   const size = cea?.images.find(item => item.ref === now?.ref);
   const effects = Object.entries(cea?.observed?.effects || {});
+  const spoken = Object.values(data.cards).flatMap(other => other.placements.filter(place => place.members.includes(id)).map(place => [place.direction, other]));
   const block = (name, ...children) => h("div", {}, h("h3", {}, name), ...children);
   box.replaceChildren(h("div", {class: "open"},
     h("div", {class: "stage"},
       now ? h("a", {href: "image/" + now.ref, target: "_blank", rel: "noopener", title: "在新标签页打开原图"}, picture(now.ref, `${card.name} ${now.label}`)) : h("span", {class: "none"}, "还没有图"),
-      h("div", {class: "strip"}, shots.map(item => h("button", {"aria-pressed": String(item === now), onclick: () => view(id, item.ref)}, picture(item.ref, ""), item.label)))),
+      h("div", {class: "strip"}, shots.map(item => h("button", {"aria-pressed": String(item === now), onclick: () => view(id, item.ref)}, picture(item.ref, ""), item.label))),
+      data.hidden ? h("p", {class: "soft"}, `有 ${data.hidden} 张商品原图没有放到这一页，请对照手里的原件。要在这里对照，委托里把它们的来源写进 shown`) : null),
     h("div", {class: "cea"},
       h("div", {class: "row"}, h("h2", {}, card.name), h("button", {onclick: () => box.close(), autofocus: true}, "关闭")),
       card.problems.length ? h("div", {class: "note"}, "这一项没有交齐，暂时不能选定：" + card.problems.join("；")) : null,
@@ -303,7 +307,7 @@ async function view(id, showing) {
         cea.unresolved.length ? block("待复验", list(cea.unresolved)) : null,
         effects.length ? block("画面里实际看到", list(effects.map(([key, item]) =>
           `${data.relations[key]}：${item.text || {unknown: "看不清", not_applicable: "不涉及"}[item.effect]}（${item.level === "confirmed" ? "有图为证" : "只有文字，没有图证"}）`)),
-          h("p", {class: "soft"}, RESPONSES[cea.observed.response], "。", cea.observed.basis), who(cea.observed)) : null,
+          h("p", {class: "soft"}, RESPONSES[cea.observed.response], "。", named(cea.observed.basis)), who(cea.observed)) : null,
         data.lockable && effects.some(([, item]) => item.level === "confirmed" && item.text) ? block("锁定局部，只换别的", h("div", {class: "chips"},
           effects.filter(([, item]) => item.level === "confirmed" && item.text).map(([key]) => {
             const on = data.locks.some(item => item.candidate === id && item.relation === key);
@@ -311,8 +315,9 @@ async function view(id, showing) {
           }))) : null,
         cea.observed?.discovery && block("已列关系之外的新发现", h("p", {}, `${cea.observed.discovery.relation}。作用于${cea.observed.discovery.subject}，${cea.observed.discovery.effect}。在${cea.observed.discovery.where}看到`),
           h("p", {class: "soft"}, cea.observed.discovery.level === "confirmed" ? "有图为证" : `没有图证：${cea.observed.discovery.lack || "只有文字"}`)),
-        cea.verdict && block("是否合格", h("p", {}, ANSWERS[cea.verdict.verdict], "。", cea.verdict.basis), cea.verdict.develop && h("p", {class: "soft"}, "还可深化：", cea.verdict.develop), who(cea.verdict)),
-        card.placements.length ? block("在哪些方向入选", card.placements.map(place => h("p", {}, h("button", {class: "link", onclick: () => { box.close(); change({direction: [place.direction]}); }}, `${title(place.direction)} 第 ${place.rank} 名`), "　", place.reason))) : null,
+        cea.verdict && block("是否合格", h("p", {}, ANSWERS[cea.verdict.verdict], "。", named(cea.verdict.basis)), cea.verdict.develop && h("p", {class: "soft"}, "还可深化：", named(cea.verdict.develop)), who(cea.verdict)),
+        card.placements.length || spoken.length ? block("在哪些方向入选", card.placements.map(place => h("p", {}, h("button", {class: "link", onclick: () => { box.close(); change({direction: [place.direction]}); }}, `${title(place.direction)} 第 ${place.rank} 名`), "　", named(place.reason))),
+          spoken.map(([direction, other]) => h("p", {}, `${title(direction)}：可以互换，由${other.name}代表`))) : null,
         cea.images.some(item => item.issue || item.reused || item.visibility !== "confirmed") ? block("图片说明", list(cea.images.flatMap(item => [
           item.issue && `${data.views[item.view]}图${item.reused ? "，上一版在这张图上记下的问题" : "是重出的，要改正的问题"}：${item.issue}`, item.reused && `${data.views[item.view]}图${item.reused}`,
           item.visibility !== "confirmed" && `${data.views[item.view]}图不能证明出图前收到了商品原图`]).filter(Boolean))) : null,
