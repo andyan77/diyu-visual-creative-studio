@@ -516,6 +516,39 @@ class CheckedTest(PackingCase):
         self.assertEqual(self.steps().count("usage"), 1, "已经定下的就行")
         self.assertEqual(done["files"]["matrix"]["settled"], [{"dimension": "opening", "state": "front"}])
 
+    def test_one_task_answers_a_requirement_and_its_closer_version(self):
+        """两条要求点名同一件事，一条只是说得更具体：派更具体的那一项，两条都算它的，不多占机会。
+
+        同一条要求自己列出的两项、用户亲手写的必保，说几项就是几项。
+        """
+        def names(use, **more):
+            return {"direction": "occasion", "operator": "Vary", "states": [{"dimension": name, "state": state} for name, state in {"use": use, **more}.items()]}
+
+        def rows(first, second):
+            def change(found):
+                found["requirements"][0]["required"], found["requirements"][1]["required"] = first, second
+            return self.changed("usage", change)
+        meeting, closer, hike = names("meeting"), names("meeting", order="outer"), names("hike")
+        self.commission.update(opportunities=2, discovery=0)
+        for number, (first, second) in enumerate((([meeting], [hike, closer]), ([hike, closer], [meeting]))):
+            with self.subTest(first=first):
+                Scribe.script["usage"] = [rows(first, second)]
+                done = self.adapt(run_id=f"a{number}")
+                self.assertEqual((done["status"], done["complete"]), ("OK", True), done)
+                self.assertEqual([item["states"] for item in done["files"]["commission"]["required"]], [hike["states"], closer["states"]])
+                lines = {line["id"]: line for line in done["requirements"]}
+                broad, = lines["R1" if first == [meeting] else "R2"]["tasks"]
+                self.assertIn(broad, lines["R2" if first == [meeting] else "R1"]["tasks"], "更具体的那一项同时答了两条要求")
+        self.commission.update(opportunities=3)
+        Scribe.script["usage"] = [rows([meeting, closer], [hike])]
+        self.assertEqual(len(self.made(run_id="b1")["files"]["commission"]["required"]), 3, "同一条要求列了两项，就是要两项")
+        outer = {"direction": "occasion", "operator": None, "states": [{"dimension": "order", "state": "outer"}]}
+        Scribe.script["usage"] = [rows([meeting, outer], [closer])]
+        self.assertEqual(len(self.made(run_id="b3")["files"]["commission"]["required"]), 2, "一条要求的两项不能都算在别人的同一项上")
+        self.commission["required"] = [meeting]
+        Scribe.script["usage"] = [rows([closer], [hike])]
+        self.assertEqual(len(self.made(run_id="b2")["files"]["commission"]["required"]), 3, "用户写明的必保原样留着")
+
     def test_what_a_must_have_names_is_written_in_full(self):
         """必保任务点名了的变量，要由同一个操作一起变。"""
         def change(found):

@@ -333,14 +333,14 @@ def settle(
 
     separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。distinct 是约定至少几个明显不同的方案，见 counted。
     """
-    fates, found, fixed, required, opened = {item.id: item for item in table.requirements}, [], [], list(commission.required), list(commission.open)
+    fates, found, fixed, required, opened = {item.id: item for item in table.requirements}, [], [], [(None, task) for task in commission.required], list(commission.open)
     wanted = {(item.relation, item.effect): item for item in commission.wanted}
     for item in requirements:
         fate = fates.get(item.id) or Fate(item.id)
         name = f"req-{item.id}" if fate.fixed else None
         if name:
             fixed.append(FixedItem(name, item.text))
-        required += [task for task in fate.required if task not in required]
+        required += [(item.id, task) for task in fate.required]
         for want in fate.wanted:
             # 几条要求要同一类作用的，数量取大的，不重复计。
             known = wanted.get((want.relation, want.effect))
@@ -350,9 +350,26 @@ def settle(
         # 写了 why 就是有做不到或不安排的地方，写了别的去向也照留。数目由程序核的那一条不看它。
         found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, why=None if item.distinct and distinct else fate.why))
     return replace(
-        commission, fixed=(*commission.fixed, *fixed), required=tuple(required), wanted=tuple(wanted.values()), open=tuple(opened),
+        commission, fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
         distinct=distinct, separate=commission.separate if commission.separate is not None or not separate else separate.apart,
         prepared=Prepared(digest(commission), tuple(found), separate=separate.quote if separate and commission.separate is None else None))
+
+
+def _gathered(named) -> tuple[RequiredTask, ...]:
+    """各条要求点名的必保任务，合起来要派哪几项。named 是（要求编号，任务），用户亲手写的没有编号。
+
+    两条要求点名同一件事，一条只是说得更具体的，派更具体的那一项就都答到了，不各占一次机会。
+    同一条要求列了几项就是要几项，不并成一项。用户写明的原样留着。
+    """
+    whose: dict[RequiredTask, set] = {}
+    for name, task in named:
+        whose.setdefault(task, set()).add(name)
+    for task in sorted(whose, key=lambda item: (len(item.states), item.operator is not None)):
+        closer = next((item for item in whose if item != task and item.direction == task.direction and task.operator in (None, item.operator)
+                       and set(task.states) <= set(item.states) and not whose[item] & whose[task]), None)
+        if closer and None not in whose[task]:
+            whose[closer] |= whose.pop(task)
+    return tuple(whose)
 
 
 # ---- 对账 ----
