@@ -7,7 +7,7 @@
 第二条只核工作台页面上看得见的，和 build/m1.json 是不是一致。
 退出码：0 通过，1 未通过，2 证据不足，64 用法不对，70 验收程序自己跑断。
 
-只判“检查手段能不能用”。业务缺陷如实列出，不算前置失败。通过是构建方自验，前置完成另须一次独立复核。
+只判“检查手段能不能用”。业务缺陷如实列出，不算前置失败。通过是构建方自验，独立复核的结论另见审查记录。
 逐项给结论，不打分。应有值写死在冻结清单里，和五个位置上看到的逐字段比，不解析中文，不从被测结果里数应跑几项。
 """
 
@@ -45,8 +45,8 @@ NUMBERS = ("goal", "distinct", "separate", "opportunities", "opportunity_limit",
 SIZE = {"cases": 4, "errors": 10, "trials": 5}
 ROW = ("quote", "text", "force", "each", "distinct", "rule")
 # 契约自己补的默认值。除了它，记录里比原件多出来的都算不符。
-USUAL = {"seed": 0}
-# 每条要求在 M2 的去向，另由固定条件和开放项核。
+USUAL = {"seed": 0, "facts": [], "fixed": [], "open": [], "required": []}
+# 固定条件和开放项的去向另外逐条核。minor 和 why 是附带的说明，冻结清单没有列应有值。
 FATES = ("fixed", "open", "minor", "why")
 
 
@@ -198,8 +198,8 @@ def summed(value: dict) -> str:
 
 
 def both(at: str, label: str, field: str, due: dict, got: dict) -> list[dict]:
-    """两头都比：该有的对不对，没有写的有没有多出来。"""
-    due, got = bare(due), bare(got)
+    """两头都比：该有的对不对，没有写的有没有多出来。写成空的和没有写是两回事。"""
+    due, got = ({name: bare(item) for name, item in whole.items() if item is not None} for whole in (due, got))
     return [finding(at, f"{label} {name}", field, due.get(name), got.get(name)) for name in dict.fromkeys((*due, *got)) if due.get(name) != got.get(name)]
 
 
@@ -229,7 +229,7 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
     for part, whole in given.items():
         found += both(AT[0], part, "input", whole, seen["input"].get(part) or {})
     kept = {name: value for name, value in read(HAND / "inventory.json").items() if name != "unassigned"}
-    found += both(AT[0], "登记的", "input", {"expert": "搭配专家", "inventory": kept, "declared": read(HAND / "declarations.json"), "before": seen["former"]}, {name: value for name, value in seen["input"].items() if name not in given})
+    found += both(AT[0], "登记的", "input", {"expert": "搭配专家", "adjust": [], "inventory": kept, "declared": read(HAND / "declarations.json"), "before": seen["former"]}, {name: value for name, value in seen["input"].items() if name not in given})
     # 2 模型收到 3 模型返回
     due = [f"requirements-{n}/a1" for n in (1, 2)] if case["reply"] else []
     found += [finding(AT[1], place, "多问了一次", None, item["sent"]) for place, item in seen["asked"].items() if place not in due]
@@ -288,6 +288,14 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
         for name, label, rows in (("fixed", "生效的固定条件", [item["text"] for item in real["fixed"]]), ("open", "生效的开放项", list(real["open"]))):
             due = {(prefix[item["force"]] if name == "open" else "") + item["text"]: item["text"] for item in want["requirements"] if item["lands"] == name}
             found += [finding(AT[4], text, label, line, None) for line, text in due.items() if line not in rows] + [finding(AT[4], "多出的一条", label, None, line) for line in rows if line not in due]
+            # 汇总对了，不等于每条要求自己记的去向也对。说法和上面相同，同一处错只留一条。
+            for item in want["requirements"]:
+                line = next((line for line, text in due.items() if text == item["text"]), None)
+                own = next((one.get(name) for one in real["prepared"]["requirements"] if one["id"] == item["id"]), None)
+                own = item["text"] if name == "fixed" and own == f"req-{item['id']}" else own
+                if own != line:
+                    found += [finding(AT[4], item["text"], label, line, None)] if line else []
+                    found += [finding(AT[4], "多出的一条", label, None, own)] if own else []
     else:
         found.append(finding(AT[4], "生效委托", "实际读取", "有", None, True))
     if due := want["m2"].get("draft"):
@@ -354,8 +362,6 @@ def judge(found: dict, spec: dict) -> list[dict]:
             clean[case["id"]] = shown
             if entry["found"] != shown:
                 add("fail", "结果里写的不符，和照实测重算的不一样")
-            if not (entry["nature"] == case["nature"] == nature(entry["seen"])):
-                add("fail", f"证据性质写的是“{entry['nature']}”，运行记录是“{nature(entry['seen'])}”")
             booked = {json.dumps(item["finding"], sort_keys=True): item["id"] for item in case["known"]}
             seen = [json.dumps(item, sort_keys=True) for item in shown]
             told = [f"查到业务缺陷 {booked[key]}：{tell(item)}" for item, key in zip(shown, seen) if key in booked]
@@ -365,6 +371,11 @@ def judge(found: dict, spec: dict) -> list[dict]:
             for key, name in booked.items():
                 if key not in seen:
                     add("fail", f"登记过的业务缺陷 {name} 没有报出来。修好了就更新登记，没有修就是漏报")
+            # 排在不符后面，第一句留给最早的偏差。
+            if entry["nature"] != (real := nature(entry["seen"])):
+                add("fail", f"证据性质写的是“{entry['nature']}”，运行记录是“{real}”")
+            elif real != case["nature"]:
+                add("fail", f"证据性质应为“{case['nature']}”，实为“{real}”")
             if not entry["seen"].get("crash") and (wrong := compare(case, prefix, corrected(case, entry["seen"]))) and not why:
                 add("fail", f"缺陷改对以后仍然报错，是误报：{tell(wrong[0])}")
         source = nature(entry["seen"]) if entry else "没有跑"
@@ -554,10 +565,13 @@ def drawn(result: dict, script: str) -> str:
 
 def trials(found: dict, spec: dict) -> list[dict]:
     """返回每一种试了什么、有没有看出来（None 是没有试成）、看出来的是什么。都在副本上做。"""
-    def spoil(change, name: str, state: str, word: str, spec_=spec) -> tuple[bool, str]:
+    def spoil(change, name: str, state: str, word: str, spec_=spec) -> tuple[bool | None, str]:
         """改坏一份结果。点名的那一项要落到该落的结论，理由也要说对，因为别的事没有通过不算看出来。"""
         made = copy.deepcopy(found)
-        change(made)
+        try:
+            change(made)
+        except IndexError:
+            return None, f"{name}：这次没有诊断可以改坏"
         row = next(row for row in judge(made, spec_) if row["id"] == name)
         return row["state"] == state and any(word in line for line in row["why"]), f"{name}：{WORD[row['state']]}，{row['why'][0][:90]}"
     case, last = spec["cases"][0]["id"], spec["errors"][-1]["id"]
@@ -683,7 +697,7 @@ def show(result: dict) -> None:
                 print(f"        {line}")
     print(f"\n代码 {result['commit'][:12]}{'，另有没提交的改动' if result['changed'] else ''}，冻结清单 {result['frozen'][:12]}，用时 {result['seconds']} 秒\n原件 {RESULT}\n"
           "业务缺陷照实报出，不算前置失败，登记在 tests/cases/intake/known.json。\n没有验证：真实模型读得对不对、专业上合不合适、创意有没有增益。清单以外的错误查不查得出，也不由这里证明。\n"
-          f"\n构建方自验：{WORD[result['state']]}。M1 前置完成另须一次独立复核，这里不代签。")
+          f"\n构建方自验：{WORD[result['state']]}。独立复核的结论另见审查记录，这里不代签。")
 
 
 class Parser(argparse.ArgumentParser):

@@ -55,13 +55,22 @@ class BothWays(unittest.TestCase):
         seen = m1.look(ROOT / "src", case)
         clean = m1.compare(case, SPEC["prefix"], seen)
         for at, spot in (("原始输入", ("input", "commission")), ("M1 输出", ("intake", "commission")), ("M2 读取", ("m2", "effective"))):
-            for name in ("opportunities", "opportunity_limit", "max_outputs", "max_candidates", "discovery"):
+            # asks 写成空的，意思是要求都写成字段了，和没有写不一样。
+            for name, value in (*((name, 4) for name in ("opportunities", "opportunity_limit", "max_outputs", "max_candidates", "discovery")), ("asks", [])):
                 got = copy.deepcopy(seen)
-                got[spot[0]][spot[1]][name] = 4
+                got[spot[0]][spot[1]][name] = value
                 fresh = [item for item in m1.compare(case, SPEC["prefix"], got) if item not in clean]
                 with self.subTest(at=at, name=name):
                     first = fresh[0]
-                    self.assertEqual((first["at"], first["object"].split()[-1], first["due"], first["got"]), (at, name, None, 4))
+                    self.assertEqual((first["at"], first["object"].split()[-1], first["due"], first["got"]), (at, name, None, value))
+
+    def test_a_ban_also_kept_as_open_is_told_even_when_the_summary_is_right(self):
+        case = SPEC["cases"][1]
+        seen = m1.look(ROOT / "src", case)
+        self.assertEqual(m1.compare(case, SPEC["prefix"], seen), [])
+        ban = next(item for item in seen["m2"]["effective"]["prepared"]["requirements"] if item["force"] == "forbid")
+        ban["open"] = ban["text"]
+        self.assertEqual([(item["at"], item["field"], item["due"], item["got"]) for item in m1.compare(case, SPEC["prefix"], seen)], [("M2 读取", "生效的开放项", None, ban["text"])])
 
 
 class Command(unittest.TestCase):

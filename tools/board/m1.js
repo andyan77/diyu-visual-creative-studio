@@ -7,5 +7,5 @@ const Accepted=(m,{esc,when,wrap})=>{
   const rows=r.rows.map(x=>`<tr data-row><td>${esc(x.kind)}</td><td>${esc(x.id)}</td><td>${esc(x.text)}</td><td>${face(x.state)}</td><td>${x.why.map(w=>`<p>${esc(w)}</p>`).join('')}</td></tr>`).join('');
   return `<section id="m1">${top}${live?'':`<p><b>之后有依据变了，下面的结论不再算数，要重跑：</b>${esc(m.stale.slice(0,6).join('、'))}</p>`}
     <p>构建方自验：<b data-state>${W[r.state]}</b>。代码 <code data-commit>${esc(r.commit.slice(0,7))}</code>，${when(r.at)}。原件 <code data-path>${esc(m.path)}</code></p>
-    <p><small>前置完成另须一次独立复核，结论见审查记录。报出的业务缺陷留给 M1、M2 修，不算前置失败。真实模型读得对不对、创意有没有增益，这里没有验证。</small></p>
+    <p><small>独立复核的结论另见审查记录。报出的业务缺陷留给 M1、M2 修，不算前置失败。真实模型读得对不对、创意有没有增益，这里没有验证。</small></p>
     ${wrap(`<table><tr><th>类别</th><th>哪一项</th><th>内容</th><th>结论</th><th>依据</th></tr>${rows}</table>`)}${past}</section>`};
