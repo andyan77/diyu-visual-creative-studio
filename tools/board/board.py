@@ -444,7 +444,7 @@ def accepted(root: Path, folder: Path) -> dict | None:
     found["interrupted"] = "m1.json" in unread or not (root / "build" / "m1.json").exists()
     if found["interrupted"]:
         found["standing"] = f"M1 前置：当前结果不可核，最后可读 {last['mark']}，待恢复"
-    return found if found["withdrawn"] else {"mark": last["mark"], **{name: value for name, value in last.items() if name not in ("mark", "files", "tests")}, **found, "tests": len(last["tests"])}
+    return found if found["withdrawn"] else {**found, "changed": last["changed"], "sheets": m1.sheets(last)}
 
 
 def inside_repository(place: Path) -> bool:

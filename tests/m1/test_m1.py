@@ -215,13 +215,13 @@ def facts(public=True):
     """各项都齐都对时的事实。"""
     due = [(name, duty["by"]) for duty in SPEC["duties"] if not (public and duty["id"].startswith("P")) for name in duty["cases"]]
     return {
-        "public": public, "lost": [], "dependent": [], "wired": True, "fooled": [0, 9], "board": ("pass", ""), "entry": {"wrong": [], "seen": []},
-        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2, "closed": {"tried": 9, "missed": []}} for name, by in due],
+        "public": public, "lost": [], "dependent": [], "wired": True, "fooled": [0, 9], "board": ("pass", ""), "entry": {"wrong": [], "seen": [], "opened": 9},
+        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2, "closed": {"tried": 9, "missed": [], "parts": {"intake": 5, "effective": 4}}} for name, by in due],
         "owed": {name: 3 for name, _ in due}, "posed": [[], 9], "review": {"state": "pass", "why": "", "past": []},
-        "errors": [{"id": item["id"], "cases": item["cases"], "verdict": "hit", "located": True} for item in SPEC["errors"]],
+        "errors": [{"id": item["id"], "cases": item["cases"], "at": item["at"], "verdict": "hit", "happened": True, "diagnosis": item["target"], "located": True} for item in SPEC["errors"]],
         "traps": [{"id": item["id"], "expect": item["expect"], "verdict": item["expect"]} for item in SPEC["traps"]],
         "tests": {name: ["pass", ""] for item in SPEC["requirements"] for name in item["tests"]},
-        "wordings": [{"text": "话", "name": "它", "bad": bad, "rare": rare, "right": True, "ran": True, "located": bad, "sure": bad, "said": ""} for bad in (False, True) for rare in (False, True)]}
+        "wordings": [{"text": "话", "name": "它", "bad": bad, "rare": rare, "right": True, "ran": True, "located": bad, "sure": bad, "diagnosis": {} if not bad else {"field": "x"}, "said": ""} for bad in (False, True) for rare in (False, True)]}
 
 
 class Verdict(unittest.TestCase):
@@ -356,10 +356,31 @@ class Counterexample(unittest.TestCase):
         self.assertEqual(self.verdict([self.result(4.0, told=[right])]), ("不是指定的错误", False))
         self.assertEqual(self.verdict([self.result(4, told=[right], crash="无关异常", at="交接")]), ("其他异常", False))
 
-    def test_reversing_the_diagnosis_does_not_change_the_actual_effect(self):
-        for id_ in ("E20", "E25", "E27", "E29", "E44", "E49"):
-            target = next(e["target"] for e in SPEC["errors"] if e["id"] == id_)
-            self.assertNotEqual(m1.told(target), m1.told({**target, "want": target["got"], "got": target["want"]}))
+    def test_a_diagnosis_twisted_in_any_one_way_scores_nothing(self):
+        """真的改坏了、也报在对的地方，可是应有和实际说反，或对象、栏、值、类型、段错了一样，都不得分。源码反例和文字反例同一个计分。"""
+        for error in SPEC["errors"]:
+            fresh = lambda at, item: [(at, {**item, "sure": True, "say": ""})]
+            self.assertTrue(m1.credit(error["at"], error["target"], fresh(error["at"], error["target"]))["located"])
+            for how, at, wrong in m1.twisted(error["target"], error["at"]):
+                with self.subTest(id=error["id"], how=how):
+                    self.assertIsNone(m1.credit(error["at"], error["target"], fresh(at, wrong))["diagnosis"])
+        right = m1.finding("goal.count", "要几套", 3, 4, "套数")
+        for how, _, wrong in m1.twisted(right, "M1"):
+            broken = self.result(4, told=[{**wrong, "sure": True, "say": how}])
+            if how == "段":
+                broken["stages"] = {**broken["stages"], "M1": [], "交接": [right]}
+            with self.subTest(how=how):
+                self.assertEqual(self.verdict([broken]), ("说的不是它", False))
+
+    def test_a_rewording_is_scored_by_the_same_rule(self):
+        """字换进去了，也报了错，但应有值说反：不算判对。"""
+        base = {"raw": {**self.result(), "intake": {"requirements": [{"id": "R1", "text": "甲不能贴"}]}}}
+        got = {**self.result(), "intake": {"requirements": [{"id": "R1", "text": "甲可以贴"}]}}
+        target = m1.finding("requirement.relation", "甲", "否定：贴", {"text": "甲可以贴", "read": "肯定"}, "")
+        made = [{"case": {"name": "raw-w0"}, "of": "raw", "text": "甲可以贴", "was": "甲不能贴", "name": "甲", "bad": True, "rare": False, "hit": True, "target": target}]
+        for item, want in ((target, (True, True)), ({**target, "want": "肯定", "got": {"text": "甲可以贴", "read": "否定：贴"}}, (False, False)), ({**target, "object": "乙"}, (False, False))):
+            done = m1.wordings(made, {"raw-w0": {**got, "stages": {**got["stages"], "M1": [item]}}}, base)[0]
+            self.assertEqual((done["ran"], (done["right"], done["located"])), (True, want))
 
     def test_what_really_changed_is_said(self):
         """多了哪条、少了哪条，要写得出来，不能只给两列开头一样的字。"""
@@ -430,10 +451,10 @@ class Told(unittest.TestCase):
         self.assertFalse(supports(claim, "只换外壳", "只换贴纸不算不同"))
 
     def test_strength_is_about_the_entire_open_clause(self):
-        row = {"force": "prefer", "text": "最好能折叠"}
+        rows = [{"id": "R1", "force": "prefer", "text": "最好能折叠"}]
         for lead, valid in (("偏好，并不是必须做到，可以不照", True), ("偏好，不是必须，可以不照，但至少一款必须有", False),
                             ("这项偏好不是必须每款都遵守，但必须做到一次", False), ("偏好，不是必须，可以不照", True)):
-            self.assertEqual(m1.opened_as(row, lead + "：" + row["text"]), valid)
+            self.assertEqual(m1.says(f"{lead}：最好能折叠", rows)["says"] == "prefer：最好能折叠", valid)
 
     def test_a_missing_line_of_the_question_is_seen(self):
         wrong, line = [], (m1.CASES / "asked.txt").read_text(encoding="utf-8").splitlines()[2]
@@ -454,6 +475,81 @@ class Told(unittest.TestCase):
         self.assertIn("提手不能拆下来", m1.checker["uncovered"](want))
 
 
+class Handed(unittest.TestCase):
+    """交接的每一处都用应有的整份去比：少一条、错一条都有准确的诊断，补对一条不报新错。"""
+
+    given = {"commission": {"id": "c", "text": "盒子不能钉。最好能折。甲或乙不算不同。", "open": ["颜色"], "facts": [{"id": "f", "text": "盒高 9 厘米"}], "fixed": []}}
+    got = {"structured": False, "commission_ref": "ref", "goal": {"count": 3, "rule": "about", "quote": "三款"}, "distinct": 3, "separate": None, "requirements": [
+        {"id": "R1", "quote": "盒子不能钉", "text": "盒子不能钉", "force": "forbid", "each": True}, {"id": "R2", "quote": "最好能折", "text": "最好能折叠", "force": "prefer", "each": False},
+        {"id": "R3", "quote": "甲或乙不算不同", "text": "只换甲不算不同", "force": "differ", "each": False}, {"id": "R4", "quote": "三款", "text": "要三款", "force": "differ", "each": False, "distinct": 3}]}
+    want = {"requirements": [{"name": name, "in": quote} for name, quote in (("不许钉", "盒子不能钉"), ("能折", "最好能折"), ("换甲不算", "甲或乙不算不同"), ("三款", "三款"))]}
+    names = {"R1": "不许钉", "R2": "能折", "R3": "换甲不算", "R4": "三款"}
+
+    def effective(self):
+        """照约定手写的一份正确的生效委托，不由被测的推算得出。"""
+        rows = [{**row, "fixed": None, "open": None, "minor": None, "why": None} for row in copy.deepcopy(self.got["requirements"])]
+        rows[0]["fixed"], rows[1]["open"], rows[2]["minor"] = "req-R1", "偏好，不是必须，可以不照：最好能折叠", ["R9"]
+        return {**copy.deepcopy(self.given["commission"]), "seed": 0, "goal": self.got["goal"], "distinct": 3, "separate": None, "fixed": [{"id": "req-R1", "text": "盒子不能钉", "locks": []}], "open": ["颜色", rows[1]["open"]], "prepared": {"commission_ref": "ref", "separate": None, "requirements": rows}}
+
+    def wrong(self, change):
+        real = self.effective()
+        change(real)
+        return [(stage, item["field"], item["object"], item["want"], item["got"]) for stage, item in m1.landed("effective", self.want, self.got, self.given, [["甲", {"minor": ["R9"]}]], real)]
+
+    def test_the_right_one_is_right_and_each_loss_is_named(self):
+        self.assertEqual(self.wrong(lambda real: None), [])
+        for change, want in (
+                (lambda real: real["open"].remove("颜色"), ("M2", "effective.open", "颜色", {"id": "颜色", "says": "颜色"}, None)),
+                (lambda real: real["prepared"]["requirements"][2].update(minor=[]), ("M2", "effective.prepared.requirements.minor", "换甲不算", "R9", None)),
+                (lambda real: real["prepared"]["requirements"][1].update(force="must"), ("交接", "effective.prepared.requirements.force", "能折", "prefer", "must")),
+                (lambda real: real["fixed"][0].update(text="盒子可以钉"), ("M2", "effective.fixed.text", "不许钉", "盒子不能钉", "盒子可以钉")),
+                (lambda real: real.update(goal={**real["goal"], "rule": "exact"}), ("交接", "effective.goal.rule", "要几套", "about", "exact")),
+                (lambda real: real["facts"].clear(), ("交接", "effective.facts", "facts", [{"id": "f", "text": "盒高 9 厘米"}], None))):
+            with self.subTest(want=want):
+                self.assertEqual(self.wrong(change), [want])
+
+    def test_strength_written_for_the_drafter_is_judged_line_by_line(self):
+        """一条也没写是登记过的缺陷，逐条各记一笔；补对一条就少一条；写错一条另报新的。"""
+        lines = ["R1：盒子不能钉（原话“盒子不能钉”）", "R2：最好能折叠（原话“最好能折”）", "R3：只换甲不算不同（原话“甲或乙不算不同”）", "R4：要三款（原话“三款”）。约定大约 3 个明显不同的方案，成果判过之后由程序核，这一条不必再写去向"]
+        told = lambda lines: [(item["field"], item["object"], item["want"], item["got"]) for item in m1.against("undeclared", m1.draft_lines(self.got), list(map(m1.drafted_as, lines)), self.names)]
+        bare = told(lines)
+        self.assertEqual(bare, [("undeclared.force", "不许钉", "不许", None), ("undeclared.force", "能折", "偏好", None), ("undeclared.force", "换甲不算", "不同", None)])
+        self.assertEqual(told([lines[0], lines[1] + "。强度：偏好", *lines[2:]]), [bare[0], bare[2]])
+        self.assertEqual(told([lines[0], lines[1] + "。强度：必须", *lines[2:]]), [bare[0], ("undeclared.force", "能折", "偏好", "必须"), bare[2]])
+        self.assertIn(("undeclared.line", "能折", lines[1], "R2：最好能折（原话“最好能折叠”）"), told([lines[0], "R2：最好能折（原话“最好能折叠”）", *lines[2:]]))
+        self.assertIn(("undeclared", "R9"), [item[:2] for item in told([*lines, "R9：可以钉（原话“盒子不能钉”）"])])
+
+    def test_what_is_asked_and_planned_is_compared_whole(self):
+        due = m1.ask_lines(self.got)
+        self.assertEqual([item["id"] for item in due], ["R3"])
+        self.assertEqual(m1.against("asked", due, [{"id": "R3", "line": due[0]["line"] + "。已撤回"}], self.names)[0]["got"], due[0]["line"] + "。已撤回")
+        real = self.effective()
+        matrix = {"relations": [{"id": "R9", "same_as": "R8"}]}
+        spec = {**m1.planned(real, matrix), "opportunities": 4, "max_outputs": 4, "max_candidates": 12}
+        self.assertEqual((spec["minor"], m1.m4_wrong({}, real, matrix, {"spec": spec})), (["R8"], []))
+        for name, value in (("minor", []), ("open", ["颜色"]), ("wait_s", 7), ("discovery", 0), ("matrix_ref", "0"), ("pool", 9), ("fill", ["x"])):
+            with self.subTest(name=name):
+                self.assertTrue(all(item["field"].startswith(f"m4.{name}") for item in m1.m4_wrong({}, real, matrix, {"spec": {**spec, name: value}})) and m1.m4_wrong({}, real, matrix, {"spec": {**spec, name: value}}))
+
+
+class Apart(unittest.TestCase):
+    """应用离开仓库独立运行。偷读工程资料、把它带进提问的，都要查得出来。"""
+
+    def test_an_application_that_reads_our_papers_is_caught(self):
+        def leak(text):
+            def change(app):
+                path = app / "studio" / "adapt.py"
+                kept = path.read_text(encoding="utf-8")
+                old = '"question": REQUIREMENTS.splitlines()}, {\n            "requirements"'
+                self.assertEqual(kept.count(old), 1)
+                path.write_text(kept.replace(old, old.replace("REQUIREMENTS.splitlines()", f"[*REQUIREMENTS.splitlines(), *{text}]")), encoding="utf-8")
+            return m1.entry(change)["wrong"]
+        near = leak("__import__('pathlib').Path('CLAUDE.md').read_text(encoding='utf-8').splitlines()")
+        self.assertTrue(any("CLAUDE.md" in line for line in near) and any("标记" in line for line in near), near)
+        far = leak(f"(open({str(m1.CASES / 'raw.expected.json')!r}).read() and [])")
+        self.assertTrue(any("raw.expected.json" in line for line in far), far)
+
+
 class Page(unittest.TestCase):
     """数据在页面里不等于用户看得到。"""
 
@@ -467,6 +563,74 @@ class Page(unittest.TestCase):
                 page.write_text(f"<!doctype html><html><head><meta charset='utf-8'></head><body>{body}</body></html>", encoding="utf-8")
                 with self.subTest(body=body):
                     self.assertEqual("结果 abc" in m1.opened(page, tool), want)
+
+    def result(self, wrong=True):
+        """一份小而全的结果：两案，一案缺证，一案先错在交接。"""
+        found = {**facts(False), "lost": [{"case": "coat-plain", "part": "真实原返", "why": "还没有取过", "pending": True}]}
+        intake = {"requirements": [{"id": "R1", "quote": "不能钉", "text": "盒子不能钉", "force": "forbid", "each": True}], "goal": {"count": 3, "rule": "about", "quote": "三款"}, "distinct": 3, "separate": None, "parent": "0" * 8,
+                  "commission": {"text": "三款盒子，不能钉", "version": "2"}, "commission_ref": "f" * 8, "changes": [{"what": "交付套数", "kind": "changed", "was": "about 2", "now": "about 3"}], "points": [], "origins": [{"field": "goal", "by": "words", "quote": "三款"}]}
+        more = {"path": "A", "seconds": 1.5, "prefilled": [], "replayed": {"times": 2, "characters": 90, "distinct": 45}, "reads": {"M4 规划": {"goal": 3}}, "trail": [{"position": "requirements-1/a1", "visibility": "confirmed", "sent_text": "委托：三款盒子", "raw": "[]"}], "intake": intake}
+        found["cases"] = [{**item, **copy.deepcopy(more)} for item in found["cases"] if item["name"] in ("raw", "coat-raw")]
+        if wrong:
+            found["cases"][1]["stages"]["交接"].append(m1.finding("effective.goal.rule", "要几套", "about", "exact", "算法变了"))
+        judged = m1.judge(SPEC, found)
+        for item in (*found["errors"], *found["traps"]):
+            item |= {"moved": "3 → 4", "said": "套数不对", "lead": None, **{key: next(each for each in (*SPEC["errors"], *SPEC["traps"]) if each["id"] == item["id"]).get(key) for key in ("kind", "text", "at", "target")}}
+        for item in found["wordings"]:
+            item["target"] = {"want": "否定", "got": {"text": "话", "read": "肯定"}} if item["bad"] else None
+        result = {**{name: found[name] for name in ("cases", "lost", "errors", "traps", "wordings", "posed", "entry", "wired", "tests")}, "duties": SPEC["duties"], "contract": SPEC["contract"], "work": SPEC["work"], "requirements": SPEC["requirements"], "inputs": {}, "changed": [], "commit": "abcdef1", "mark": "m",
+                  "at": 1.0, "spent": {"coat-raw": {"times": 2, "characters": 90, "distinct": 45, "received": 2, "tokens": 7}}, **judged}
+        return {**result, "units": m1.verified(SPEC, result)}
+
+    def drawn(self, sheets, script=None):
+        """用真的页面脚本画出来，再用浏览器读回。"""
+        script = script or (TOOLS / "board" / "m1.js").read_text(encoding="utf-8")
+        data = {"mark": "m", "at": 1, "commit": "abcdef1", "path": "/原件", "fresh": True, "moved": [], "changed": [], "past": [], "times": 0, "sheets": sheets}
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "index.html"
+            page.write_text(f"<!doctype html><html><head><meta charset='utf-8'></head><body><main></main><script>{script}\ndocument.querySelector('main').innerHTML=Accepted({json.dumps(data, ensure_ascii=False).replace('</', '<' + chr(92) + '/')},{{esc:x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;'),when:x=>x,wrap:x=>'<div>'+x+'</div>'}})</script></body></html>", encoding="utf-8")
+            return json.loads(m1.opened(page, m1.browser(), details=True))
+
+    @unittest.skipUnless(m1.browser(), "这台机器上没有浏览器")
+    def test_every_cell_the_user_sees_is_read_back(self):
+        """正确的页面逐格一致。把零写成别的分母、表头对调、有错显示成都对、累计和去重对调、版本错、改版前后对调、藏起一段，都查得出是哪一格。"""
+        due, script = m1.sheets(self.result()), (TOOLS / "board" / "m1.js").read_text(encoding="utf-8")
+        view = self.drawn(due)
+        self.assertEqual((m1.page_wrong(due, view), view["source"]), ([], "/原件"))
+        table = lambda name: next(item for item in [*due["tables"], *(each for case in due["cases"] for each in case["tables"])] if item["id"] == name)
+        self.assertEqual(table("owed")["rows"][-1][1:], ["0", "3"], "没有跑的案，应有几处照写，不写成 0/0")
+        self.assertEqual([case["title"].split("　")[-1] for case in due["cases"]], ["各段都对", "先错在 交接"])
+
+        def shown(change):
+            other = copy.deepcopy(due)
+            change(other)
+            return m1.page_wrong(due, self.drawn(other))
+        about = lambda other, case: next(item for item in other["cases"][case]["tables"] if item["id"].endswith("/about"))["rows"]
+        spent = lambda other: next(item for item in other["tables"] if item["id"] == "spent")
+        for change, word in (
+                (lambda other: next(item for item in other["tables"] if item["id"] == "owed")["rows"][-1].__setitem__(2, "0"), "应有：应为 3，页面 0"),
+                (lambda other: spent(other)["head"].__setitem__(slice(2, 4), ["去重以后", "逐次累计"]), "表头不对"),
+                (lambda other: spent(other)["rows"][0].__setitem__(slice(2, 4), ["45 字", "90 字"]), "逐次累计：应为 90 字，页面 45 字"),
+                (lambda other: about(other, 1)[3].__setitem__(1, "各段都对"), "应为 先错在 交接"),
+                (lambda other: other["cases"][1].update(title=other["cases"][0]["title"].replace("raw", "coat-raw")), "coat-raw 的标题"),
+                (lambda other: next(row for row in about(other, 0) if row[0] == "交出版本").__setitem__(1, "1"), "应为 2，页面 1"),
+                (lambda other: next(item for item in other["cases"][0]["tables"] if item["id"].endswith("/changes"))["rows"][0].__setitem__(slice(2, 4), ["about 3", "about 2"]), "前值：应为 about 2，页面 about 3"),
+                (lambda other: other["cases"][0]["texts"].pop(), "实读、实发或原返")):
+            with self.subTest(word=word):
+                self.assertIn(word, "；".join(shown(change)))
+        for broken, word in ((script.replace("rows.map(r=>", "rows.slice(1).map(r=>"), "行，页面"), (script.replace("<pre data-text>", "<pre data-text hidden>"), "实读、实发或原返"), (script.replace("<td>${cell(x)}</td>", "<td>${cell(String(x).replace(/^0/,''))}</td>"), "页面 空")):
+            self.assertNotEqual(broken, script)
+            with self.subTest(word=word):
+                self.assertIn(word, "；".join(m1.page_wrong(due, self.drawn(due, broken))))
+
+    def test_an_untrusted_judge_signs_nothing(self):
+        """A1 有一处没有证明可信，其余四个单元的读数照列，但都不能写通过。"""
+        result = self.result(wrong=False)
+        self.assertEqual([item["state"] for item in result["units"]][0], "pass")
+        result["posed"] = [["E01 冒充 E02"], 9]
+        found = m1.verified(SPEC, result)
+        self.assertEqual((found[0]["state"], {item["state"] for item in found[1:]} & {"pass"}), ("fail", set()))
+        self.assertIn("冒充", found[0]["first"])
 
     def test_the_standing_line_follows_the_evidence(self):
         result = {**m1.judge(SPEC, facts(False)), "mark": "0123456789ab", "lost": []}

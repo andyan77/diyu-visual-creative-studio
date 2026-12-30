@@ -15,8 +15,10 @@
   force  强度，原文有合理歧义的写成几种。说明的语气也要和强度相符
   each   每份都要，还是整批里有就行。没有写的照 scope 推
   distinct、rule  这一条带的交付数目，写 ? 是带不带都行（数目和“要不同”可以列成一条，也可以拆成两条）
-只核约定的这几种关系，不做通用推理。说明里的每个小句都要有交代：没有说到约定关系的那几句，看它是许可、不许、必须还是例外，
-和这一条相反的判错，不相干又说不清的报“说不准”。认不出关系、或多出原话没有的字，也报“说不准”，不当成对，也不当成错。
+先抵掉双重否定，再核三样：约定的关系成不成立，谁对什么、在哪里（只认几种固定句式，和原话读出来的对着比），数目连方向和单位对不对。
+说明里的每个小句都要有交代：没有说到约定关系的那几句，看它是许可、不许、必须还是例外，和这一条相反的判错。
+认不出关系、或多出原话没有的字，报“说不准”，不当成对，也不当成错。只核约定的这几种，不做通用推理。
+每处不符写明应为什么、读出来是什么，都是能比的值。给人看的话另写，不参与比较。
 """
 
 import hashlib
@@ -24,16 +26,22 @@ import json
 import re
 import sys
 
-RELATIONS = {
-    "是": "说到它而且没有否定", "不": "每次说到它都是否定的", "可": "允许它，没有禁止也没有强制", "须": "要求它，没有放松成可以",
-    "才": "满足前面的条件才行", "只": "限定只有它", "当": "只在这种情况下", "除": "把它排除在外", "定": "由创作者决定"}
+RELATIONS = {"是": "肯定", "不": "否定", "可": "允许", "须": "必须", "才": "满足条件才行", "只": "只限它", "当": "只在此时", "除": "除它以外", "定": "由创作者定"}
+STATES = {"yes": "肯定", "no": "否定", "free": "不强求"}
 CLAUSE = re.compile(r"[，。；！？,;!?\n]+")
+# 双重否定先抵掉，后面各处只看一层。“不能不同”“不能不过”里的后一个“不”不是否定。
+TWICE = (
+    (re.compile(r"不(?:能|得|可以|可|许|准|该|应该?|要)(?:没有|缺少?|少了?)"), "必须有"),
+    (re.compile(r"(?:不(?:能|得|可以|可|许|准|该|应该?|要)|无法)不(?!同|过|限|论|管|止)"), "必须"), (re.compile(r"非([^，。；]{1,10}?)不(?:可以|可|行)"), r"必须\1"),
+    (re.compile(r"不([^，。；]{1,8}?)(?:就)?不(?:可以|可|行|成)(?![^，。；])"), r"必须\1"), (re.compile(r"(?:没有?|缺了?|少了?)([^，。；]{1,8}?)(?:就|都|是|可)?不(?:可以|可|行|成)(?![^，。；])"), r"必须有\1"),
+    (re.compile(r"不是不(可以|能|许)"), r"\1"))
+TURNS = re.compile(r"[，,；;]?(?:但是?|可是|然而|而且|并且)")  # 转折和并列后面是另一句
 AGAIN = re.compile(r"（另一次列成：(.*)）$", re.S)
 # 含“不”“别”“无”等字、却不是否定的说法。先盖住，再数否定词。
 PLAIN = re.compile(r"(\w)[不没]\1|有没有|不同|不(?:能|得|可以|可|要|许|准|应|该)?(?:有)?(?:多于|超过)|不(?:能|得|可以|可|要|许|准|应|该)?(?:有)?(?:少于|低于)|差不多|不过|不仅|不论|不管|无论|不限|是否|别的|别人|区别|特别|分别|类别|级别|性别|无扣|非常")
 LOOSE = re.compile(r"(可以|也可|可|也许)不|不一定|不必|不用|无需|无须|不需要|不需|不强求|不要求|不强制|(没有?|无|不)必要|(不是|并非|并不|没有?|不)(说|是)?(必须|必需|务必|一定要?|强制|非要|须)")
 DENY = re.compile(r"不能|不得|不要|不可以|不可|不许|不准|不应|不该|不宜|不会|没有|除非|未经|未获|禁止|严禁|避免|杜绝|谢绝|拒绝|不|没|未|无|别|勿|禁|非")
-AFTER = re.compile(r"^(不[上了得成到]|[^，。]{0,4}?(是|属于)?(不允许|不可以|不行|不许|不准|禁止|被禁止|不被允许)的?$)")
+AFTER = re.compile(r"^(不[上了成到]|不得(?![^，。；])|[^，。]{0,4}?(是|属于)?(不允许|不可以|不行|不许|不准|禁止|被禁止|不被允许)的?$)")
 ALLOW = re.compile(r"可以|可|能|允许|准许|自行|自由|任选|随意|不限|由")
 OBLIGE = re.compile(r"必须|务必|一定要|强制|必需|只能|只许|须")
 SOFT = re.compile(r"最好|尽量|尽可能|优先|倾向|建议|希望|不强求|可有可无|可选|不必|不一定|随意")
@@ -45,9 +53,9 @@ EITHER = re.compile(r"[不没无][^，。；]{1,8}(也|都)(行|可以|可|成|�
 EXCEPT = re.compile(r"(?<![没无])(?<!没有)(?<!不得)例外|除外|除非|除了|以外|之外|除[^，。；]{1,12}外|不在此限|不受此限")
 UNLIMITED = re.compile(r"(不作|不做|不设|不加|没有|无|不再)(任何)?(限制|限定|限)")
 ROUND = re.compile(r"只要不|或者?不|别处|(别的|其他)地方|先经|须经|(光|单)[换改]")
-WHEN = re.compile(r"时|如果|若|当|一旦|的话|情况|场合")
+IFS = re.compile(r"时(?!候|间)|如果|若|一旦|的话|情况下|只要")
 WHOLE, SOME = re.compile(r"每一?[套份个款]|各套|所有|全部|套套|一律"), re.compile(r"整批|总共|一共|合计|其中|部分|有的|某一?套")
-ONLY = re.compile(r"(?<![不非])(?<!不是)(只|仅|唯一|限定)")
+ONLY = re.compile(r"只|仅|唯一|限定")
 TURN = re.compile(r"可以|可|能|允许|必须|须|要|但|却|就|才|也|则|而")
 CREATOR = r"(创作者|设计师|搭配师|专家|你们|你方|你)"
 OTHERS = r"(委托人|用户|客户|甲方|买家|我们|我)"
@@ -64,10 +72,18 @@ GLUE = set("0123456789唯更改变任何允许准至少多最足超过尽量优�
 GLUE |= set("仍哪着的地得是都均由要须需应必每套个份各共一二两三四五六七八九十只仅可以能够不没有未经无别勿禁止之间在和与或及并且则就才也还再为作做成给让被把将从到对于其中内外时如果若当适合进行使用提供设计展示出现使算作当成委托人创作者决定自行选择方案搭配摆法另区差异明显件张位名款种组（）()“”「」、：:；;，,。.！!？? ")
 
 
+def settled(text: str) -> str:
+    """一层否定、一句一个意思的写法。"""
+    text = re.sub(r"(?<=[，,；;])不过", "", text)  # 转折的“不过”不是否定
+    for pattern, plain in TWICE:
+        text = pattern.sub(plain, text)
+    return TURNS.sub("，", text)
+
+
 def readings(text: str) -> list[str]:
     """一条说明里的几种说法。两次列举说法不同的，程序把另一种写在括号里，两种都要各自成立。"""
     match = AGAIN.search(text)
-    return [text[:match.start()], match[1]] if match else [text]
+    return [settled(part) for part in ((text[:match.start()], match[1]) if match else (text,))]
 
 
 def _cover(text: str, pattern) -> str:
@@ -130,15 +146,14 @@ def mood(clause: str) -> str:
     return "deny" if len(DENY.findall(_cover(line, PLAIN))) % 2 else "plain"
 
 
-# 同一条里另外多说的一句，和这一条的意思相反的。键是（这一条是哪一种，那一句是哪一种）。
-AGAINST = {
-    ("deny", "permit"): "不许的又准许了", ("deny", "except"): "多了例外", ("deny", "oblige"): "不许的又说必须", ("only", "permit"): "限定的又放开了", ("only", "except"): "多了例外",
-    ("must", "free"): "必须的又说不强求", ("must", "except"): "多了例外", ("open", "oblige"): "放开的又加了必须", ("open", "deny"): "放开的又加了限制", ("open", "except"): "放开的又加了例外", ("soft", "oblige"): "不强求的又说必须"}
+MOODS = {"except": "例外", "oblige": "必须", "free": "不强求", "permit": "允许", "deny": "不许", "plain": "另一句"}
+# 同一条里另外多说的一句，和这一条的意思相反的：（这一条是哪一种，那一句是哪一种）。
+AGAINST = {("deny", "permit"), ("deny", "except"), ("deny", "oblige"), ("only", "permit"), ("only", "except"), ("must", "free"), ("must", "except"), ("open", "oblige"), ("open", "deny"), ("open", "except"), ("soft", "oblige")}
 AGREED = {("open", "permit"), ("open", "free"), ("soft", "permit"), ("soft", "free")}
 
 
 def _besides(item: dict, group: list[str], groups: list, text: str, known: set[str], phrases=()) -> list[tuple[bool, str]]:
-    """说明里没有说到约定关系的那几句，各是什么意思。返回（是不是确定的错，怎么不对）。一句也不能略过。"""
+    """说明里没有说到约定关系的那几句，各是什么意思。返回（是不是确定的错，读出来是什么）。一句也不能略过。"""
     lead = [rule for rule in group if rule[0] in "当除"] + [rule for rule in group if rule[0] == "只" and len(group) > 1]
     core = [rule[2:] for rules in groups for rule in rules if rule not in lead and rule[2:]]
     kinds = {rule[0] for rule in group}
@@ -157,9 +172,8 @@ def _besides(item: dict, group: list[str], groups: list, text: str, known: set[s
         # 预期写明可以这样补充的，和“其余”说清了是除什么以外的，都是这一条自己的意思。
         if (kind, state) in AGREED or any(clause.strip() in phrase for phrase in phrases) or state == "except" and any(re.search(word, "其余、其他、别的") for word in item.get("on", ())):
             continue
-        why = AGAINST.get((kind, state))
         mine = state == "except" or not [letter for letter in clause if letter not in known]
-        found.append((bool(why) and mine, f"另外又说“{clause}”，{why or '原话没有这一层，要人看一眼'}"))
+        found.append(((kind, state) in AGAINST and mine, f"{MOODS[state]}：{clause.strip()}"))
     return found
 
 
@@ -197,123 +211,207 @@ def excepted(text: str, word: str) -> bool:
     return any(re.search(rf"除(?!非)了?去?[^，。；]*?(?:{word})", clause) or re.search(rf"(?:{word})[^，。；]{{0,3}}(以外|之外|外)", clause) for clause in _clauses(text))
 
 
-def _related(rule: str, text: str, others, on=()) -> str | None:
-    """一项关系成不成立。成立为空。认不出来的以 ? 开头，说反了的直接写明。"""
+def _related(rule: str, text: str, others, on=()) -> tuple[bool, str] | None:
+    """一项关系成不成立。成立为空，不成立返回（是不是确定的错，读出来是什么）。"""
     kind, word = rule[0], rule[2:]
     if kind == "定":
         if re.search(rf"(由|归|让|交给)\s*{OTHERS}[^，。；]*(决定|定|选|安排)", text) or re.search(rf"不(能|得|可以|许|要)?(由|归|让|交给)?\s*{CREATOR}[^，。；]*(决定|定|选|安排)", text):
-            return "决定权给了别人"
-        if any(DENY.search(_cover(part["between"], PLAIN)) for part in re.finditer(rf"{CREATOR}(?P<between>[^，。；]*?)(决定|定|选|安排)", text)):
-            return "说创作者不能定"
+            return True, "由别人定"
+        if any(DENY.search(_cover(part["between"], PLAIN)) for part in re.finditer(rf"{CREATOR}(?P<between>[^，。；]*?)(决定|定|选|安排)", text)) or re.search(r"(决定|定|选|安排)不[了得]", text):
+            return True, "创作者不能定"
         if said(text, OBLIGE):
-            return "留给创作者定的写成了必须"
+            return True, "必须"
         heads = [match.end() for word in on for match in re.finditer(word, text)]
         if heads and (tail := re.search(rf"{CREATOR}|自行|自由|自主|可以|随意|不限|任选", text[max(heads):])) and DENY.search(_cover(text[max(heads):max(heads) + tail.start()], PLAIN)):
-            return "?中间另有否定，看不出留给创作者定的是不是它"
-        return None if re.search(rf"{CREATOR}[^，。；]*(决定|定|选|安排)|(自行|自由|自主)(决定|选择|定|安排|搭配)|可以|随意|不限|任选", text) else "?没有写明由谁决定"
-    spots = [item for item in stance(text, word, others)]
+            return False, "中间另有否定，看不出定的是不是它"
+        return None if re.search(rf"{CREATOR}[^，。；]*(决定|定|选|安排)|(自行|自由|自主)(决定|选择|定|安排|搭配)|可以|随意|不限|任选", text) else (False, "没有写由谁定")
+    spots = stance(text, word, others)
     if not spots and kind == "须" and re.search(r"(?:均|各|都)需(?=\s*[一二三四五六七八九十两0-9])", text) and not DENY.search(text):
         return None
     if not spots:
-        return f"?没有说到“{word}”"
-    states = {state for state, _, _ in spots}
+        return False, "没有说到"
+    states, clauses = {state for state, _, _ in spots}, [clause for _, _, clause in spots]
+    seen = "、".join(STATES[state] for state in STATES if state in states)
     if kind == "除":
-        return None if excepted(text, word) else f"没有把“{word}”排除在外"
+        return None if excepted(text, word) else (True, "没有除外")
     if kind == "当":
         if excepted(text, word) or states != {"yes"}:
-            return f"“{word}”这个条件说反了"
-        return None if WHEN.search(text) or re.search(word, "不够不足不到少于") else f"?没有写明“{word}”是条件"
+            return True, "除它以外" if excepted(text, word) else seen
+        # 条件要写在“时”前面、“如果”后面，或者后头接着“也、就”。倒过来写的，说的是另一回事。
+        told = rf"(?:{word})[^，。；]*?(?:时|的话|情况|场合)|(?:如果|若|当|一旦|要是|只要)[^，。；]*(?:{word})|(?:{word})[^。；]*?[也就都仍还才]"
+        return None if re.search(told, text) else (False, "没有写明是条件")
     if kind == "不":
-        if states == {"no"}:
-            part = any(re.search(r"[不没别][^，。；]{0,2}(只|仅|单|光|全)", ahead) for _, ahead, _ in spots)
-            return f"?不许的是“只”这样，还是一律不许“{word}”，看不出" if part else "?“能……就”是看情况，不是一律不许" if re.search(r"能[^，。；]*就", text) else None
-        return f"“{word}”应当是否定的，写成了{'不强求' if 'free' in states else '肯定的'}{'，前后还自相矛盾' if len(states) > 1 else ''}"
-    if kind == "可":
-        if "no" in states or "yes" not in states:
-            return f"“{word}”应当是允许的，写成了不许或不必"
-        clauses = [clause for _, _, clause in spots]
-        if any(said(clause, OBLIGE) for clause in clauses):
-            return f"“{word}”应当是允许的，写成了必须"
-        return None if any(ALLOW.search(clause) for clause in clauses) else f"?“{word}”是不是允许没有写明"
+        if states != {"no"}:
+            return True, seen
+        if any(re.search(r"[不没别][^，。；]{0,2}(只|仅|单|光|全)", ahead) for _, ahead, _ in spots):
+            return False, "只是不许只有它"
+        return (False, "看情况") if re.search(r"能[^，。；]*就", text) else None
     if states != {"yes"}:
-        return f"“{word}”应当成立，写成了{'不强求' if 'free' in states else '否定的'}"
+        return True, seen
+    if kind == "可":
+        if any(said(clause, OBLIGE) for clause in clauses):
+            return True, "必须"
+        if re.search(r"(只有|仅|只)[^；。]*才", text):
+            return True, "只在此时才允许"
+        return None if any(ALLOW.search(clause) for clause in clauses) else (False, "没有写明允许")
     if kind == "只":
-        if any(ONLY.search(clause) for _, _, clause in spots):
-            return None
-        return f"{'' if re.search('不是?[只仅]|可以?|也|还|都|或|和|之一|其中|一定|最好', text) else '?'}“{word}”没有写明只能这样"
+        return None if any(said(clause, ONLY) for clause in clauses) else (bool(re.search("不是?[只仅]|可以?|也|还|都|或|和|之一|其中|一定|最好", text)), "没有只限它")
     if kind == "才":
-        return None if all(re.search(r"才", ahead) for _, ahead, _ in spots) else f"“{word}”没有写明满足条件才行"
-    if kind == "须":
-        return f"“{word}”应当是要求，写成了可以或最好" if any(SOFT.search(clause) or (free := re.search(r"(可以|可|允许)[^，。；]{0,4}$", ahead)) and not DENY.search(ahead[:free.start()]) for _, ahead, clause in spots) else None
-    if kind == "是" and any(re.search(r"才", ahead) for _, ahead, _ in spots):
-        return f"?“{word}”前面多了“才”，像是另加了条件"
+        return None if all("才" in ahead for _, ahead, _ in spots) else (True, "没有写要满足条件")
+    if kind == "须" and (re.search(rf"(?:{word})[^，。；]{{0,3}}(可以不|可不|不必|不用|无需)", text) or any(SOFT.search(clause) or LATER.search(clause) or (free := re.search(r"(可以|可|允许)[^，。；]{0,4}$", ahead)) and not DENY.search(ahead[:free.start()]) for _, ahead, clause in spots)):
+        return True, "不强求"
+    return (False, "另加了条件") if kind == "是" and any("才" in ahead for _, ahead, _ in spots) else None
+
+
+# ---- 谁对什么、在哪里 ----
+
+LATER = re.compile(r"[也都](可以|可|行|成)的?$")  # 说完才放松的许可
+ANY = r"(?:东西|物品|物件|物体|事物)"
+SETTING = re.compile(r"^[^，。；]*?(?:时候?|的话|情况下|场合)(?=[^，。；])")  # 条件写在同一小句前头的那一段
+LEADS = re.compile(r"必须|务必|只能|只许|只要|可以|不可以|不可|不能|不得|不许|不准|不要|不应|不该|不会|不必|不用|禁止|严禁|没有|允许|准许|最好|尽量|优先|最多|至多|至少|最少|起码|一律|应当|应该|需要|任何装法|[不没未别勿禁只仅才都也均要须需应能可会被让使再还就]")
+EXTRA = re.compile(r"一[面条根块双把盆样]|任何一?[种个件]?|任意|随便|什么|这[只件张个种套款]?|那[只件张个种套款]?|该|此|的|各|一些|（.*?）|[“”\s、]")
+UNITS = r"[张套份位名款件种组幅次个只]"
+WHOLE_ONE = re.compile(rf"^(?:每|各|所有|全部)(?:\d+|[一二两三四五六七八九十]+)?{UNITS}(?:摆法|搭配方案|搭配|装法|做法|方案)?$")
+
+
+def _noun(part: str) -> str:
+    """去掉数量、指代和虚字，剩下说的是什么。说的是每一份成果的写成“每份”。"""
+    part = LEADS.sub("", re.sub(rf"(?:最多|至多|至少|最少|起码|恰好|正好|大约)?{N}\s*{UNIT}", lambda match: "人" if match[2].endswith("人") else "", part)) if not WHOLE_ONE.match(part) else part
+    return "每份" if WHOLE_ONE.match(part) else re.sub(r"(?<=.)[上里中内]$", "", re.sub(ANY, "东西", EXTRA.sub("", part)))
+
+
+def roles(text: str, act: str) -> dict[str, str]:
+    """动作对什么（what）、在哪里（where）。只认：把甲放在乙上、在乙上放甲、甲放在乙上、乙放甲、往乙放甲。认不出的不写。"""
+    found: dict[str, str] = {}
+    for clause in _clauses(text):
+        line = SETTING.sub("", clause) if not re.search(rf"^[^，。；]*?(?:{act})[^，。；]*?时$", clause) else ""
+        hits = list(re.finditer(rf"(?<!搭)(?:{act})+", line))
+        if not hits or hits[-1].start() and line[:hits[-1].start()].endswith(("当", "作")):
+            continue
+        head, tail = line[:hits[-1].start()], re.sub(r"^(下来|出来|上去|进去|下|上|出|走|着|了)", "", line[hits[-1].end():])
+        if spot := re.match(r"(?:在|到|于)(.+?)(?:之?[上里中内]面?)?$", tail):
+            found["where"], tail = _noun(spot[1]), ""
+        elif re.match(r"(?:当|作|让)", tail):
+            tail = ""
+        if part := re.search(r"(?:让|由)(.+)$", head):
+            found["who"], head = _noun(re.sub(r"(单手|独自)$", "", part[1])), head[:part.start()]
+        for name, pattern in (("what", r"(?:把|将)(.+?)(?=在|往|向|$)"), ("where", r"(?:在|往|向|给|为)(.+?)(?:[上里中内]面?)?(?=把|将|$)")):
+            bare = LEADS.sub(" ", head).rstrip() if name == "where" else head.rstrip()
+            if (part := re.search(pattern, bare)) and _noun(part[1]) and name not in found:
+                found[name], head = _noun(part[1]), bare[:part.start()] + " " + bare[part.end():]
+        if not tail and (whole := re.search(r"什么|任何" + ANY, head)):  # “瓶身上什么都不能贴”
+            tail, head = "东西", head[:whole.start()]
+        tail, front = _noun(tail), _noun(head) if not WHOLE_ONE.match(LEADS.sub("", head).strip()) else "每份"
+        if tail:
+            found.setdefault("what", tail)
+        if front:
+            found.setdefault("what" if "what" not in found else "where", front)
+        break
+    return found
+
+
+ROLES = {"who": "谁来做", "what": "对什么", "where": "在哪里"}
+VERBS = set("贴 放 摆 挂 垫 配 附 给 出 有 提供 加 添 增 拆 用 选 端 装 穿".split())  # 只有动作才问对什么、在哪里
+
+
+def _miscast(item: dict, group: list[str], text: str, given: dict) -> list[tuple[bool, str, str]]:
+    """说明里谁对什么、在哪里，和原话那一句读出来的一不一样。返回（是不是确定的错，应为，读出来是什么）。"""
+    # 几份之间怎样算不同，说的不是一个动作。求同意是条件，动作取后面那一条。
+    kind, act = next(((rule[0], rule[2:]) for rule in reversed(group) if rule[0] in "不须只可是"), ("", ""))
+    if "differ" in item["force"] or not act or act != "参考" and not VERBS >= set(act.split("|")):
+        return []
+    act = r"[只仅][^，。；]{0,2}参考" if act == "参考" else act
+    acted = [word for word in item.get("on", ()) if not re.fullmatch(act, word)]
+    if (cast := re.search(r"(?:把|将)([^，。；]+?)(?:当作?|作为?)([^，。；]+)", text)) and any(re.search(word, cast[2]) and not re.search(word, cast[1]) for word in acted):
+        return [(False, f"对什么：{acted[0]}", f"对什么：{_noun(cast[1])}")]
+    source = next((clause for clause in _clauses(item["in"]) if re.search(act, clause) and any(re.search(word, clause) for word in acted)), None)
+    if not source or any(rule[0] == "除" for rule in group):
+        return []
+    want, got, found = roles(source, act), roles(text, act), []
+    if got.get("what") and got.get("what") == want.get("where") and not re.search(rf"[在到于往向把将]|(?:{act})\s*{N}", text):
+        got = {"what": got.get("where", ""), "where": got["what"]}  # “贴瓶身、挂墙”动作后面直接写地点，省了“在”。带数量的（“挂一面墙”）是东西
+    elsewhere = lambda noun: noun in given["text"] and not any(noun in fact for fact in given["facts"])
+    for name, noun in got.items():
+        due = want.get(name)
+        if noun == due or due and due.endswith(noun) or noun in ("", "它", "每份") or name == "who":
+            continue
+        if name == "where" and want.get("who", "").startswith(noun):
+            continue
+        if other := next((role for role, one in want.items() if role != name and noun and (noun == one or role == "who" and one.startswith(noun))), None):
+            sure, due = True, due or f"没有另说，{noun}是{ROLES[other]}"  # 同一样东西换了位置
+        elif kind == "是":
+            continue
+        elif due is None and act.startswith("[") and noun in want.get("what", ""):
+            sure = False  # 作参考的换成了它的一部分
+        elif due is None:
+            if not (sure := elsewhere(noun) and noun not in source.replace("的", "") if name == "where" else elsewhere(noun)):
+                continue  # 原话没有写明，说明补的也不是委托里别的东西
+        elif noun.endswith(due) and "或" not in noun:
+            if not (sure := elsewhere(noun[:-len(due)])):
+                continue  # 只多了修饰，是不是原话有的另由用字去核
+        elif noun in due:
+            sure = False  # 只剩修饰，说的那样东西没有了
+        else:
+            sure = due == "东西" and not re.match(r"别|其他", noun) or "或" in noun or elsewhere(noun)
+        found.append((sure, f"{ROLES[name]}：{due or '没有另说'}", f"{ROLES[name]}：{noun}"))
+    return found
+
+
+FORCES = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference": "只作参考"}
+
+
+def _tone(force: str | None, text: str) -> tuple[bool, str] | None:
+    """说明的语气和强度那一栏合不合。"""
+    if force in ("must", "forbid"):
+        return (True, "不强求") if SOFT.search(text) else None
+    if force == "prefer":
+        return (True, "必须") if said(text, OBLIGE) else None if SOFT.search(text) or re.search(r"偏好|更|宜", text) else (False, "没有写出偏好")
+    if force == "reference":
+        return (True, "必须") if said(text, r"必须|务必|一定要|强制|照搬|照用") else None if "参考" in text else (False, "没有写明只作参考")
     return None
 
 
-TONES = {
-    "must": lambda text: "必须的写成了最好或随意" if SOFT.search(text) else None,
-    "forbid": lambda text: "不许的写成了最好或随意" if SOFT.search(text) else None,
-    "prefer": lambda text: "偏好写成了必须" if said(text, OBLIGE) else None if SOFT.search(text) or re.search(r"偏好|更|宜", text) else "?偏好的语气没有写出来",
-    "reference": lambda text: "只作参考的写成了必须" if said(text, r"必须|务必|一定要|强制|照搬|照用") else None if "参考" in text else "?没有写明只作参考"}
-
-
-def assess(item: dict, row: dict, known: set[str], phrases=()) -> list[tuple[str, bool, str, str]]:
-    """一条要求说得对不对。返回（哪一栏，是不是确定的错，应为，实际）。"""
+def assess(item: dict, row: dict, known: set[str], phrases=(), given=None) -> list[tuple[str, bool, str, object]]:
+    """一条要求说得对不对。返回（哪一栏，是不是确定的错，应为，读出来是什么）。"""
     wrong, groups = [], item.get("means", [])
     groups = groups if groups and isinstance(groups[0], list) else [groups]
     for text in readings(row["text"]):
         tried = []
         for rules in groups:
             words = [rule[2:] for rule in rules if rule[0] != "定"]
-            tried.append([(rule, said) for rule in rules if (said := _related(rule, text, [word for word in words if word != rule[2:]], item.get("on", ())))])
+            tried.append([(rule, bad) for rule in rules if (bad := _related(rule, text, [word for word in words if word != rule[2:]], item.get("on", ())))])
         # 先看说到的东西对得上的那一组，再比哪一组不符的少。没说到的不能盖过说反了的。
-        order = lambda n: (any(why.startswith("?没有说到") for _, why in tried[n]), sum(not why.startswith("?") for _, why in tried[n]), len(tried[n]))
+        order = lambda n: (any(read == "没有说到" for _, (_, read) in tried[n]), sum(sure for _, (sure, _) in tried[n]), len(tried[n]))
         best = tried[chosen := min(range(len(tried)), key=order)]
-        clear = not ROUND.search(text) and ("除" in {rule[0] for rules in groups for rule in rules} or not re.search(r"除(?!非)", text))
-        wrong += [("relation", clear and not said.startswith("?"), f"{RELATIONS[rule[0]]}{'：' + rule[2:] if rule[2:] else ''}", f"{said.lstrip('?')}。写的是“{text}”") for rule, said in best]
-        wrong += [("relation", sure and not ROUND.search(text), "只有原话这一层意思", f"{why}。写的是“{text}”") for sure, why in _besides(item, groups[chosen], groups, text, known, phrases)]
-        # 数量单位正确也可能把每份的主体和随附品倒过来。
-        if "each" in item and item["each"] and (unit := re.search(r"每一?([^\d\s])", item["in"])):
-            if any(re.search(rf"每一?{unit[1]}[^，。；]*?(?:{word})[^，。；]*?(?:{rule[2:]})", text)
-                   for word in item.get("on", ()) for rule in groups[chosen]
-                   if rule.startswith("须:") and re.search(rf"每一?{unit[1]}.*(?:{rule[2:]}).*(?:{word})", item["in"])):
-                wrong.append(("relation", True, "每份与附属品的归属保持", f"计量对象对调。写的是“{text}”"))
-        # “只能置于图中的展台”限定地点，不能改成把图本身摆上去。
-        # 同理，禁止对所有物品做的事不能缩为只禁某一类，必备物也不能变成任选其一。
-        if any(rule.startswith("须:") for rule in groups[chosen]) and "或" not in item["in"]:
-            for word in item.get("on", ()):
-                if re.search(rf"(?:{word})[^，。；或]*或(?:者)?[^，。；]+", text) and not re.search(r"(?:不能|不许|禁止)[^，。；]*或", text):
-                    wrong.append(("relation", True, "必备项不能替换为其他对象", f"给必备项增加了替代选择。写的是“{text}”"))
-        if item["force"] == "forbid":
-            for rule in groups[chosen]:
-                if rule.startswith("不:") and re.search(rf"(?:{rule[2:]})东西$", item["in"]):
-                    for obj in re.findall(rf"(?:{rule[2:]})([^，。；]+)", text):
-                        if not re.fullmatch(r"(?:任何|任何一种|任意|别的|其他)?(?:东西|物品|物件|物体|事物)", obj) and not re.match(r"(?:在|到|于|上|着|了|得|的|不)", obj):
-                            wrong.append(("relation", True, "禁令适用全部对象", f"禁令的对象变为“{obj}”。写的是“{text}”"))
-        if (patient := re.search(r"(把|将)([^，。；]{1,8}?)(放|摆|用|贴|拆|换|装|当|作)", text)) and patient[1] not in item["in"]:
-            reversed_role = bool(re.search(rf"(?:放|摆)在[^，。；]*{re.escape(patient[2])}(?:里|中|上)", item["in"]))
-            wrong.append(("relation" if reversed_role else "content", reversed_role, "原话说的那样东西", f"写明了是把“{patient[2]}”{patient[3]}，原话没有这样说，要人看一眼。写的是“{text}”"))
-        allowed = {name for rules in groups for rule in rules if rule[0] in ("除", "不") for name in (rule[2:],)}
-        wrong += [("relation", clear, f"包括{word}", f"把它排除在外了。写的是“{text}”") for word in item.get("on", ()) if word not in allowed and "除" not in {rule[0] for rules in groups for rule in rules} and excepted(text, word)]
-        said, free = amounts(text), [each.lstrip("?").strip() for each in item.get("count", ()) if each.startswith("?")]
-        due = [each for each in item.get("count", ()) if not each.startswith("?")]
-        left = list(said)
+        kinds = {rule[0] for rules in groups for rule in rules}
+        clear = not ROUND.search(text) and ("除" in kinds or not re.search(r"除(?!非)", text))
+        wrong += [("relation", clear and sure, f"{RELATIONS[rule[0]]}{'：' + rule[2:] if rule[2:] else ''}", read) for rule, (sure, read) in best]
+        wrong += [("relation", sure and not ROUND.search(text), "只有原话这一层意思", read) for sure, read in _besides(item, groups[chosen], groups, text, known, phrases)]
+        if IFS.search(text) and not IFS.search(item["in"]) and not kinds & set("当才"):
+            wrong.append(("relation", False, "只有原话这一层意思", "另加了条件"))
+        if given:
+            wrong += [("role", sure and clear, one, two) for sure, one, two in _miscast(item, groups[chosen], text, given)]
+        allowed = {rule[2:] for rules in groups for rule in rules if rule[0] in ("除", "不")}
+        wrong += [("relation", clear, f"包括{word}", "除它以外") for word in item.get("on", ()) if word not in allowed and "除" not in kinds and excepted(text, word)]
+        numbers, free = amounts(text), [each.lstrip("?").strip() for each in item.get("count", ()) if each.startswith("?")]
+        due, left = [each for each in item.get("count", ()) if not each.startswith("?")], list(numbers)
         for each in due:
             hit = next((one for one in left if one in each.split("|")), None)
-            left = [one for one in left if one != hit]
             if hit is None:
-                wrong.append(("count", clear, each, f"{'、'.join(said) or '没有写数目'}。写的是“{text}”"))
-        if odd := [one for one in left if not any(one in each.split("|") for each in free)]:
-            if all(name != "count" for name, *_ in wrong):
-                # 原话本来没有数目的，单凭多说了一个数目定不了错，要人看一眼。
-                wrong.append(("count", clear and bool(item.get("count")), "、".join(due) or "没有数目", f"多出 {'、'.join(odd)}。写的是“{text}”"))
+                # 数目对、只是没有读出方向，句里又有不认识的字的，多半是方向换了个说法，定不了错。
+                bare = any(one in (part.split(" ", 1)[-1] for part in each.split("|")) for one in left) and any(letter not in known for letter in text)
+                wrong.append(("count", clear and not bare, each, numbers))
+            else:
+                left.remove(hit)
+        if [one for one in left if not any(one in each.split("|") for each in free)] and all(name != "count" for name, *_ in wrong):
+            # 原话本来没有数目的，单凭多说了一个数目定不了错，要人看一眼。
+            wrong.append(("count", clear and bool(item.get("count")), "、".join(due) or "没有数目", numbers))
         if "each" in item and (other := (SOME if item["each"] else WHOLE).search(text)):
-            wrong.append(("scope", True, "每份都要" if item["each"] else "整批里有就行", f"写成了“{other.group()}”。写的是“{text}”"))
-        tone = TONES.get(row.get("force"))
-        if tone and (told := tone(text)):
-            wrong.append(("tone", not told.startswith("?"), f"语气和强度 {row.get('force')} 相符", f"{told.lstrip('?')}。写的是“{text}”"))
+            wrong.append(("scope", True, "每份都要" if item["each"] else "整批里有就行", other.group()))
+        if tone := _tone(row.get("force"), text):
+            wrong.append(("tone", tone[0], FORCES[row["force"]], tone[1]))
         if strange := "".join(letter for letter in re.sub("除非|是否", "", text) if letter not in known):
-            wrong.append(("content", False, "只写原话和事实里有的", f"多出“{strange}”这几个字，要人看一眼。写的是“{text}”"))
+            wrong.append(("content", False, "只写原话和事实里有的", f"多出“{strange}”"))
     return wrong
 
 
@@ -397,20 +495,21 @@ def untraced(want: dict, given: dict, wrong: list[dict]) -> list[tuple[str, str]
     return [spot for spot in due(want, given) if spot in odd or spot[0] == "requirement.quote" and ("requirement", spot[1]) in odd]
 
 
-def _changed(item: dict, former: dict, want: dict, commission: dict) -> str | None:
-    """认出来的一处变化，前值和后值对不对。前值在上一版里找，后值在这一版里找。"""
+def _changed(item: dict, former: dict, want: dict, commission: dict) -> list | None:
+    """认出来的一处变化，前值和后值应当是什么。对得上，或者这一处的写法预期没有定，返回空。前值在上一版里找，后值在这一版里找。"""
     was, now, what = item.get("was"), item.get("now"), item["what"]
-    if (was is None, now is None) != (item["kind"] == "added", item["kind"] == "removed"):
-        return "前值和后值与变化的种类不符"
-    old, prior = former["commission"], former["want"]
+    old, prior, blank = former["commission"], former["want"], (item["kind"] == "added", item["kind"] == "removed")
     if what.startswith("事实 "):
-        texts = [next((fact["text"] for fact in side.get("facts", ()) if f"事实 {fact['id']}" == what), None) for side in (old, commission)]
-        return None if all((value is None) == (text is None) and (text is None or f"text={text}" in value.split("；")) for value, text in zip((was, now), texts)) else f"应为 {texts[0]} → {texts[1]}"
+        due_ = [next((f"text={fact['text']}" for fact in side.get("facts", ()) if f"事实 {fact['id']}" == what), None) for side in (old, commission)]
+        return None if all((value is None) == (text is None) and (text is None or text in value.split("；")) for value, text in zip((was, now), due_)) else due_
     if "“" in what:
         quote = what.partition("“")[2].partition("”")[0]
-        return None if all(value in (None, quote) for value in (was, now)) and (was is None or quote in old["text"]) and (now is None or quote in commission["text"]) else "引的不是那一版的原话"
+        due_ = [None if blank[0] else quote, None if blank[1] else quote]
+        return None if [was, now] == due_ and all(value is None or value in side["text"] for value, side in zip(due_, (old, commission))) else due_
     told = {"交付套数": lambda side: side["goal"] and f"{side['goal']['rule']} {side['goal']['count']}", "至少几个不同的": lambda side: _least(side) and str(_least(side)), "能不能分开交": lambda side: None if side["separate"] is None else str(side["separate"])}.get(what)
-    return None if not told or (was, now) == (told(prior), told(want)) else f"应为 {told(prior)} → {told(want)}"
+    if told:
+        return None if [was, now] == [told(prior), told(want)] else [told(prior), told(want)]
+    return ["有前值" if not blank[0] else None, "有后值" if not blank[1] else None] if (was is None, now is None) != blank else None
 
 
 def _least(want: dict) -> int | None:
@@ -488,7 +587,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
         quotes = {"goal": [goal.get("quote")], "separate": [quote], "distinct": [None, goal.get("quote")]}.get(name, [None]) if one == "words" else [source["goal"].get("quote") if one == "user" and name == "goal" else None]
         two = by.get(name, {})
         if two.get("by") != one or two.get("quote") not in quotes:
-            note("origins", name, one, two.get("by"), f"{name} 是谁给的：应为 {one}{f'，引“{quotes[-1]}”' if quotes[-1] else ''}，实际 {two.get('by')}，引“{two.get('quote')}”")
+            note("origins", name, {"by": one, "quote": quotes[-1]}, {"by": two.get("by"), "quote": two.get("quote")}, f"{name} 是谁给的：应为 {one}{f'，引“{quotes[-1]}”' if quotes[-1] else ''}，实际 {two.get('by')}，引“{two.get('quote')}”")
         if name in want["untold"] and commission.get(name) is not None:
             note("origins", name, "none", by.get(name), f"委托没有说 {name}，却记成有")
 
@@ -498,7 +597,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
         if ask and any(row.get(name) != ask.get(name) for name in ("quote", "text", "force")):
             note("requirement.field", ask["text"], ask, row, f"用户写成字段的“{ask['text']}”没有照样收下")
         if odd := [name for name in ("fixed", "required", "wanted", "open", "why", "between", "minor") if row.get(name) not in BLANK]:
-            note("requirement.fate", row["quote"], None, odd, f"委托接收不定去向，{row['id']} 却写了 {'、'.join(odd)}")
+            note("requirement.fate", row["quote"], None, {name: row[name] for name in odd}, f"委托接收不定去向，{row['id']} 却写了 {'、'.join(odd)}")
         if want["structured"] and any(row.get(name) not in BLANK for name in ("each", "distinct", "rule")):
             note("requirement.field", row["text"], None, row.get("each"), f"用户没有写成字段的，{row['id']} 却替他填了")
         if bool(row.get("alone")) != any(item["kind"] == "once" and f"要求 {row['id']}“" in item["text"] for item in got["points"]):
@@ -508,16 +607,17 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     # 一条说明只该用它自己那句原话里的字，加上约定的同义说法。别的句子和事实里的字混进来，也要人看一眼。
     letters = {item["name"]: set("".join([item["in"], *want.get("words", ()), *item.get("on", ()), *(rule[2:] for rules in (item.get("means") or []) for rule in ([rules] if isinstance(rules, str) else rules))])) | GLUE for item in want["requirements"]}
     claimed, halves, mine = set(), [], {}
-    def report(item, row, field, sure, one, two):
+    context = {"text": source["text"], "facts": [fact["text"] for fact in source.get("facts", ())]}
+
+    def report(item, row, field, sure, one, read):
         # 诊断保留实值。给人看的解释不参与值比较。
-        value = row.get(field) if field in ("force", "each", "distinct", "rule") else row["text"]
-        if field == "count":
-            value = {"text": row["text"], "amounts": amounts(row["text"])}
-        note(f"requirement.{field}", item["name"], one, value, f"{item['name']}：应为 {one}，{two}", sure)
+        value = row.get(field) if field in ("force", "each", "distinct", "rule") else {"text": row["text"], "read": read}
+        shown = "、".join(read) or "没有写" if isinstance(read, list) else read
+        note(f"requirement.{field}", item["name"], one, value, f"{item['name']}：应为 {one}，实际 {shown}" + ("" if field in ("force", "each", "distinct", "rule") else f"。写的是“{row['text']}”"), sure)
 
     for item in want["requirements"]:
         near = [row for row in rows if _about(item, row)]
-        judged = {row["id"]: _rowwise(item, row, letters[item["name"]], got, want.get("words", ())) for row in near}
+        judged = {row["id"]: _rowwise(item, row, letters[item["name"]], got, want.get("words", ()), context) for row in near}
         good = [name for name, found in judged.items() if not any(sure for _, sure, *_ in found)]
         claimed |= set(good)
         mine[item["name"]] = [row for row in near if row["id"] in good] or near
@@ -546,8 +646,8 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
             continue
         if row["id"] not in claimed:
             # 说的是同一件事的，挑最接近的那一条来指明它和哪条相反。
-            odd, against = min(((_rowwise(item, row, letters[item["name"]], got, want.get("words", ())), item) for item in want["requirements"] if _about(item, row)), key=lambda pair: len(pair[0]), default=([], None))
-            note("requirement.extra", against["name"] if against else row["quote"], None, row["text"], f"多出一条：“{row['text']}”" + (f"，与“{against['name']}”相反：{odd[0][3]}" if odd else ""))
+            odd, against = min(((_rowwise(item, row, letters[item["name"]], got, want.get("words", ()), context), item) for item in want["requirements"] if _about(item, row)), key=lambda pair: len(pair[0]), default=([], None))
+            note("requirement.extra", against["name"] if against else row["quote"], None, row["text"], f"多出一条：“{row['text']}”" + (f"，与“{against['name']}”相反：读出来是 {odd[0][3]}" if odd else ""))
         if row["quote"] not in want["text"]:
             note("requirement.quote", row["id"], "原话", row["quote"], f"引的不是原话：{row['id']}“{row['quote']}”")
     # 引的那几个字要真的说到这件事，也不能把别的句子一起引进来。
@@ -576,13 +676,16 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     texts = [want["text"], *(item["text"] for item in source.get("facts", ()))]
     for item in got["points"]:
         if item["kind"] != "loose" and not any(kind.lstrip("?") == item["kind"] and word in item["text"] for kind, word in asked):
-            note(f"points.{item['kind']}", item["kind"], None, "提示", f"不该提示却提示了：{item['kind']}，“{item['text']}”")
+            note(f"points.{item['kind']}", item["kind"], None, item["text"], f"不该提示却提示了：{item['kind']}，“{item['text']}”")
         elif item["kind"] in ("once", "force"):
             row = next((row for row in rows if f"要求 {row['id']}“{row['text']}”" in item["text"]), None)
             if not row or item["quote"] != row["quote"]:
-                note("points.text", item["kind"], row and row["quote"], item["quote"], f"提示说的和引的对不上：“{item['text']}”，引“{item['quote']}”")
+                note("points.text", item["kind"], row and row["quote"], {"text": item["text"], "quote": item["quote"]}, f"提示说的和引的对不上：“{item['text']}”，引“{item['quote']}”")
         elif item["quote"] is not None and not (item["quote"] in want["text"] and item["quote"] in item["text"]) or item["quote"] is None and not any(part in item["text"] for text_ in texts for part in CLAUSE.split(text_) if len(part) > 3):
-            note("points.text", item["kind"], None, item["text"], f"提示说的和引的对不上：“{item['text']}”，引“{item['quote']}”")
+            note("points.text", item["kind"], None, {"text": item["text"], "quote": item["quote"]}, f"提示说的和引的对不上：“{item['text']}”，引“{item['quote']}”")
+    for n, item in enumerate(got["points"]):
+        if item in got["points"][:n]:
+            note("points.repeat", item["kind"], None, item["text"], f"同一条提示写了两次：“{item['text']}”")
     for word in want.get("things", ()):  # 原话里说到的参考或限定的东西，应当成为一件东西，后面才分得清
         if not any(word in item["text"] for item in commission.get("things") or ()):
             note("things", word, "一件东西", None, f"原话说到的{word}没有成为一件东西，只留在要求的文字里")
@@ -592,15 +695,20 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
             note("changes", part, kind, None, f"没有认出变化：{part}（{kind}）")
         else:
             changes.remove(found)
-    if "was" in want:
-        # 换了问法各引各的，算不出每一处。只要求真改的都认出来，两版都有的原句不能算成变了。
-        changes = [item for item in changes if "“" not in item[0] or (quote := item[0].partition("“")[2].partition("”")[0]) in want["text"] and quote in want["was"]]
+    # 要求变没变只看原话：引的那几个字另一版没有，才算这一版加的或撤的。两版各列了哪几条是知道的，所以应有的变化逐条算得出来。
+    if former:
+        due_ = {(row["quote"], kind) for listed, text, kind in ((former["requirements"], want["text"], "removed"), (rows, former["commission"]["text"], "added")) for row in listed if row["quote"] not in text}
+        told_ = [(item["what"].partition("“")[2].partition("”")[0], item["kind"]) for item in got["changes"] if item["what"].startswith("要求“")]
+        for quote, kind in sorted(due_ - set(told_)):
+            note("changes", f"要求“{quote}”", kind, None, f"没有认出变化：要求“{quote}”（{kind}）")
+        every = [(item["what"], item["kind"]) for item in got["changes"]]
+        changes = [item for item in changes if not item[0].startswith("要求“") or (item[0].partition("“")[2].partition("”")[0], item[1]) not in due_] + [item for n, item in enumerate(every) if item in every[:n]]
     for what, kind in changes:
         note("changes", what, None, kind, f"没有变的被算成变了：{what}（{kind}）")
     for item in got.get("changes", []) if former else ():
-        if why := _changed(item, former, want, source):
+        if due_ := _changed(item, former, want, source):
             part = next((part for part, kind in want["changes"] if part in item["what"] and kind == item["kind"]), item["what"])
-            note("changes", part, None, [item.get("was"), item.get("now")], f"{item['what']} 的前后值不对：{item.get('was')} → {item.get('now')}，{why}")
+            note("changes", part, due_, [item.get("was"), item.get("now")], f"{item['what']} 的前后值不对：应为 {due_[0]} → {due_[1]}，实际 {item.get('was')} → {item.get('now')}")
     return wrong
 
 
@@ -611,17 +719,17 @@ def scope(item: dict, force: str | None) -> bool | None:
     return False if force == "differ" or item.get("distinct") else True if force in ("must", "forbid") else None
 
 
-def _rowwise(item: dict, row: dict, letters: set[str], got: dict, phrases=()) -> list[tuple[str, bool, str, str]]:
+def _rowwise(item: dict, row: dict, letters: set[str], got: dict, phrases=(), given=None) -> list[tuple[str, bool, object, object]]:
     """一条要求的说明和几栏字段合起来对不对。"""
-    found, forces = assess(item, row, letters, phrases), item["force"] if isinstance(item["force"], list) else [item["force"]]
+    found, forces = assess(item, row, letters, phrases, given), item["force"] if isinstance(item["force"], list) else [item["force"]]
     doubt = len(forces) > 1 and not row.get("force") and any(each["kind"] == "force" and f"要求 {row['id']}“" in each["text"] for each in got["points"])
     if row.get("force") not in forces and not doubt:  # 原文有合理歧义，程序没有硬定，列成了待澄清，这样是对的。
-        found.append(("force", True, "或".join(forces), f"强度写成 {row.get('force')}"))
+        found.append(("force", True, "或".join(forces), row.get("force")))
     if not got["structured"] and not doubt and (whole := scope(item, row.get("force"))) is not None and row.get("each") is not whole:
-        found.append(("each", True, "每份都要" if whole else "整批里有就行", f"范围写成 {row.get('each')}"))
+        found.append(("each", True, whole, row.get("each")))
     for name in ("distinct", "rule"):
         if not got["structured"] and item.get(name) != "?" and not same(row.get(name), item.get(name)):
-            found.append((name, True, str(item.get(name)), f"交付数目的 {name} 写成 {row.get(name)}"))
+            found.append((name, True, item.get(name), row.get(name)))
     return found
 
 

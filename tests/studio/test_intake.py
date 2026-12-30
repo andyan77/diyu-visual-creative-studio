@@ -28,7 +28,7 @@ KNOWN = json.loads((HERE / "acceptance.json").read_text(encoding="utf-8"))["know
 def held(name, run, grant, former=None):
     """核对要的原件：委托、授权、资料，和上一版。"""
     return {"commission": load(HERE, name), "grant": grant, "material": {"name": "摆设手册", "version": "1", "text": (HAND / "material.md").read_text(encoding="utf-8")}, "run": run,
-            "former": former and {"commission": load(HERE, former[0]), "want": load(HERE, f"{former[0]}.expected"), "ref": former[1]["commission_ref"]}}
+            "former": former and {"commission": load(HERE, former[0]), "want": load(HERE, f"{former[0]}.expected"), "requirements": former[1]["requirements"], "ref": former[1]["commission_ref"]}}
 
 
 def odd(name, got, grant, former=None):

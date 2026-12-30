@@ -567,12 +567,15 @@ class AcceptedTest(unittest.TestCase):
         self.root, self.folder, self.private = (Path(place.name) / name for name in ("code", "evidence", "private"))
         (self.root / "build").mkdir(parents=True)
         self.private.mkdir()
+        # 这里只看收哪一份、算不算数。逐格显示由 tests/m1 用真的页面脚本和浏览器核。
+        self.addCleanup(setattr, board.m1, "sheets", board.m1.sheets)
+        board.m1.sheets = lambda result: {"tables": [], "cases": []}
         (self.private / "cases.json").write_text('{"cases": []}', encoding="utf-8")
 
     def put(self, at=1.0, public=False, **more):
         spec = board.m1.read(board.m1.CASES / "acceptance.json")
         files = board.m1.basis() | ({} if public else board.m1.stock(self.private, spec)["files"] | {"独立复验": board.m1.reviewed(self.private)["ref"]})
-        made = {"schema": board.m1.SCHEMA, "own": "lack", "review": {"state": "lack"}, "needs": {}, "lost": [], "at": at, "public": public, "evidence": str(self.private), "commit": "abcdef1", "mark": "m", "files": files, "tests": {}, "A": "pass", **more}
+        made = {"schema": board.m1.SCHEMA, "own": "lack", "review": {"state": "lack"}, "needs": {}, "lost": [], "at": at, "public": public, "evidence": str(self.private), "commit": "abcdef1", "changed": [], "mark": "m", "files": files, "tests": {}, "A": "pass", **more}
         (self.root / "build" / ("m1-public.json" if public else "m1.json")).write_text(json.dumps(made), encoding="utf-8")
         return board.accepted(self.root, self.folder)
 
