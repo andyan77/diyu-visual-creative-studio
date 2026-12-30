@@ -432,7 +432,9 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
                                                          for leaf in leaves(rule.requires) if leaf["op"] == "gte" and "value" in leaf):
             return "pending", "几件各有几处，合起来算不算在同一处，没有依据"
         return best, terms.get(best, "")
-    ways, relations, axes, conflicts, bare, states, kept_paths = [], [], [], [], {}, {}, {}
+    ways, relations, axes, conflicts, bare, kept_paths, halted = [], [], [], [], {}, {}, {}
+    # 委托给了人物事实的，那几条的原文每项任务都带上。没有给的不带，也不补。
+    given_ = [name for name in dict.fromkeys(inputs[told].object for told in case.told if inputs[told].source in ("person_fact", "verified_context")) if computes(name) and items[name].kind == "person"]
     # 可选不等于要用，所以总有一项是都不用。
     mating = [*mates, OTHER] if mates else []
     for name in (name for name, item in items.items() if item.kind == "relation" and computes(name)):
@@ -450,11 +452,13 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         alive = [path for path, found in results.items() if {"keep", "carried"} & {verdict for verdict, _ in found.values()}]
         many = [path for path in paths if any(inputs[ref].unit == "套" and holds(leaf, Given(made, case.said)) is False for leaf in leaves(rules[path].requires) for ref in refs(leaf))]
         if not alive and (not paths or len(many) == len(paths)):
+            halted[name] = "没有派：要几套之间才成立，一格只交一套"
             out.left_out.append(f"关系 {name} {label(name)}：要几套之间才成立，一格只交一套，放到几份之间比")
             continue
         # 缺的是商品或人物事实，创作者对着实物补得出依据，这一项照派。缺的是供给、授权这些，他补不了。
         short = {path: next((text for mate, (verdict, _) in found.items() if verdict == "pending" for later, text in [tried(path, mate, OWN)] if later == "carried"), None) for path, found in results.items()}
         if not alive and not any(short.values()) and any("pending" in {verdict for verdict, _ in found.values()} for found in results.values()):
+            halted[name] = "没有派：列出的手段都缺依据，创作者补不了"
             out.left_out.append(f"关系 {name} {label(name)}：列出的手段都缺依据，先不派")
             continue
         # 只留列得出依据的手段会变成固定选单，所以总留一条没有列出的。
@@ -474,7 +478,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         options.append(State(OTHER, f"不用资料列出的这几种（{'、'.join(map(label, paths))}），另找一种能改变“{label(name)}”的手段，写明靠什么成立{''.join(f'。{label(path)}现在缺依据，补得出才用：{text}' for path, text in short.items() if text)}"))
         axes.append(Opened(axis, f"{label(name)}靠什么做到", tuple(options), (name,)))
         inside = dict.fromkeys(items[other].sameAs or other for other in (*(other for path in paths for other in items[path].joint), *items[name].related) if other in items)
-        loose = [other for other in inside if computes(other) and items[other].kind in ("variable", "facet")]
+        loose = [*(other for other in inside if computes(other) and items[other].kind in ("variable", "facet")), *given_]
         bare |= {other: None for other in loose}
         kept_paths[name] = alive
         moves = list(dict.fromkeys(move for other in loose for move in items[other].operations if move in MOVES))
@@ -522,6 +526,8 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     for way in ways:
         for path in (path for path in items[way.id].paths if path in rules and computes(path)):
             took[path] = "进入构造：可选的手段" if path in kept_paths[way.id] else lines[rules[path].id]["result"]
+    for name, why in halted.items():
+        took |= {name: why} | {path: f"没有派：{lines[rules[path].id]['result']}" for path in items[name].paths if path in rules and computes(path)}
     took |= {name: "打开入口" for name in next(item for item in axes if item.id == ENTRY).basis if name not in took}
     jointly = {name for way in ways for path in kept_paths[way.id] for name in items[path].joint if name in items}
     uses = []
@@ -531,7 +537,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             continue
         item, limit = items[name], changes.get(name)
         if name in took:
-            use = Use(name, "limited", limit.text if limit else took[name]) if limit or took[name][0] in "不待没" else Use(name, "open")
+            use = Use(name, "limited", limit.text if limit else took[name]) if limit or took[name][:2] in ("不成", "待证", "没有") else Use(name, "open")
             result, why = took[name], "几处一起动才成立的手段要用到它" if name in jointly else None
         elif item.sameAs:
             use, result, why = Use(name, "fixed", f"与 {item.sameAs} 是同一件事"), f"并到 {item.sameAs}", None

@@ -77,6 +77,22 @@ class ReadTest(ExchangeCase):
         self.assertIn("没有入口", found["K1"])
         self.assertIn("手段", found["P2"])
 
+    def test_where_it_was_first_lost_is_told(self):
+        """够得着、却没有派的，写明卡在哪里，不说成没有人用到。"""
+        found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
+        self.assertIn("缺依据", found["R4"])
+        self.assertIn("待证", found["P5"])
+        self.assertIn("没有入口", found["R3"], "没有哪个切入处牵到它")
+        other = {item["id"]: item["result"] for item in self.made(commission=self.said(("does", "剪枝"), ("did", "写字"), ("comparePersons", "true")))["files"]["usage"]["declared"]["entries"]}
+        self.assertIn("几套之间", other["R3"])
+
+    def test_a_known_person_brings_the_line_about_people(self):
+        """委托给了人物的事，相应的专业原文随任务送到。没有给的不带。"""
+        line = next(item["quote"] for item in self.listing["entries"] if item["id"] == "A1")
+        self.assertFalse(any(line in text for text in self.received(self.made(), "r0")[1]))
+        texts = self.received(self.made(commission=self.said(("does", "剪枝"))), "r1")[1]
+        self.assertGreaterEqual(sum(line in text for text in texts), len(texts) - 1, "开放的那一行不带专业原文")
+
     def test_the_draft_is_not_called_confirmed(self):
         done = self.made()
         self.assertTrue(done["files"]["usage"]["declared"]["confirmed"]["draft"])
