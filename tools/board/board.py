@@ -89,6 +89,7 @@ class Evidence:
         self.sources = tomllib.loads((folder / "sources.toml").read_text(encoding="utf-8")) if (folder / "sources.toml").exists() else {}
         self.checks = sorted(self._checks(), key=lambda item: item["at"])
         self.records = sorted(self._records(), key=lambda item: item["at"])
+        self.unread = []
         self.runs = list(self._runs())
 
     def _miss(self, what: str, why) -> None:
@@ -138,6 +139,7 @@ class Evidence:
                 yield {**item, "files": files, "case": case, "facts": ledger.facts(case), "key": f"{item['name']}"}
             except (OSError, ValueError, KeyError, Unreadable, ledger.Denied) as error:
                 self._miss(f"运行 {item.get('name', item.get('run'))}", error)
+                self.unread.append(item)
 
 
 def _stamp(value) -> float:
@@ -210,9 +212,11 @@ def _landed(item: dict, now: dict, reached: set[str]) -> dict:
 
 def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
     """从真实运行账本里逐项核出来的结果。旧版本的真实运行照列，但不替现在的版本作证。"""
-    found = []
+    found, empty, gone = [], [], [{
+        "what": f"登记过的运行 {run.get('name', run.get('run'))}", "kind": run.get("nature", "真实"), "result": "none", "why": "账本读不出来，最近一次的结果说不准，不拿更早的顶替", "version": run.get("commit"), "source": f"{run.get('home')}#{run.get('run')}", "no": run["no"]}
+        for run in runs if "facts" not in run]
     for run in runs:
-        fact = run["facts"].get(item["fact"])
+        fact = run.get("facts", {}).get(item["fact"])
         if fact is None:
             continue
         same = bool(now) and concerning(run["files"], item.get("code", [])) == now
@@ -222,11 +226,12 @@ def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
         found.append({
             "what": f"{run['name']}：{fact['expect']}", "kind": run["nature"], "result": result, "why": fact["actual"] + ("。那是更早的程序，之后代码改过，要在现在的版本上再跑" if result == "stale" else ""), "at": run["case"]["opened"],
             "version": run.get("commit"), "source": f"{run['home']}#{run['run']}", "no": run["no"], "case": run["key"], "detail": "\n".join(fact.get("detail", []))})
+        empty.append(bool(fact.get("empty")))
     if not found:
-        return [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
-    # 每一项只看最近一次能判的运行。更早的照列，不参与判断。
-    latest = max(range(len(found)), key=lambda i: (found[i]["result"] != "none", found[i]["at"]))
-    return [entry if i == latest else {**entry, "past": True} for i, entry in enumerate(found)]
+        return gone or [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
+    # 每一项只看最近一次有东西可核的运行。核了却说不清的照样算数，不退回更早那次。更早的照列，不参与判断。
+    latest = max(range(len(found)), key=lambda i: (not empty[i], found[i]["at"]))
+    return [*gone, *(entry if i == latest else {**entry, "past": True} for i, entry in enumerate(found))]
 
 
 def _review(item: dict, now: dict, records: list[dict]) -> dict:
@@ -301,7 +306,8 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
     for stop in [*stops, now]:
         checks = [check for check in evidence.checks if check["at"] <= stop["upto"]]
         records = [record for record in evidence.records if record["at"] <= stop["upto"]]
-        runs = [run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]]
+        # 读不出来的运行不知道是什么时候的，只在现在这一版里拦着，不去改以前各版的样子。
+        runs = [*(run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]), *(evidence.unread if stop is now else ())]
         found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"], head.get("reached"), {"version": stop["commit"], "at": stop["at"]}) for item in plan["indicator"]}
         for key, result in found.items():
             trail = past.setdefault(key, [])

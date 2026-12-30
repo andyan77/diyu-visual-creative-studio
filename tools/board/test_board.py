@@ -245,9 +245,9 @@ class RunTest(VisualCase):
         run = self.told()
         self.assertEqual((run["funnel"]["实际交出"], run["facts"]["given"]["result"]), (0, "fail"), "图被换过，接收端打不开")
 
-    def told(self):
+    def told(self, run="r1"):
         import share
-        run, = self.read().runs
+        run, = self.read(run=run).runs
         return share._run({**run["case"], "no": "R1", "nature": "可控", "commit": None, "facts": run["facts"], "stages": board.ledger.stages(run["case"])}, "g")
 
     def alter(self, ref):
@@ -278,6 +278,82 @@ class RunTest(VisualCase):
                 self.assertNotIn(str(self.home), json.dumps(run["facts"], ensure_ascii=False), "不带本机路径")
                 path.write_bytes(text)
         self.assertEqual(self.told()["funnel"]["实际交出"], 3)
+
+    def ref(self, kind, key=None):
+        """账本里登记的那份原件叫什么。"""
+        with self.now.harness.store.read() as db:
+            return next(row["ref"] for row in db.execute("SELECT key, ref FROM records WHERE run_id = 'r1' AND kind = ?", (kind,)) if key in (None, row["key"]))
+
+    def hidden(self, kind, key=None):
+        """把一份登记过的原件拿开，返回放回去的办法。"""
+        path = self.home / "originals" / self.ref(kind, key)
+        data = path.read_bytes()
+        path.unlink()
+        return lambda: path.write_bytes(data)
+
+    def test_a_list_that_cannot_be_read_is_unknown_not_zero(self):
+        """登记过的清单原件丢了：交出几份是未知，写明是哪一份、为什么，不是 0。放回去回到同一结论。真的没有清单才是 0。"""
+        whole = self.told()
+        self.assertEqual(whole["funnel"]["实际交出"], 3)
+        back = self.hidden("rehearsal-delivery")
+        run = self.told()
+        self.assertEqual((run["funnel"]["实际交出"], run["funnel"]["列过清单"], run["facts"]["given"]["result"], run["facts"]["version"]["result"]), (None, None, "none", "none"), run["funnel"])
+        self.assertRegex(run["facts"]["given"]["actual"], "待核.*登记过的清单.*原件不在")
+        self.assertNotIn("D-", run["facts"]["given"]["actual"], "清单编号只在本机的明细里")
+        self.assertNotIn(str(self.home), json.dumps(run["facts"], ensure_ascii=False))
+        back()
+        self.assertEqual(self.told(), whole, "原件恢复，回到同一结论")
+        self.alter(self.ref("rehearsal-delivery"))
+        self.assertIsNone(self.told()["funnel"]["实际交出"], "内容对不上，和丢了一样")
+        self.assertEqual(self.told("r2")["funnel"]["实际交出"], 0, "从来没有列过清单，才是 0")
+
+    def test_a_lost_choice_or_chosen_list_does_not_fall_back(self):
+        """选定的那份丢了、旧的还在：不退回旧清单的数。选稿记录自己丢了，或指着没有登记的清单，也分不清。依赖这个数的前后比较一并跳过。"""
+        import share
+        few = self.now.deliver("r1", policy={"total": 1}, stand_in=True)
+        self.now.choose("r1", few["delivery"], few["list"][0]["id"], stand_in=True)
+        self.settle()
+        whole = self.told()
+        self.assertEqual(whole["funnel"]["实际交出"], 1)
+        for kind, key, said in (("rehearsal-delivery", few["delivery"], "登记过的清单"), ("rehearsal-choice", None, "选稿记录")):
+            with self.subTest(kind):
+                back = self.hidden(kind, key)
+                run = self.told()
+                self.assertEqual((run["funnel"]["实际交出"], run["facts"]["given"]["result"]), (None, "none"))
+                self.assertIn(said, run["facts"]["given"]["actual"])
+                self.assertEqual(share.gain({**whole, "shown": "p"}, {**run, "shown": "p", "continues": False})["verdict"], "不可比")
+                back()
+                self.assertEqual(self.told(), whole)
+        case = self.read().runs[0]["case"]
+        lost = [{**item, "content": {**item["content"], "delivery": "D-none"}} if item["kind"].endswith("choice") else item for item in case["choices"]]
+        self.assertIsNone(board.ledger.given(case["receipts"], lost)["count"], "选稿指着这份账本里没有的清单")
+        self.assertEqual(board.ledger.given({"D-1": {"listed": 2, "delivered": 2}}, [{**item, "carried": True} for item in lost])["count"], 2, "接续时从父运行带来的选定，说的是父运行的清单")
+
+    def test_a_lost_scheme_is_not_counted_as_never_made(self):
+        """方案原件丢了：成方案几份是未知，它那个机会不说成没有形成方案，逐字核对也不写全部相符。"""
+        whole = self.told()
+        back = self.hidden("candidate")
+        run = self.told()
+        self.assertEqual((run["funnel"]["成方案"], run["funnel"]["排上"]), (None, whole["funnel"]["排上"]))
+        self.assertEqual(run["facts"]["fields"]["result"], "none")
+        self.assertEqual({item["mark"] for item in run["things"]} & {"没有形成方案"}, set())
+        self.assertIn("方案原件读不到", {item["mark"] for item in run["things"]})
+        back()
+        self.assertEqual(self.told(), whole)
+
+    def test_a_run_that_cannot_be_read_does_not_hand_over_to_an_older_one(self):
+        """登记过的运行整份读不出来：不拿更早那次的通过顶替，指标写缺证。"""
+        def facts():
+            now = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": set()}
+            return board.build(board.Evidence(self.kept, ROOT), {"node": [], "layers": {}, "lines": {}, "indicator": [{"id": "x", "title": "实发", "layer": "sys", "node": "07", "fact": "sent", "code": ["src/studio/receive.py"]}]}, now)["views"][-1]["found"]["x"]
+        self.read(commit=board.git(ROOT, "rev-parse", "HEAD").strip())
+        self.assertEqual(facts()["state"], "part", "实发核过，只差审查")
+        self.assertEqual([entry["result"] for entry in facts()["proof"]], ["pass"])
+        with (self.kept / "sources.toml").open("a", encoding="utf-8") as file:
+            file.write(f'[[run]]\nname = "后来的"\nhome = {json.dumps(str(self.home / "gone"))}\nrun = "r9"\noperator = "local-user"\nnature = "真实"\n')
+        found = facts()
+        self.assertIn("1/2 条有效", found["why"])
+        self.assertTrue(any("读不出" in entry["why"] and entry["result"] == "none" for entry in found["proof"]))
 
     def test_other_runs_and_other_people_stay_out(self):
         """没有登记的运行不进网页。登记错操作者的读不出来，不给内容。"""
