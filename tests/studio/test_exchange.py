@@ -173,6 +173,10 @@ class WeighTest(ExchangeCase):
         done = self.made(commission=found)
         self.assertNotIn("P2", self.usable(done, "R1.by"))
         self.assertEqual(self.states(done, "mate"), ["tray", "other"], "可选不等于要用")
+        # 两件各只核实了一半，合不成一件的依据。
+        halves = copy.deepcopy(found)
+        halves["things"][0]["facts"], halves["things"][1]["facts"] = [found["things"][0]["facts"][0]], [found["things"][1]["facts"][1]]
+        self.assertNotIn("P2", self.usable(self.made(commission=halves), "R1.by"))
         # 托盘自己两样都够了，只在用上它时放行，不用它时仍不行。
         found["things"][1]["facts"][0]["value"] = "2"
         rules = read(parse(Matrix, self.made(commission=found)["files"]["matrix"])).rules
