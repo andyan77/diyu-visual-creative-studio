@@ -2,7 +2,7 @@
 const Accepted=(m,{esc,when,wrap})=>{
   const top='<h3>M1 前置准备验收</h3>',W={pass:'通过',fail:'未通过',lack:'证据不足'},DOT={pass:'pass',fail:'fail',lack:'none'},SIDE={pass:'所验范围内正确',fail:'有已确认的缺陷',lack:'证据不足'},ST=['输入','M1','交接','M2'],FORCE={must:'必须',forbid:'不许',prefer:'偏好',reference:'只作参考',open:'留给创作者定',differ:'几份之间怎样才算不同'};
   if(!m)return `<section id="m1">${top}<p>还没有收进验收结果。先跑 tools/m1.py --evidence，再重出这一页。</p></section>`;
-  const row=l=>`<tr>${l.map(x=>`<td>${x}</td>`).join('')}</tr>`,table=(h,l)=>wrap(`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${l.map(row).join('')}</tbody></table>`),fold=(t,h)=>`<details><summary>${t}</summary>${h}</details>`,list=l=>l.length?`<ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p>没有。</p>';
+  const row=l=>`<tr>${l.map(x=>/^[A-Z]\d+$/.test(x)?`<td style="white-space:nowrap">${x}</td>`:`<td>${x}</td>`).join('')}</tr>`,table=(h,l)=>wrap(`<table><thead><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${l.map(row).join('')}</tbody></table>`),fold=(t,h)=>`<details><summary>${t}</summary>${h}</details>`,list=l=>l.length?`<ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<p>没有。</p>';
   const mark=(s,t)=>`<span class="face"><i class="dot ${m.fresh?DOT[s]:'none'}"></i><span>${m.fresh?'':'已失效，当时是'}${t||W[s]}</span></span>`;
   const past=fold(`历次结果，共 ${m.times} 次`,table(['时间','代码','结果','当时的前置结论'],m.past.map(p=>[when(p.at),`<code>${p.commit.slice(0,7)}</code>`,`<code>${p.mark}</code>`,p.withdrawn?`旧判据写的“${W[p.A]}”，判据已被反证，不再算数`:W[p.A]])));
   const only=m.public_only?`<p>只看公开案例的那一组另算：${W[m.public_only.A]}${m.public_only.fresh?'':'，已失效'}，${when(m.public_only.at)}，结果 <code>${m.public_only.mark}</code>。它不能代替上面的结论。</p>`:'';
@@ -19,7 +19,7 @@ const Accepted=(m,{esc,when,wrap})=>{
     ${miss.length?`<h4>还缺的证据</h4>${list(miss)}`:''}
     <h4>八项必要交付</h4>${table(['交付','判定','依据'],Object.entries(m.needs).map(([k,v])=>k.startsWith('P8')?[esc(k),'看终端','这一页就是被核的对象，由验收命令读这一页来判']:[esc(k),mark(v.state),esc(v.why)]))}
     <h4>九项指标</h4>${table(['指标','实测','判定'],Object.entries(m.metrics).map(([k,v])=>[esc(k),`${v.top}/${v.all} <small>${esc(v.unit)}</small>`,mark(v.state)]))}
-    <h4>已确认的缺陷和下一步</h4>${table(['编号','在哪一段','缺陷','这次','下一步'],m.known.filter(k=>k.open).map(k=>[`<span style="white-space:nowrap">${k.id}</span>`,esc(k.where),esc(k.text),esc(k.status),esc(k.next)]))}
+    <h4>已确认的缺陷和下一步</h4>${table(['编号','在哪一段','缺陷','这次','下一步'],m.known.filter(k=>k.open).map(k=>[k.id,esc(k.where),esc(k.text),esc(k.status),esc(k.next)]))}
     <h4>逐案：原话、生效字段、首次偏差和原件</h4>${m.cases.map(one).join('')}
     <h4>真实实发</h4>${table(['案例','次数','逐次累计','去重以后','可证实收','Token'],[...spent.map(([k,v])=>[esc(k),v.times,`${v.characters} 字`,`${v.distinct} 字`,v.received,v.tokens==null?'未知':v.tokens]),['合计',sum('times'),`${sum('characters')} 字`,`${sum('distinct')} 字`,sum('received'),spent.some(([,v])=>v.tokens==null)?'未知':sum('tokens')]])}<p><small>从历史账本逐次算。验收只回放，没有发新请求。费用没有计价依据，未知。</small></p>
     <h4>怎样处理</h4>${table(['谁来做','做什么'],m.work.map(([a,b])=>[esc(a),esc(b)]))}
@@ -27,7 +27,7 @@ const Accepted=(m,{esc,when,wrap})=>{
     <h4>六条主线，数的是要求有没有验到，不是效果</h4>${table(['主线','有效验证','对应要求','没有证到的'],Object.entries(m.lines).map(([k,v])=>[esc(k),`${v.top}/${v.all}`,v.requirements.join('、'),esc(v.limit)]))}
     ${fold('必验集合',table(['编号','路径','职责','证据种类','案例'],m.duties.map(d=>[d.id,d.path,esc(d.text),esc(d.by),d.cases.map(esc).join('、')])))}
     ${fold('必要要求和怎样验',table(['编号','要求','有效验证','用例','反例'],m.requirements.map(r=>[r.id,esc(r.text),mark(m.covered[r.id]),r.tests.length,r.errors.join('、')])))}
-    ${fold('故意改坏的反例和陷阱',table(['编号','改坏什么','真的变了什么','应在','首个看出来的','看见了什么'],[...m.errors.map(e=>[e.id,`${esc(e.kind)}：${esc(e.text)}`,esc(e.moved||'没有变'),`${esc(e.at)} <code>${esc(e.target.field)}</code> ${esc(e.target.object)}`,e.located?'就是它':esc(e.lead?e.lead.join(' '):'没有'),e.verdict==='hit'?esc(e.said):`${esc(e.verdict)}：${esc(e.said)}`]),...m.traps.map(e=>[e.id,`陷阱：${esc(e.text)}`,esc(e.moved||''),`应判${esc(e.expect)}`,'',`判成${esc(e.verdict)}`])]))}
+    ${fold('故意改坏的反例和陷阱',table(['编号','改坏什么','真的变了什么','应在','先看出来的','看见了什么'],[...m.errors.map(e=>[e.id,`${esc(e.kind)}：${esc(e.text)}`,esc(e.moved||'没有变'),`${esc(e.at)} <code>${esc(e.target.field)}</code> ${esc(e.target.object)}`,e.located?'是它':esc(e.lead?e.lead.join(' '):'没有'),e.verdict==='hit'?esc(e.said):`${esc(e.verdict)}：${esc(e.said)}`]),...m.traps.map(e=>[e.id,`陷阱：${esc(e.text)}`,esc(e.moved||''),`应判${esc(e.expect)}`,'',`判成${esc(e.verdict)}`])]))}
     ${fold('改写说明，看核对脚本认不认得',table(['说法','该不该报','判得对不对','报了什么'],m.wordings.map(w=>[esc(w.text),`${w.bad?'意思变了，该报':'意思没变，不该报错'}${w.rare?'，少见说法':''}`,w.right?'对':'不对',esc(w.said)])))}
     ${fold('输入和版本',table(['案例','路径','证明范围','委托','预期','资料','声明'],Object.entries(m.inputs).map(([k,v])=>[esc(k),v.path,`${esc(v.kind)}${v.plain?'':'，带预填'}`,v.commission,v.expected,esc(v.material),v.declared||'无'])))}
     ${past}

@@ -479,6 +479,14 @@ def moved(one, two, at: str = "") -> list[tuple[str, object, object]]:
     return [] if one == two else [(at, one, two)]
 
 
+def differs(one, two) -> str:
+    """两个值差在哪里，写成人能看的一句。成列的只写多了哪几条、少了哪几条。"""
+    name = lambda item: str(item.get("text") or item.get("what") or item)[:60] if isinstance(item, dict) else str(item)[:60]
+    if isinstance(one, list) and isinstance(two, list):
+        return "，".join([*(f"少了“{name(item)}”" for item in one if item not in two), *(f"多了“{name(item)}”" for item in two if item not in one)]) or "次序变了"
+    return f"{str(one)[:60]} → {str(two)[:60]}"
+
+
 def told(item: dict) -> tuple:
     return item["field"], item["object"], json.dumps(item["got"], ensure_ascii=False, sort_keys=True)
 
@@ -505,7 +513,7 @@ def seen_through(error: dict, base: dict[str, dict], results: list[dict] | None)
         return said("不是指定的错误", f"变的是 {changed[0][0]}：{str(changed[0][1])[:40]} → {str(changed[0][2])[:40]}，不是要的那一处")
     old = {told(item) for stage in STAGES for item in mine["stages"][stage]}
     fresh = [(stage, item) for stage in STAGES for item in result["stages"][stage] if told(item) not in old and item["sure"]]
-    shown = " → ".join(str(value)[:60] for value in hits[0][1:])
+    shown = differs(*hits[0][1:])
     if not fresh:
         return said("没有认出", "改坏了，没有一处看得出来", moved=f"{hits[0][0]}：{shown}")
     aim = next((each for each in fresh if (each[1]["field"], each[1]["object"]) == (error["target"]["field"], error["target"]["object"])), None)

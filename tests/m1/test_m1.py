@@ -248,6 +248,11 @@ class Counterexample(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.verdict(broken), want)
 
+    def test_what_really_changed_is_said(self):
+        """多了哪条、少了哪条，要写得出来，不能只给两列开头一样的字。"""
+        one, two = [{"text": "甲"}, {"text": "乙"}], [{"text": "甲"}, {"text": "丙"}]
+        self.assertEqual((m1.differs(one, two), m1.differs(3, 4)), ("少了“乙”，多了“丙”", "3 → 4"))
+
     def test_what_was_already_wrong_is_not_a_catch(self):
         """正常版本本来就有的不符，不能算成这次检出。"""
         same = m1.finding("goal.count", "要几套", 3, 4, "套数")
