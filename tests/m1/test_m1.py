@@ -21,6 +21,28 @@ SPEC = m1.read(m1.CASES / "acceptance.json")
 sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
 
 
+class OpenItem(unittest.TestCase):
+    def test_no_quantity_or_implicit_constraints(self):
+        case = next(c for c in m1.public_plan(SPEC) if c["name"] == "single")
+        source, want = m1.original(case), m1.read(Path(case["expected"]))
+        got = m1.run_probe(m1.ROOT / "src", [case])[0]["intake"]
+        self.assertEqual(m1.check(want, got, source), [])
+        for part, change in (("commission", {"opportunities": 6}), ("commission", {"fixed": ["仅限职业通勤"]}),
+                             ("requirement", {"force": "must"}), ("requirement", {"text": "只配针织衫"}),
+                             ("item", {"role": "reference"}), ("result", {"goal": {"count": 5, "rule": "exact"}})):
+            with self.subTest(change=change):
+                bad = copy.deepcopy(got)
+                {"commission": bad["commission"], "requirement": bad["requirements"][0],
+                 "item": bad["commission"]["things"][0], "result": bad}[part].update(change)
+                self.assertTrue(m1.check(want, bad, source))
+
+    def test_omitting_a_whole_group_cannot_shrink_the_denominator(self):
+        groups = [{"case": "x", "name": "y", "bad": [str(n) for n in range(19)]}]
+        missing = m1.reconcile([], groups)
+        self.assertEqual(len(missing), 19)
+        self.assertFalse(any(row["ran"] or row["right"] or row["located"] for row in missing))
+
+
 class Evidence(unittest.TestCase):
     """一份齐的小证据：甲有真实原返，乙写成字段，丙要拿甲作上一版。"""
 
@@ -216,7 +238,7 @@ def facts(public=True):
     due = [(name, duty["by"]) for duty in SPEC["duties"] if not (public and duty["id"].startswith("P")) for name in duty["cases"]]
     return {
         "public": public, "lost": [], "dependent": [], "wired": True, "fooled": [0, 9], "board": ("pass", ""), "entry": {"wrong": [], "seen": [], "opened": 9},
-        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2, "closed": {"tried": 9, "missed": [], "parts": {"intake": 5, "effective": 4}}} for name, by in due],
+        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2} for name, by in due],
         "owed": {name: 3 for name, _ in due}, "posed": [[], 9], "review": {"state": "pass", "why": "", "past": []},
         "errors": [{"id": item["id"], "cases": item["cases"], "at": item["at"], "verdict": "hit", "happened": True, "diagnosis": item["target"], "located": True} for item in SPEC["errors"]],
         "traps": [{"id": item["id"], "expect": item["expect"], "verdict": item["expect"]} for item in SPEC["traps"]],
@@ -257,7 +279,7 @@ class Verdict(unittest.TestCase):
         self.assertEqual([(got[name]["top"], got[name]["all"], got[name]["state"]) for name in got if name[0] in "17"], [(3 * whole - 3, 3 * whole, "lack"), (whole - 1, whole, "lack")])
 
     def test_missing_material_or_permission_does_not_define_the_population(self):
-        raw = m1.public_plan(SPEC)[0]
+        raw = next(case for case in m1.public_plan(SPEC) if case["name"] == "raw")
         # 9 原话，数量、分交各一，8 处来历，1 事实，4 委托字段，原文版本摘要各一，
         # 3 处资料，1 个授权上限，2 次列举。实收无权决定其中任何一项。
         for key in ("grant", "material"):
@@ -276,8 +298,15 @@ class Verdict(unittest.TestCase):
             got = self.judge(lambda found: found["review"].update(state=state), public=False)
             self.assertEqual((got["own"], got["A"]), ("pass", want))
 
-    def test_a_cell_nobody_checks_fails(self):
-        self.assertEqual(self.judge(lambda found: found["cases"][0]["closed"]["missed"].append("intake.limits.calls"))["A"], "fail")
+    def test_wrong_limit_fails_even_if_the_run_finished(self):
+        bad = m1.finding("limits.calls", "调用次数", 3, 4, "超出授权")
+        self.assertEqual(self.judge(lambda f: f["cases"][0]["stages"]["M1"].append(bad))["A"], "fail")
+
+    def test_same_revision_failure_and_absent_ci(self):
+        f = facts(False)
+        f["review"].update(state="fail", why="本版有反证")
+        self.assertEqual(m1.verified(SPEC, {**f, **m1.judge(SPEC, f)})[0]["state"], "fail")
+        self.assertEqual(self.judge(lambda f: f.update(wired=False), public=False)["A"], "lack")
 
     def test_an_error_taken_for_another_fails(self):
         self.assertEqual(self.judge(lambda found: found.update(posed=[["E07 冒充 E01"], 9]))["A"], "fail")
@@ -596,7 +625,11 @@ class Page(unittest.TestCase):
         """正确的页面逐格一致。把零写成别的分母、表头对调、有错显示成都对、累计和去重对调、版本错、改版前后对调、藏起一段，都查得出是哪一格。"""
         due, script = m1.sheets(self.result()), (TOOLS / "board" / "m1.js").read_text(encoding="utf-8")
         view = self.drawn(due)
-        self.assertEqual((m1.page_wrong(due, view), view["source"]), ([], "/原件"))
+        self.assertEqual((m1.page_wrong(due, view, self.result()), view["source"]), ([], "/原件"))
+        # 终端和网页同用一份错误表格，仍须能从原件认出。
+        other = copy.deepcopy(due)
+        next(t for t in other["tables"] if t["id"] == "owed")["rows"][-1][2] = "0"
+        self.assertIn("逐案依据", " ".join(m1.page_wrong(other, self.drawn(other), self.result())))
         table = lambda name: next(item for item in [*due["tables"], *(each for case in due["cases"] for each in case["tables"])] if item["id"] == name)
         self.assertEqual(table("owed")["rows"][-1][1:], ["0", "3"], "没有跑的案，应有几处照写，不写成 0/0")
         self.assertEqual([case["title"].split("　")[-1] for case in due["cases"]], ["各段都对", "先错在 交接"])
@@ -625,8 +658,9 @@ class Page(unittest.TestCase):
 
     def test_an_untrusted_judge_signs_nothing(self):
         """A1 有一处没有证明可信，其余四个单元的读数照列，但都不能写通过。"""
-        result = self.result(wrong=False)
-        self.assertEqual([item["state"] for item in result["units"]][0], "pass")
+        f = facts(False)
+        result = {**f, **m1.judge(SPEC, f)}
+        self.assertEqual(m1.verified(SPEC, result)[0]["state"], "pass")
         result["posed"] = [["E01 冒充 E02"], 9]
         found = m1.verified(SPEC, result)
         self.assertEqual((found[0]["state"], {item["state"] for item in found[1:]} & {"pass"}), ("fail", set()))

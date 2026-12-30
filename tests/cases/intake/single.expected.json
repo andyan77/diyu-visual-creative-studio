@@ -1,0 +1,42 @@
+{
+  "text": "请充分开发这件商品的搭配可能性。",
+  "version": "1",
+  "structured": false,
+  "natural": true,
+  "goal": null,
+  "separate": null,
+  "requirements": [
+    {
+      "name": "开放探索搭配",
+      "in": "请充分开发这件商品的搭配可能性",
+      "on": [
+        "搭配"
+      ],
+      "force": "open",
+      "each": false,
+      "verbatim": true
+    }
+  ],
+  "absent": [],
+  "untold": [
+    "goal",
+    "distinct",
+    "separate",
+    "opportunities",
+    "opportunity_limit",
+    "max_outputs",
+    "max_candidates",
+    "discovery"
+  ],
+  "facts": {
+    "item": [
+      "单件商品，长款外套，前开襟，配有同料腰带"
+    ]
+  },
+  "loose": [],
+  "points": [],
+  "changes": [],
+  "things": [
+    "外套"
+  ]
+}

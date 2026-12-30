@@ -9,6 +9,7 @@
       "by": "预设原返",
       "plain": true,
       "cases": [
+        "single",
         "raw",
         "twice",
         "short"
@@ -139,6 +140,11 @@
   ],
   "seal": "1aa7200345501ce1db1d2752c4c4ea0fd134d266943d0cf3f74d52f740aa8322",
   "cases": [
+    {
+      "name": "single",
+      "path": "A",
+      "undeclared": true
+    },
     {
       "name": "raw",
       "path": "A",
@@ -1737,6 +1743,11 @@
           "m9.fulfilled",
           false,
           true
+        ],
+        [
+          "m9.obligation",
+          "大约 3 个实质不同的合格方案",
+          null
         ]
       ]
     },
@@ -2291,6 +2302,16 @@
           "m9.goal.rule",
           "exact",
           "least"
+        ],
+        [
+          "m9.obligation",
+          "恰好 4 个实质不同的合格方案",
+          null
+        ],
+        [
+          "m9.obligation",
+          null,
+          "至少 4 个实质不同的合格方案"
         ]
       ]
     },
@@ -2799,7 +2820,8 @@
         "raw",
         "coat-raw",
         "linked-real",
-        "basket"
+        "basket",
+        "single"
       ]
     },
     {
@@ -2848,6 +2870,18 @@
         }
       ],
       "next": "写进事实的约定与原话逐条对照，相反的列为有冲突，请用户定以哪一条为准"
+    },
+    {
+      "id": "B10",
+      "where": "交接",
+      "text": "开放单品未指定数量，无声明路径仍提前向使用表起草端规定本次最多派出四项任务",
+      "next": "M2 隔离任务总数与专业适配，M3、M4 另核实际开格、分批与接续",
+      "finding": {
+        "case": "single",
+        "field": "undeclared.quantity",
+        "object": "起草端任务上限",
+        "got": 4
+      }
     }
   ],
   "limits": {

@@ -385,6 +385,15 @@ def assess(item: dict, row: dict, known: set[str], phrases=(), given=None) -> li
         best = tried[chosen := min(range(len(tried)), key=order)]
         kinds = {rule[0] for rules in groups for rule in rules}
         clear = not ROUND.search(text) and ("除" in kinds or not re.search(r"除(?!非)", text))
+        # 有指定批准方的条件必须保住主体。仅出现该名称不能证明谁在批准。
+        if "才" in kinds and re.search(OTHERS, item["in"]) and not re.search(CREATOR, item["in"]):
+            if extra := re.search(CREATOR, text):
+                wrong.append(("role", False, "原授权主体", f"另有{extra[0]}，须核对授权关系"))
+            # 先说动作、再说条件超出这套有限规则能确认的语序。
+            if len(groups[chosen]) == 2:
+                first, last = (re.search(rule[2:], text) for rule in groups[chosen])
+                if first and last and first.start() > last.start():
+                    clear = False
         wrong += [("relation", clear and sure, f"{RELATIONS[rule[0]]}{'：' + rule[2:] if rule[2:] else ''}", read) for rule, (sure, read) in best]
         wrong += [("relation", sure and not ROUND.search(text), "只有原话这一层意思", read) for sure, read in _besides(item, groups[chosen], groups, text, known, phrases)]
         if IFS.search(text) and not IFS.search(item["in"]) and not kinds & set("当才"):
@@ -436,7 +445,7 @@ def supports(item: dict, quote: str, source: str) -> bool:
     return bool(anchors) and all(re.search(word, quote) for word in anchors)
 
 
-def _about(item: dict, row: dict) -> bool:
+def about(item: dict, row: dict) -> bool:
     """这条说明说的是不是这件事。只看说到的东西，不看说得对不对。"""
     near = row["quote"] in item["in"] or item["in"] in row["quote"]
     return near and all(all(re.search(word, text) for word in item.get("on", ())) and not any(re.search(word, text) for word in item.get("not", ())) for text in readings(row["text"]))
@@ -516,6 +525,13 @@ def _least(want: dict) -> int | None:
     return want["goal"]["count"] if want["goal"] and want["goal"]["rule"] != "most" else None
 
 
+def finding(field: str, name: str, one, two, say: str = "", sure: bool = True) -> dict:
+    """统一存类型化差异。说明只供阅读，不能作为命中依据。"""
+    if not say:
+        say = f"{name} · {field} 应为 {str(one)[:160]}，实际 {str(two)[:160]}"
+    return {"field": field, "object": name, "want": one, "got": two, "sure": sure, "say": say}
+
+
 def check(want: dict, got: dict, given: dict) -> list[dict]:
     """逐处对照。返回发现的不符，每处写明哪一栏（field）、哪个对象（object）、应为什么、实际什么。sure 为假是程序说不准，不是错。
 
@@ -523,8 +539,8 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     """
     wrong: list[dict] = []
 
-    def note(field: str, name: str, one, two, say: str, sure: bool = True) -> None:
-        wrong.append({"field": field, "object": name, "want": one, "got": two, "sure": sure, "say": say})
+    def note(*args, **kwargs):
+        wrong.append(finding(*args, **kwargs))
 
     for key in ("goal", "separate"):
         if got.get(key) is not None and not isinstance(got[key], dict):
@@ -548,7 +564,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
             ("goal.count", "要几套", aim.get("count"), goal.get("count")), ("goal.rule", "这个数怎么算", aim.get("rule"), goal.get("rule")), ("separate", "能不能分开交", want["separate"], told),
             *(("facts", f"事实 {key}", stated.get(key), facts.get(key)) for key in dict.fromkeys((*stated, *facts)))):
         if not same(one, two):
-            note(field, name, one, two, f"{name}：应为 {one}，实际 {two}")
+            note(field, name, one, two)
 
     # 原件一侧：委托每一栏原样，摘要、资料、授权上限、运行名和上一版都对得上。
     for name in dict.fromkeys((*source, *commission)):
@@ -563,7 +579,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
             ("material", "ref", hashlib.sha256(material["text"].replace("\r\n", "\n").encode()).hexdigest(), got["material"]["ref"]), ("material", "adjustments", [], got["material"]["adjustments"]),
             *(("limits", name, given["grant"]["limits"].get(name), got["limits"].get(name)) for name in dict.fromkeys((*given["grant"]["limits"], *got["limits"])))):
         if not same(one, two):
-            note(field, name, one, two, f"{ {'limits': '授权上限 ', 'material': '专业资料的 '}.get(field, '')}{name}：应为 {one}，实际 {two}")
+            note(field, name, one, two)
 
     # 数目和分交引的，是不是说这件事的那一句。
     if want["goal"]:
@@ -612,11 +628,10 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     def report(item, row, field, sure, one, read):
         # 诊断保留实值。给人看的解释不参与值比较。
         value = row.get(field) if field in ("force", "each", "distinct", "rule") else {"text": row["text"], "read": read}
-        shown = "、".join(read) or "没有写" if isinstance(read, list) else read
-        note(f"requirement.{field}", item["name"], one, value, f"{item['name']}：应为 {one}，实际 {shown}" + ("" if field in ("force", "each", "distinct", "rule") else f"。写的是“{row['text']}”"), sure)
+        note(f"requirement.{field}", item["name"], one, value, sure=sure)
 
     for item in want["requirements"]:
-        near = [row for row in rows if _about(item, row)]
+        near = [row for row in rows if about(item, row)]
         judged = {row["id"]: _rowwise(item, row, letters[item["name"]], got, want.get("words", ()), context) for row in near}
         good = [name for name, found in judged.items() if not any(sure for _, sure, *_ in found)]
         claimed |= set(good)
@@ -646,7 +661,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
             continue
         if row["id"] not in claimed:
             # 说的是同一件事的，挑最接近的那一条来指明它和哪条相反。
-            odd, against = min(((_rowwise(item, row, letters[item["name"]], got, want.get("words", ()), context), item) for item in want["requirements"] if _about(item, row)), key=lambda pair: len(pair[0]), default=([], None))
+            odd, against = min(((_rowwise(item, row, letters[item["name"]], got, want.get("words", ()), context), item) for item in want["requirements"] if about(item, row)), key=lambda pair: len(pair[0]), default=([], None))
             note("requirement.extra", against["name"] if against else row["quote"], None, row["text"], f"多出一条：“{row['text']}”" + (f"，与“{against['name']}”相反：读出来是 {odd[0][3]}" if odd else ""))
         if row["quote"] not in want["text"]:
             note("requirement.quote", row["id"], "原话", row["quote"], f"引的不是原话：{row['id']}“{row['quote']}”")
@@ -721,7 +736,11 @@ def scope(item: dict, force: str | None) -> bool | None:
 
 def _rowwise(item: dict, row: dict, letters: set[str], got: dict, phrases=(), given=None) -> list[tuple[str, bool, object, object]]:
     """一条要求的说明和几栏字段合起来对不对。"""
-    found, forces = assess(item, row, letters, phrases, given), item["force"] if isinstance(item["force"], list) else [item["force"]]
+    if item.get("verbatim"):  # 受控原返照引原话，异文另核，强度与作用范围仍逐字段比。
+        found = [] if row.get("text") == item["in"] == row.get("quote") else [("content", False, item["in"], row)]
+    else:
+        found = assess(item, row, letters, phrases, given)
+    forces = item["force"] if isinstance(item["force"], list) else [item["force"]]
     doubt = len(forces) > 1 and not row.get("force") and any(each["kind"] == "force" and f"要求 {row['id']}“" in each["text"] for each in got["points"])
     if row.get("force") not in forces and not doubt:  # 原文有合理歧义，程序没有硬定，列成了待澄清，这样是对的。
         found.append(("force", True, "或".join(forces), row.get("force")))

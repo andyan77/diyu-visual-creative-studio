@@ -1,4 +1,10 @@
 {
+  "请充分开发这件商品的搭配可能性": [
+    {
+      "requirements": "[{\"quote\": \"请充分开发这件商品的搭配可能性\", \"text\": \"请充分开发这件商品的搭配可能性\", \"force\": \"open\", \"each\": false}]",
+      "separate": "无"
+    }
+  ],
   "最后不够 3 套也算完成": [
     {
       "requirements": "[{\"quote\": \"给我 3 套明显不同的摆法\", \"text\": \"要 3 套明显不同的摆法\", \"force\": \"differ\", \"each\": false, \"distinct\": 3, \"rule\": \"about\"}, {\"quote\": \"最后不够 3 套也算完成\", \"text\": \"最后不够 3 套也算完成\", \"force\": \"open\", \"each\": false}]",

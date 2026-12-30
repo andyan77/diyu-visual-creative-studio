@@ -220,6 +220,7 @@ def main() -> int:
     result = m1.accept(None, True)
     m1.save(result)
     report(f"M1 验收，只看公开案例：{result['mark']}", m1.reasons(result))
+    steps[-1]["m1"] = result["mark"]
     report("公开仓库检查", check_public_files())
     write_record(steps, manifest, each, files)
     print("全部通过" if not failed else "未通过：" + "、".join(failed))
