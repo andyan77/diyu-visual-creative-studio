@@ -241,10 +241,10 @@ def read(home: Path, run_id: str, operator: str) -> dict:
             **{name: matrix.get(name) or [] for name in ("conflicts", "conditions", "settled")}, "material": matrix.get("material"), "expert": matrix.get("expert"), "prepared": commission.get("prepared") or spec.get("prepared")},
         "plan": {
             "ref": refs.get(("plan", "plan")), "algorithm": plan.get("algorithm"), "rows": plan["rows"], "tasks": plan["tasks"], "pool": len(sealed.get("rows", [])) + len(sealed.get("unselected", [])),
-            **{name: plan.get(name) or [] for name in ("held", "carried", "unplanned", "isolated", "unresolved_limits", "direction_order")}, "amounts": plan.get("amounts"), "truncated": plan.get("truncated"), "resources": plan.get("resources"),
+            **{name: plan.get(name) or [] for name in ("held", "carried", "unplanned", "isolated", "unresolved_limits", "direction_order")}, "amounts": plan.get("amounts"), "truncated": plan.get("truncated"), "course": plan.get("course"), "resources": plan.get("resources"),
             "unselected": plan["unselected"], "excluded": plan.get("excluded") or [], "wanted": plan.get("wanted") or []},
         "requests": requests, "candidates": candidates, "ceas": {key: _cea(content, refs[("cea", key)], kept) for key, content in held.get("cea", {}).items() if content},
-        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage", "comparisons")},
+        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage", "comparisons", "kinds", "goal", "declined")},
                               "list": [item["id"] for item in last[1]["list"]], "not_listed": [{"id": item["id"], "reasons": item.get("reasons", [])} for item in last[1]["not_listed"]]},
         "choices": choices, "receipts": told, "given": settled,
         "goal": goal(commission, spec),

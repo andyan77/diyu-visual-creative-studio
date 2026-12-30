@@ -1246,8 +1246,8 @@ title = "只说要交几套，整程的探索规模跟着变"
 expect = "只改套数，规模、分批、资源安排或停在哪里至少有一处能从计划里复算出跟着变。套数不直接当格数，也不当成派发或增额的许可"
 clause = "M1“只给交付套数”，T01、T04、T06，续验 F"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/planning.py"]
+tests = ["studio.test_goal.GoalTest.test_only_a_count_is_enough", "studio.test_goal.GoalTest.test_nothing_is_sent_when_the_count_cannot_be_reached", "studio.test_distinct.*"]
+code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/planning.py", "src/studio/intake.py", "src/cie/course.py"]
 down = ["05", "07", "11"]
 
 [[indicator]]
@@ -1274,8 +1274,8 @@ title = "人物和活动的要求进得了计算，只换职业名称不多占�
 expect = "真实要求变了，能查到它进没进构造和比较，撤掉就复原。只换等义的名称，机会不多也不少"
 clause = "M2“人物需求对照”，T01、T02"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/tasks.py"]
+tests = ["cie.test_person.*"]
+code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/tasks.py", "src/cie/course.py", "src/cie/matrix.py"]
 down = ["03", "05"]
 
 [[indicator]]
@@ -1288,8 +1288,8 @@ title = "撤掉逐行指定或临时覆盖，原来的可能回得来"
 expect = "撤掉逐行指定后仍能构造，局部互斥只隔离相关组合，撤掉临时覆盖后与原来一致"
 clause = "M2 持续探索验收，T05"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/table.py", "src/cie/matrix.py"]
+tests = ["cie.test_person.PersonTest.test_taking_the_need_back_opens_it_again", "studio.test_question.*", "studio.test_set_aside.*"]
+code = ["src/studio/table.py", "src/cie/matrix.py", "src/cie/course.py"]
 down = ["03", "05"]
 
 [[indicator]]
@@ -1316,8 +1316,8 @@ title = "大规模时逐格可辨，不重复也不拿假格凑数"
 expect = "小例独立算真值，全量时无漏无重；格数不够照实报，抽取的不冒充全量"
 clause = "M3 持续探索验收，T03、T04"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/cie/spread.py", "src/cie/planning.py"]
+tests = ["cie.test_course.*"]
+code = ["src/cie/spread.py", "src/cie/planning.py", "src/cie/course.py"]
 down = ["05"]
 
 [[indicator]]
@@ -1330,8 +1330,8 @@ title = "早批和中段每个可停的位置，累计覆盖没有可避免的�
 expect = "各个约定的停点都与同资源的合法顺序对照，有不差且至少一处更好的顺序，封存前就改用它。没有新增的一段要解释得出理由"
 clause = "M3～M5 整表与实际可停位置，T04、T06"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/cie/planning.py"]
+tests = ["cie.test_course.*"]
+code = ["src/cie/planning.py", "src/cie/course.py"]
 down = ["06", "07"]
 
 [[indicator]]
@@ -1344,8 +1344,8 @@ title = "成本相同时先取还没碰过的联动，挤掉必保就让位"
 expect = "不损更高优先的前提下取尚未触达的联动，会挤掉必保时不取，理由查得到"
 clause = "M4 持续探索验收，T03、T08"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/cie/planning.py"]
+tests = ["cie.test_course.*"]
+code = ["src/cie/planning.py", "src/cie/course.py"]
 down = ["06", "11"]
 
 [[indicator]]
@@ -1386,8 +1386,8 @@ title = "争同一份欠缺、回执不明或次序打乱时，不重复受理�
 expect = "能不能受理在真实边界上再核一次，回执不明的保持未知，恢复后不漏不重"
 clause = "M5 持续探索验收，续验 E、F"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/harness/core.py"]
+tests = ["studio.test_obligation.*", "studio.test_never_taken.*"]
+code = ["src/harness/core.py", "src/studio/app.py", "src/cie/state.py"]
 down = ["08", "11"]
 
 [[indicator]]
@@ -1400,7 +1400,7 @@ title = "答的不是这一行的题，不算这一行做到"
 expect = "原来的任务按行核吻合，作品能满足的约定另算，不跨行回填必试的"
 clause = "M6 持续探索验收，T06、T07、T08"
 since = 2026-12-29T17:04:27-08:00
-tests = []
+tests = ["studio.test_goal.GoalTest.test_answers_that_changed_places_are_not_credited_to_the_row"]
 code = ["src/cie/observing.py", "src/studio/review.py"]
 down = ["10", "11"]
 
@@ -1428,8 +1428,8 @@ title = "互换关系只认逐对的证据，说不清的份数给上下界"
 expect = "不靠传递推出互换，未知的一对使份数成为区间，补上或撤掉证据后区间跟着变，每个数都给得出成员"
 clause = "M8 持续探索验收，T07、T08，续验 A、C"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/apart.py"]
+tests = ["cie.test_allot.*", "studio.test_distinct.*"]
+code = ["src/studio/apart.py", "src/cie/allot.py"]
 down = ["11", "12"]
 
 [[indicator]]
@@ -1442,8 +1442,8 @@ title = "必须占交付名额的，和只保留历史的，分开算"
 expect = "指定必须交的占名额并接受同样核验，只为留史保存的不占名额，也不作证"
 clause = "M9 持续探索验收，续验 B、C"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/apart.py", "src/studio/review.py"]
+tests = ["studio.test_goal.GoalTest.test_another_batch_comes_from_what_was_never_handed_over", "studio.test_goal.GoalTest.test_what_is_kept_must_be_there", "cie.test_allot.*"]
+code = ["src/studio/apart.py", "src/studio/review.py", "src/cie/allot.py", "src/studio/app.py"]
 down = ["12"]
 
 [[indicator]]
@@ -1456,8 +1456,8 @@ title = "实交欠几份、池里缺几份，分开报"
 expect = "欠交按接收回执算，池里缺的给区间并写明待核几份。只差交付的不建议再创作，在途已承接的不重复计"
 clause = "M9 持续探索验收，续验 E、F"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/review.py", "src/cie/state.py"]
+tests = ["studio.test_goal.GoalTest.test_one_short_is_told_as_one_short", "studio.test_goal.GoalTest.test_only_a_count_is_enough", "studio.test_goal.GoalTest.test_what_did_not_qualify_is_not_counted"]
+code = ["src/studio/review.py", "src/cie/state.py", "src/studio/app.py"]
 down = ["12"]
 
 [[indicator]]
@@ -1470,8 +1470,8 @@ title = "换展示、换批次再回来，实交数只随实交的证据变"
 expect = "只换显示几份或哪一批，结论不变；旧作首次交达、沿用和新作分开计，不重复计"
 clause = "M10 持续探索验收，续验 A～F"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/receive.py", "src/studio/app.py"]
+tests = ["studio.test_goal.GoalTest.test_another_batch_comes_from_what_was_never_handed_over", "studio.test_goal.GoalTest.test_more_are_wanted_and_only_the_difference_is_made"]
+code = ["src/studio/receive.py", "src/studio/app.py", "src/studio/carry.py", "src/cie/delivery.py"]
 down = ["13"]
 
 

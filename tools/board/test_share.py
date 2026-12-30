@@ -591,6 +591,29 @@ class LocalPageTest(RunTest):
             self.assertIn("归并掉的、入池前截断的\n账本没有记，未知", told["space"])
             self.assertIn("交出了几份", told["deliver"])
 
+    def test_a_long_course_and_a_count(self):
+        """机会多于一批的计划，逐处写出停在哪里累计做到多少。约定了几套的，写清合格、列出和还欠几套。宽窄两种屏都看得到。"""
+        from test_goal import GoalTest
+        made = GoalTest("deliver")
+        made.setUp()
+        self.addCleanup(made.doCleanups)
+        made.begin(20, distinct=20)
+        made.deliver(top=3)
+        made.settle()
+        evidence = self.read(home=str(made.home))
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        content = board.build(evidence, board.definitions(), head)
+        content["share"] = share.produce(content, self.kept / "share", None)
+        page = board.write(self.kept / "page", content, evidence)
+        profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(profile.cleanup)
+        script = """const K=encodeURIComponent('样例');location.hash='/sheet/'+K;await wait();const s=Q('[data-course]'),rows=[...s.querySelectorAll('tbody tr')].map(x=>x.children[0].innerText);
+            const wide=[document.documentElement.scrollWidth>innerWidth];location.hash='/deliver/'+K;await wait();return [rows,Q('[data-goal]').innerText,[...wide,document.documentElement.scrollWidth>innerWidth]]"""
+        for width in (1280, 390):
+            rows, told, wide = look(self, Path(page), profile.name, script, "/", width)
+            self.assertEqual((rows, wide), (["16", "20"], [False, False]))
+            self.assertIn("用户要恰好 20 套。合格 20 套，彼此确实不同的 20 套。这份清单列了 3 套，还欠 17 套", told)
+
 
 del RunTest, BoardCase
 if __name__ == "__main__":
