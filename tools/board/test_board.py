@@ -13,12 +13,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path[:0] = [str(HERE), str(ROOT / "src"), str(ROOT / "tests" / "studio")]
 
 import board  # noqa: E402
+import cases  # noqa: E402
 import tomllib  # noqa: E402
 from visual import VisualCase  # noqa: E402
 
@@ -69,12 +71,12 @@ class BoardCase(unittest.TestCase):
             "schema": "check/1", "at": self.clock, "commit": self.git("rev-parse", "HEAD"), "changed": [], "steps": [], "files": board.working_files(self.repo),
             "tests": {name: [result, "" if result == "pass" else "预期 1，实际 2"] for name, result in given.items() if result}}), encoding="utf-8")
 
-    def recorded(self, kind, commit, covers=(), result="pass", quote="审过了", text="审过了，没有阻断", at=None, hits=()):
+    def recorded(self, kind, commit, covers=(), result="pass", quote="审过了", text="审过了，没有阻断", at=None, hits=(), share=True):
         self.clock += 10
         path = self.kept / f"note-{int(self.clock)}.md"
         path.write_text(text, encoding="utf-8")
         self.sources += (f'[[record]]\nkind = "{kind}"\ntitle = "{kind}"\npath = "{path}"\ncommit = "{commit}"\nresult = "{result}"\nquote = "{quote}"\n'
-                         f'covers = {json.dumps(list(covers))}\nhits = {json.dumps(list(hits))}\nat = {at or self.clock}\n')
+                         f'covers = {json.dumps(list(covers))}\nhits = {json.dumps(list(hits))}\nshare = {str(share).lower()}\nat = {at or self.clock}\n')
 
     def content(self):
         (self.kept / "sources.toml").write_text(self.sources, encoding="utf-8")
@@ -176,6 +178,48 @@ class StateTest(BoardCase):
         self.assertEqual([(entry["result"], bool(entry.get("past"))) for entry in told], [("fail", True), ("pass", False)])
         self.put("src/a.py", "a = 3\n")
         self.assertEqual(self.states()["a"], "none", "又改了，登记过的通过也不再算数")
+
+    def test_a_requirement_added_later_is_not_met_by_older_results(self):
+        """甲是后来才定的要求：之前的通过和审查不抵它，之前查实的不符照留。乙不受影响。早先的版本上不列甲。"""
+        item, = (one for one in PLAN["indicator"] if one["id"] == "a")
+        self.addCleanup(item.pop, "since", None)
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.checked()
+        self.assertEqual((self.states()["a"], self.states()["b"]), ("pass", "pass"))
+        item["since"] = self.clock + 5
+        self.clock += 10
+        found = self.states()
+        self.assertEqual((found["a"], found["b"]), ("none", "pass"))
+        self.assertIn("之后才定的", self.now["views"][-1]["found"]["a"]["why"])
+        self.assertNotIn("a", self.now["views"][0]["found"], "那时还没有这条要求")
+        self.checked()
+        self.assertEqual(self.states()["a"], "part", "新跑的算数，但更早的审查不抵它")
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.states()["a"], "pass")
+
+    def test_a_failure_nobody_claims_is_still_listed(self):
+        """坏了的用例不归任何指标：另外列出，不因为没有人认领就看不见。归得到的不重复列。"""
+        self.checked(a="fail", b="fail")
+        self.assertEqual(self.content()["stray"], [])
+        item, = (one for one in PLAN["indicator"] if one["id"] == "b")
+        kept, item["tests"] = item["tests"], []
+        self.addCleanup(item.__setitem__, "tests", kept)
+        self.assertEqual(self.content()["stray"], [B])
+
+    def test_a_repair_of_the_board_is_void_once_the_board_changes(self):
+        """工作台自己的阻断，登记过自验通过，之后工作台又改过：那条记录写明要再核。改别处不算。"""
+        plan = {**PLAN, "block": [{"mark": "④", "items": []}]}
+        self.put("tools/board/x.py", "x = 1\n")
+        self.commit("board")
+        self.recorded("可控", self.git("rev-parse", "HEAD"))
+        self.sources = self.sources.replace('title = "可控"', 'title = "阻断④ 自验"')
+        self.content()
+        record, = self.evidence.records
+        moved = lambda: board.told(record, plan, board.working_files(self.repo))["moved"]
+        self.put("src/a.py", "a = 9\n")
+        self.assertFalse(moved())
+        self.put("tools/board/x.py", "x = 2\n")
+        self.assertTrue(moved())
 
     def test_controlled_results_never_prove_worth(self):
         """专业效果只认真实证据、独立评价和用户决定。"""
@@ -366,6 +410,50 @@ class RunTest(VisualCase):
         self.assertEqual((denied.runs, len(denied.broken)), ([], 1))
         self.assertNotIn(self.commission["text"], json.dumps(denied.broken, ensure_ascii=False))
 
+    def opened(self, **changes):
+        run, = self.read(**changes).runs
+        return run["case"]
+
+    def test_the_matrix_is_the_plan_followed_row_by_row(self):
+        """探索矩阵的行就是计划的行，一行不多一行不少；同一行往下对得到请求、原返、方案、图和清单。"""
+        case = self.opened()
+        self.assertEqual([line["row"] for line in case["sheet"]], case["plan"]["rows"])
+        self.assertTrue(case["sheet"])
+        for line in case["sheet"]:
+            self.assertEqual([step["name"] for step in line["chain"]], ["组包", "附件", "实发", "可证实收", "原返", "方案", "图", "清单"])
+            for name in line["candidates"]:
+                self.assertIn(case["candidates"][name]["request_id"], line["requests"])
+        self.assertEqual({name for line in case["sheet"] for name in line["candidates"]}, set(case["candidates"]))
+        self.assertEqual(case["own"]["成表"]["text"].split("成表 ")[1], f"{len(case['plan']['rows'])} 格")
+
+    def test_the_matrix_marks_the_very_step_that_was_lost(self):
+        """清单读不到，只有清单那一步写说不清，前面各步照旧，不写成没有列入。"""
+        steps = lambda case: {step["name"]: step["state"] for step in next(line for line in case["sheet"] if line["candidates"])["chain"]}
+        before = steps(self.opened())
+        self.hidden("rehearsal-delivery")
+        after = steps(self.opened())
+        self.assertEqual(after["清单"], "unknown")
+        self.assertEqual({**before, "清单": 0}, {**after, "清单": 0})
+
+    def test_a_reassigned_row_shows_the_task_in_force(self):
+        """改派生效后，那一行是新任务，并写明原来是哪项；改派记录读不到，写说不清，不照旧任务报。"""
+        plan = {"rows": [{"batch": "b1", "opportunity": "o1", "task_id": "T1"}, {"batch": "b1", "opportunity": "o2", "task_id": "T2"}], "tasks": [{"id": "T1"}, {"id": "T2"}, {"id": "T3"}], "unselected": [{"task_id": "T3", "reason": "名额不够"}]}
+        now = cases.ledger.current(plan, {"b1/o1": {"task": {"id": "T3"}}, "b1/o2": None})
+        self.assertEqual((now["rows"][0]["task_id"], now["rows"][0]["replaces"], now["unselected"]), ("T3", "T1", []))
+        self.assertIn("说不清", now["rows"][1]["unsure"])
+        self.assertEqual(plan["rows"][0]["task_id"], "T1", "封存的计划没有改")
+
+    def test_the_adaptation_must_come_from_the_same_brief(self):
+        """登记的那次适配用的是另一份委托：不拿来展示。同一份的，每条资料归到一种去向，合起来不多不少。"""
+        usage = {"commission_ref": "same", "table": {"entries": [{"id": "V1", "use": "open"}, {"id": "V2", "use": "none"}], "variables": [{"id": "x", "basis": ["V1"]}]}}
+        with mock.patch.object(cases.ledger, "records", lambda *_: [{"kind": "usage", "ref": "u"}]), mock.patch.object(cases.ledger, "Originals", lambda _: mock.Mock(json=lambda ref: usage)):
+            self.assertNotIn("entries", cases.adapted(self.home, "p1", "local-user", "other"))
+            seen = cases.adapted(self.home, "p1", "local-user", "same")
+        self.assertEqual(len(seen["entries"]), 2)
+        case = self.opened()
+        self.assertNotIn("专业去向", case["own"], "没有登记适配，写未知，不编")
+        self.assertIn("2 条专业资料：打开 1，这次用不上 1。1 个变量", cases.own({**case, "adapted": seen})["专业去向"]["text"])
+
     def test_a_lost_or_altered_original_is_told(self):
         """图的原件被换过：不拿它展示，版本那一项记为不符。"""
         run, = self.read().runs
@@ -405,6 +493,37 @@ class PageTest(unittest.TestCase):
                 self.assertLessEqual(set(item["items"]), {one["id"] for one in plan["indicator"]})
                 self.assertLessEqual(set(item.get("nodes", [])), nodes)
                 self.assertLessEqual(set(item), {"id", "name", "ask", "nodes", "items"})
+
+    def misplaced(self, plan):
+        """每项指标恰好归一个单元，编号的前两位就是它的节点。返回归错的。"""
+        homes = lambda item: [unit["id"] for unit in plan["unit"] if item["node"] in unit["nodes"]]
+        return [item["id"] for item in plan["indicator"] if len(homes(item)) != 1 or item["id"][:2] != item["node"]]
+
+    def test_ten_units_hold_every_indicator_once(self):
+        plan = board.definitions()
+        units = {unit["id"]: unit["nodes"] for unit in plan["unit"]}
+        self.assertEqual(list(units), [*(f"M{n}" for n in range(1, 11)), "13"])
+        self.assertEqual(sorted(node for nodes in units.values() for node in nodes), [f"{n:02}" for n in range(1, 14)], "十三个节点各归一处")
+        self.assertEqual((units["M3"], units["M5"], units["13"]), (["03", "04"], ["06", "07"], ["13"]))
+        self.assertEqual(self.misplaced(plan), [])
+        old = [item for item in plan["indicator"] if "since" not in item]
+        self.assertEqual((sum(item["node"] != "13" for item in old), sum(item["node"] == "13" for item in old)), (70, 5), "原有的一项没有少，也没有重")
+        for item in plan["indicator"]:
+            if "since" in item:
+                self.assertFalse({"later"} & set(item), item["id"])
+        wrong = json.loads(json.dumps(plan))
+        wrong["indicator"][0]["node"] = "05"
+        self.assertEqual(self.misplaced(wrong), [plan["indicator"][0]["id"]], "错挂一个，抓得到")
+
+    def test_the_five_blocks_keep_their_numbers(self):
+        plan = board.definitions()
+        nodes, units = {item["id"]: item["node"] for item in plan["indicator"]}, {unit["id"]: unit["nodes"] for unit in plan["unit"]}
+        self.assertEqual(([block["mark"] for block in plan["block"]], len({block["cause"] for block in plan["block"]})), (list("①②③④⑤"), 3))
+        for block in plan["block"]:
+            self.assertFalse({"state", "result", "closed"} & set(block), "修没修好只看证据，不在这里写")
+            self.assertLessEqual(set(block["units"]), set(units))
+            for item in block["items"]:
+                self.assertTrue(any(nodes[item] in units[unit] for unit in block["units"]), item)
 
     def test_private_places_are_refused(self):
         """证据和网页放在代码仓库里就不写。"""

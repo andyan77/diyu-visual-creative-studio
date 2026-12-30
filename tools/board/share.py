@@ -90,7 +90,7 @@ def private(content: dict) -> list[str]:
     kept = []
     for case in content["cases"]:
         kept += [case["key"], case.get("note", ""), case["project"], case["run"] if len(case["run"]) > 3 else ""]
-        kept += _texts([case[name] for name in ("commission", "matrix", "ceas", "choices", "delivery")])
+        kept += _texts([case.get(name) for name in ("commission", "matrix", "ceas", "choices", "delivery", "adapted", "goal", "own")])
         kept += _texts([[task.get("text"), task.get("scope"), task.get("states"), task.get("fills")] for task in case["plan"]["tasks"].values()])
         kept += _texts([[request[name] for name in ("sent", "raw", "must_carry", "note")] for request in case["requests"]])
         kept += _texts([[scheme[name] for name in ("proposal", "key_relations", "conditions", "viewings", "observations", "appraisals", "rankings")] for scheme in case["candidates"].values()])
@@ -174,24 +174,30 @@ def _proofs(proof: list[dict]) -> list[dict]:
 
 def _run(case: dict, group: str) -> dict:
     schemes, requests = case["candidates"].values(), case["requests"]
-    # 数目依据的原件有一份读不到，就写未知，不当成没有。
-    sure = lambda count, *kinds: None if any(kind in case["unread"] for kind in kinds) else count
     return {
         "no": case["no"], "nature": case["nature"], "rehearsal": case["rehearsal"], "commit": (case["commit"] or "")[:7], "opened": case["opened"], "group": group,
         "continues": case["continues"], "carried": sum(item["request_id"] not in {request["id"] for request in requests} for item in schemes),
         "facts": {key: {name: fact[name] for name in ("expect", "result", "actual")} for key, fact in case["facts"].items()},
         "things": [{"id": key, "mark": item["mark"], "have": item["have"]} for key, item in case["stages"].items()],
-        "funnel": {
-            "可选任务": sure(len(case["plan"]["rows"]) + len(case["plan"]["unselected"]), "plan"), "排上": sure(len(case["plan"]["rows"]), "plan"), "成方案": sure(len(schemes), "candidate"),
-            "有真图": sure(sum(any(each["pictures"] for each in item["drawn"]) for item in schemes), "candidate"),
-            "合格": sure(sum(any(answer.get("verdict") == "qualified" for answer in item["appraisals"]) for item in schemes), "candidate", "appraisal", "question"),
-            "列过清单": sure(sum(bool(item["listed"]) for item in schemes), "candidate", *ledger.LISTS),
-            # 对得上是哪一份清单、并经接收端同样核过的才有数，分不清或核不了的为空。看过几份清单、放宽过几次名额，都不算多交。
-            "实际交出": case["given"]["count"]},
+        "funnel": funnel(case),
         "cost": {
             "请求": len(requests), "出图": sum(len(item["pictures"]) for item in requests), "token": sum((item["metered"] or {}).get("total_tokens") or 0 for item in requests),
             "分钟": round(max((item["end"] or 0 for item in requests), default=0) / 60, 1)},
         "limits": {name: amount for name, amount in (case["grant"]["limits"] or {}).items()}}
+
+
+def funnel(case: dict) -> dict:
+    """从可选任务到实际交出，各有几份。两份网页都用这一份。"""
+    schemes = case["candidates"].values()
+    # 数目依据的原件有一份读不到，就写未知，不当成没有。
+    sure = lambda count, *kinds: None if any(kind in case["unread"] for kind in kinds) else count
+    return {
+        "可选任务": sure(case["plan"]["pool"], "plan"), "排上": sure(len(case["plan"]["rows"]), "plan"), "成方案": sure(len(schemes), "candidate"),
+        "有真图": sure(sum(any(each["pictures"] for each in item["drawn"]) for item in schemes), "candidate"),
+        "合格": sure(sum(any(answer.get("verdict") == "qualified" for answer in item["appraisals"]) for item in schemes), "candidate", "appraisal", "question"),
+        "列过清单": sure(sum(bool(item["listed"]) for item in schemes), "candidate", *ledger.LISTS),
+        # 对得上是哪一份清单、并经接收端同样核过的才有数，分不清或核不了的为空。看过几份清单、放宽过几次名额，都不算多交。
+        "实际交出": case["given"]["count"]}
 
 
 def gain(before: dict, after: dict) -> dict:
@@ -259,11 +265,17 @@ def page(summary: dict, base: dict | None, plan: dict) -> str:
 
 
 def framed(name: str, plan: dict) -> str:
-    """网页模板，嵌进两份网页共用的风险视图和四个维度的判法。风险问什么、哪几项已定后置是公开的固定说明，随模板走，不进摘要，字段名单不变。"""
-    views = json.dumps([plan.get("risk", []), plan.get("path", [])], ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
-    later = json.dumps({item["id"]: item["later"] for item in plan.get("indicator", []) if item.get("later")}, ensure_ascii=False).replace("<", "\\u003c")
-    shared = "\n".join((HERE / part).read_text(encoding="utf-8") for part in ("risks.js", "facets.js"))
-    return (HERE / name).read_text(encoding="utf-8").replace("/*RISKS*/", f"const VIEWS={views},LATER={later};\n{shared}")
+    """网页模板，嵌进两份网页共用的单元首页、风险视图和四个维度的判法。
+
+    单元要交什么、风险问什么、哪几项已定后置或后来才定，都是仓库里公开的固定说明，随模板走，不进摘要，字段名单不变。
+    """
+    text = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    fixed = {
+        "VIEWS": [plan.get("risk", []), plan.get("path", [])], "UNITS": plan.get("unit", []), "BLOCKS": plan.get("block", []),
+        "LATER": {item["id"]: item["later"] for item in plan.get("indicator", []) if item.get("later")}, "FRESH": {item["id"]: True for item in plan.get("indicator", []) if item.get("since")}}
+    read = lambda part: (HERE / part).read_text(encoding="utf-8")
+    script = "\n".join([*(f"const {key}={text(value)};" for key, value in fixed.items()), *map(read, ("risks.js", "facets.js", "units.js"))])
+    return read(name).replace("/*UNITS*/", read("units.css")).replace("/*RISKS*/", script).replace("/*CASES*/", read("cases.js"))
 
 
 class Outlet:

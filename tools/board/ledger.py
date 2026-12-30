@@ -143,11 +143,40 @@ def _loads(text):
     return None if text is None else json.loads(text)
 
 
+def current(plan: dict, assignments: dict[str, dict | None]) -> dict:
+    """现行计划：封存的计划加上已经生效的改派。改派记录读不到的那一行写明说不清，不照原来的任务报。"""
+    rows, tasks, gone = [], {task["id"]: task for task in plan.get("tasks", [])}, set()
+    for row in plan.get("rows", []):
+        place = f"{row['batch']}/{row['opportunity']}"
+        change = assignments.get(place, {})
+        if change is None:
+            row = {**row, "unsure": "改派记录的原件读不到，现在是哪项任务说不清"}
+        elif task := change.get("task"):
+            tasks.setdefault(task["id"], task)
+            gone.add(task["id"])
+            row = {**row, "replaces": row["task_id"], "task_id": task["id"]}
+        rows.append(row)
+    return {"rows": rows, "tasks": tasks, "unselected": [item for item in plan.get("unselected", []) if item["task_id"] not in gone]}
+
+
+def goal(commission: dict, spec: dict) -> dict:
+    """用户要几份、给几次机会，和它们的原话。强度没有记就写未知，不从原话里猜。"""
+    asked = (commission.get("prepared") or spec.get("prepared") or {}).get("requirements", [])
+    return {
+        "distinct": commission.get("distinct"), "quotes": [item["quote"] for item in asked if item.get("distinct")], "opportunities": commission.get("opportunities"), "planned": spec.get("opportunities"),
+        "estimate": spec.get("estimate"), "wanted": [{**item, "count": item.get("count", 1)} for item in spec.get("wanted") or commission.get("wanted") or []]}
+
+
 def _lines(value) -> list[str]:
     return [value] if isinstance(value, str) else list(value or ())
 
 
-def read(home: Path, run_id: str, operator: str) -> dict:
+def records(home: Path, run_id: str, operator: str) -> list[dict]:
+    """一次运行登记过的记录，只有编号和原件引用。"""
+    return _tables(home, run_id, operator)[2]
+
+
+def _tables(home: Path, run_id: str, operator: str) -> tuple:
     path = home / "harness.sqlite3"
     if not path.exists():
         raise OSError(f"没有账本 {path}")
@@ -162,6 +191,11 @@ def read(home: Path, run_id: str, operator: str) -> dict:
         events = [dict(row) for row in db.execute("SELECT * FROM events WHERE run_id = ? ORDER BY seq", (run_id,))]
     finally:
         db.close()
+    return run, rows, records, events
+
+
+def read(home: Path, run_id: str, operator: str) -> dict:
+    run, rows, records, events = _tables(home, run_id, operator)
     kept = Originals(home)
     held: dict[str, dict] = {}
     for row in records:
@@ -176,7 +210,8 @@ def read(home: Path, run_id: str, operator: str) -> dict:
     commission, matrix, spec = inputs.get("commission") or {}, inputs.get("matrix") or {}, inputs.get("spec") or inputs.get("commission") or {}
     opened = next((event["at"] for event in events if event["kind"] == "run_opened"), run["opened_at"])
     requests = [_request(row, [event for event in events if event["request_id"] == row["request_id"]], kept, opened) for row in rows]
-    plan = (held.get("plan") or {}).get("plan") or {}
+    sealed = (held.get("plan") or {}).get("plan") or {}
+    plan = {**sealed, **current(sealed, held.get("assignment", {}))}
     candidates = _candidates(held, requests, kept)
     deliveries = {key: content for kind in LISTS for key, content in held.get(kind, {}).items()}
     told = receipts(run_id, deliveries, Shelf(records, rows, kept))
@@ -201,14 +236,18 @@ def read(home: Path, run_id: str, operator: str) -> dict:
             "images": [{**{name: image.get(name) for name in ("source", "role", "ref")}, "file": kept.picture(image.get("ref"), image.get("media_type"))} for image in spec.get("images", [])]},
         "matrix": {
             "id": matrix.get("matrix"), "revision": matrix.get("revision"), "ref": refs.get(("input", "matrix")),
-            "relations": {item["id"]: item for item in matrix.get("relations", [])}, "directions": matrix.get("search_directions", []), "prepared": commission.get("prepared") or spec.get("prepared")},
+            "relations": {item["id"]: item for item in matrix.get("relations", [])}, "directions": matrix.get("search_directions", []),
+            "dims": {item["id"]: {**item, "states": item.get("states") or []} for item in matrix.get("dimensions", [])}, "defaults": {item["id"]: item for item in matrix.get("shared_defaults", [])},
+            **{name: matrix.get(name) or [] for name in ("conflicts", "conditions", "settled")}, "material": matrix.get("material"), "expert": matrix.get("expert"), "prepared": commission.get("prepared") or spec.get("prepared")},
         "plan": {
-            "ref": refs.get(("plan", "plan")), "algorithm": plan.get("algorithm"), "rows": plan.get("rows", []), "tasks": {task["id"]: task for task in plan.get("tasks", [])},
-            "unselected": plan.get("unselected", []), "excluded": plan.get("excluded", []), "wanted": plan.get("wanted")},
+            "ref": refs.get(("plan", "plan")), "algorithm": plan.get("algorithm"), "rows": plan["rows"], "tasks": plan["tasks"], "pool": len(sealed.get("rows", [])) + len(sealed.get("unselected", [])),
+            **{name: plan.get(name) or [] for name in ("held", "carried", "unplanned", "isolated", "unresolved_limits", "direction_order")}, "amounts": plan.get("amounts"), "truncated": plan.get("truncated"), "resources": plan.get("resources"),
+            "unselected": plan["unselected"], "excluded": plan.get("excluded") or [], "wanted": plan.get("wanted") or []},
         "requests": requests, "candidates": candidates, "ceas": {key: _cea(content, refs[("cea", key)], kept) for key, content in held.get("cea", {}).items() if content},
-        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage")},
+        "delivery": last and {"key": last[0], "rehearsal": ("rehearsal-delivery", last[0]) in refs, **{name: last[1].get(name) for name in ("policy", "directions", "actions", "notices", "coverage", "comparisons")},
                               "list": [item["id"] for item in last[1]["list"]], "not_listed": [{"id": item["id"], "reasons": item.get("reasons", [])} for item in last[1]["not_listed"]]},
         "choices": choices, "receipts": told, "given": settled,
+        "goal": goal(commission, spec),
         "unread": unread, "progress": progress(events), "lost": kept.lost, "files": kept.files}
 
 

@@ -29,6 +29,14 @@ const F=Facets({indicators:D.items,state:id=>local(id,n),chip:s=>s,esc:s=>s,wrap
 console.log(JSON.stringify({local:D.local.map((_,at)=>plain(local,at)),told:D.told.map((_,at)=>plain(told,at)),top:F.top(),
   nodes:Object.fromEntries([...new Set(D.items.map(i=>i.node))].map(x=>[x,Object.fromEntries(FACETS.map(([k])=>[k,F.cell(D.items.filter(i=>i.node===x),k)]))]))}));"""
 
+# 首页的单元：本机和私有页各用自己的数据算一遍，跑同一段脚本。
+UNITS = """const fs=require('fs'),D=JSON.parse(fs.readFileSync(0,'utf8')),read=n=>fs.readFileSync(D.here+'/'+n,'utf8');
+const {Facets,Units}=new Function(read('facets.js')+read('units.js')+';return {Facets,Units}')(),esc=s=>String(s==null?'':s),fresh=Object.fromEntries(D.items.filter(i=>i.since).map(i=>[i.id,true]));
+const end=(local,state,records)=>{const kit={indicators:D.items,state,chip:(s,t)=>`[${s} ${t||''}]`,esc,wrap:h=>h,link:(h,t)=>t};
+  const U=Units(D.units,D.blocks,fresh,{...kit,nodes:D.nodes,lines:{1:'甲线',2:'乙线'},works:[{id:1,name:'工作'}],risks:[{id:'01',name:'风险',items:['b']}],stages:D.stages,records,checks:D.checks,stray:local?D.stray:null,commit:D.commit,local,now:()=>true,known:()=>true,name:s=>s,four:Facets(kit,{},fresh),when:t=>String(t),runs:[],to:{unit:x=>x,item:x=>x,node:x=>x,record:x=>x,views:()=>[]}});
+  return new Function('U','D','find','return '+D.script)(U,D,id=>D.units.find(u=>u.id===id))};
+console.log(JSON.stringify([end(true,id=>D.local[id],D.records),end(false,id=>({...D.told[id],...D.last[id]}),D.sent)]));"""
+
 
 @unittest.skipUnless(NODE, "没有 node，四个维度的判法没有验过")
 class FacetTest(test_share.SummaryTest):
@@ -194,6 +202,79 @@ class FacetTest(test_share.SummaryTest):
         """现在这一版还没有依据的，写还没有证据，不说成明细没有带。"""
         self.look()
         self.assertEqual(self.why("worth", "worth"), "还没有证据")
+
+    def homes(self, script: str):
+        """首页的单元跑一段脚本。两端各算一遍，必须一样。"""
+        self.produced()
+        told, plan = test_share.shown(self.out)["now"], self.now["plan"]
+        done = subprocess.run([NODE, "-e", UNITS], input=json.dumps({
+            "here": str(HERE), "script": script, "items": plan["indicator"], "nodes": plan["node"], "units": test_share.REAL["unit"], "stages": self.now["stages"], "checks": [{"id": "K1", "no": "K1", "bad": 0}], "stray": self.now["stray"], "commit": self.now["views"][-1]["commit"],
+            "blocks": [{"id": "1", "mark": "①", "name": "业务的", "cause": "甲因", "found": "独立审查", "units": ["M1"], "items": ["a"]}, {"id": "4", "mark": "④", "name": "工作台的", "cause": "乙因", "found": "独立审查", "units": ["M10"], "items": []}],
+            "records": self.now["records"], "sent": told["records"], "local": self.now["views"][-1]["found"], "told": told["views"][-1]["found"], "last": told["found"]}, default=str), capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr[-800:])
+        self.ends = here, there = json.loads(done.stdout)
+        self.assertEqual(here, there, "本机和私有页的单元说的一样")
+        return here
+
+    def test_the_first_page_lists_ten_units_and_the_judges_apart(self):
+        """十行各出现一次，13 单列。一项不符，只有它那个单元变红，而且指得出是哪一项；筛选只收起行，不改结论。"""
+        self.checked(a="fail")
+        rows = "[...U.list().matchAll(/data-unit=\"(\\w+)\"/g)].map(m=>m[1])"
+        self.assertEqual(self.homes(rows), [*(f"M{n}" for n in range(1, 11)), "13"])
+        self.assertIn("独立评测，单独看", self.homes("U.list()").split('data-unit="M10"')[1])
+        self.assertEqual(self.homes("['M1','M2'].map(id=>U.focus(find(id)).say.some(t=>t.includes('实测不符')))"), [True, False])
+        self.assertIn("a 甲", " ".join(self.homes("U.focus(find('M1')).say")))
+        self.assertEqual(self.homes(f"(U.filter({{risk:'01'}}),{rows})"), ["M2"])
+        self.assertEqual(self.homes(f"(U.filter({{risk:'01'}}),U.filter({{risk:''}}),{rows})")[0], "M1", "清掉就回来")
+        self.assertEqual(self.homes("[U.find('M5'),U.find('m10'),U.find('M11'),U.find('06-2')]"), ["M5", "M10", None, None])
+
+    def test_the_tests_registered_and_passed_are_told_apart(self):
+        """登记几条、这次有效通过几条分开写。没有登记用例的不写成零条不符。旧版本上的通过不算这次有效。"""
+        part = lambda key: self.homes(f"U.body(D.units.find(u=>u.nodes.includes(D.items.find(i=>i.id==='{key}').node))).split('data-tests=\"{key}\"')[1].split('data-tests')[0]")
+        self.checked()
+        self.assertIn("登记 1 条用例，这次有效通过 <b>1</b> 条", part("a"))
+        self.assertIn("没有登记用例", part("never"))
+        self.put("src/a.py", "a = 5\n")
+        self.commit("later")
+        self.assertIn("这次有效通过 <b>0</b> 条，原证失效 1", part("a"))
+
+    def test_a_new_requirement_borrows_nothing(self):
+        """后来才定的要求，没有用例：工程、测试都写待验证，单元里点出来，不因为代码在就算做到。"""
+        item, = (one for one in test_board.PLAN["indicator"] if one["id"] == "b")
+        kept = dict(item)
+        self.addCleanup(lambda: (item.clear(), item.update(kept)))
+        item.update(since=self.clock + 100, tests=[])
+        self.checked()
+        self.assertIn("新增要求待验证 1 项：b", self.homes("U.focus(find('M2')).say"))
+        self.assertIn("工程实现 待验证　测试验证 待验证", self.homes("U.body(find('M2'))"))
+
+    def test_the_five_blocks_move_with_the_evidence(self):
+        """审查查出：未关闭。改了没测：已改待复验。同一版测过：已修待独审。独立方确认：关闭。工作台自己的那条看登记的自验和独审。"""
+        marks = "D.blocks.map(b=>U.block(b).mark)"
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"), result="fail", hits=["a"])
+        self.assertEqual(self.homes(marks), ["未关闭", "未关闭"])
+        self.assertIn("未关闭 <b>2</b> 条", self.homes("U.blocks()"))
+        self.put("src/a.py", "a = 2\n")
+        self.commit("fixed")
+        self.assertNotIn(self.homes(marks)[0], ("已修待独审", "已关闭"), "没有复验不算修好")
+        self.checked()
+        self.assertEqual(self.homes(marks), ["已修待独审", "未关闭"], "业务的修好，不带着工作台那条变绿")
+        for kind, mark in (("可控", "已修待独审"), ("独立审查", "已关闭")):
+            self.recorded(kind, self.git("rev-parse", "HEAD"), ["a"] if kind == "独立审查" else [])
+            head, _, tail = self.sources.rpartition(f'title = "{kind}"')
+            self.sources = f'{head}title = "阻断④ {kind}"{tail}'
+            self.assertEqual(self.homes(marks)[1], mark)
+        self.assertEqual(self.homes(marks)[0], "已关闭")
+
+    def test_a_title_kept_at_home_is_not_told_as_never_recorded(self):
+        """修复记录的标题没有获准带出：私有页写请看本机，不写还没有登记。"""
+        self.checked()
+        self.recorded("独立审查", self.git("rev-parse", "HEAD"), result="fail", hits=["a"], share=False)
+        self.produced()
+        with self.assertRaises(AssertionError):
+            self.homes("U.block(D.blocks[1]).now.why")
+        self.assertEqual(self.ends, ["还没有登记修复和复验", "请看本机"])
 
     def test_code_nobody_reaches_is_not_built(self):
         """只有孤立的代码：用例过了，工程实现也不算完成。还没有写出来的是未建设。"""

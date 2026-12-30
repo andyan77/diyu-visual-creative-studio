@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>工程全景工作台</title>
+<title>工程诊断工作台</title>
 <style>
 :root{color-scheme:light;--ink:#1c2326;--dim:#5d686d;--line:#dfe3e2;--bg:#f6f7f5;--paper:#fff;--link:#1f5a7a;
 --fail:#b3261e;--fail-b:#fbeae8;--part:#8a6100;--part-b:#fdf3d9;--pass:#1e6b3c;--pass-b:#e6f3ea;--work:#1d5fa8;--work-b:#e7f0fa;--none:#5f676b;--none-b:#eceeee;--void:#111;--void-b:#d9d9d9;--na:#7c8589;--na-b:#f6f7f5}
@@ -64,15 +64,17 @@ ul{margin:0;padding-left:20px}
 .faces th,.faces td{vertical-align:middle}.faces tbody th{font-weight:500}.faces .face{display:inline-flex;gap:7px;align-items:center;font-size:14px}.faces .dot{flex:none}.dot.na{background:transparent;border:1px solid var(--line)}
 .fours{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}.fours>div{border-top:1px solid var(--ink);padding-top:9px;display:grid;gap:6px;align-content:start;justify-items:start}.fours p{margin:0;font-size:14px}
 @media(max-width:640px){.faces thead{display:none}.faces tr{display:grid;grid-template-columns:1fr 1fr;padding:10px 0;border-bottom:1px solid var(--line)}.faces tbody th{grid-column:1/-1;border:0;padding-bottom:2px}.faces td{border:0;padding:3px 12px}.faces td::before{content:attr(data-f);display:block;font-size:13px;color:var(--dim)}}
+/*UNITS*/
 @media(max-width:760px){.two{grid-template-columns:1fr}dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:8px}}
 </style>
 </head>
 <body>
-<header><div class="wrap bar"><b>工程全景工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 06-2、风险 03、R1" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
+<header><div class="wrap bar"><b>工程诊断工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 M5、06-2、风险 03、R1" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
 <main class="wrap" id="main"></main>
-<script>/*RISKS*/</script>
+<script>/*RISKS*/
+/*CASES*/</script>
 <script>
-const D=/*DATA*/null;
+const D=/*DATA*/null,STAGES=D.stages;
 const S=D.states,P=D.plan,$=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'未知';
@@ -88,31 +90,42 @@ const sum=l=>l.length?worst(l.map(i=>st(i).state)):'none';
 const line=i=>`<a class="item" href="#/i/${i.id}"><span>${chip(st(i).state)}</span><span><b>${esc(i.title)}</b> <small>${i.node} ${esc(N.find(n=>n.id===i.node).name)}</small></span><p><small>${esc(st(i).why)}${st(i).state==='fail'&&i.fault?`。首次偏差在 ${esc(i.fault.first)}`:''}</small></p></a>`;
 const lines=(l,none)=>l.length?`<div class="list">${l.map(line).join('')}</div>`:`<p class="dim">${none}</p>`;
 const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:id=>st(byId[id]),chip,lines,esc,card:h=>`<section class="risk">${h}</section>`,note:h=>`<p><small>${h}</small></p>`,to:{home:'#/',risks:'#/risk',risk:id=>`#/risk/${id}`,step:n=>`#/step/${n}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`}});
-const four=Facets({indicators:I,state:id=>st(byId[id]),chip,esc,wrap:h=>`<div class="scroll">${h}</div>`,link:(h,t)=>`<a href="${h}">${esc(t)}</a>`},LATER),groups=()=>N.map(n=>[`#/node/${n.id}`,`${n.id} ${n.name}`,I.filter(i=>i.node===n.id)]);
+const four=Facets({indicators:I,state:id=>st(byId[id]),chip,esc,wrap:h=>`<div class="scroll">${h}</div>`,link:(h,t)=>`<a href="${h}">${esc(t)}</a>`},LATER,FRESH),groups=()=>N.map(n=>[`#/node/${n.id}`,`${n.id} ${n.name}`,I.filter(i=>i.node===n.id)]);
+const caseLink=(name,no)=>`#/${name}/${encodeURIComponent((D.cases.find(c=>c.no===no)||{}).key||'')}`;
+const units=Units(UNITS,BLOCKS,FRESH,{indicators:I,nodes:N,lines:P.lines,works:D.works,risks:VIEWS[0],stages:STAGES,records:D.records,checks:D.checks,stray:D.stray,commit:D.views[D.views.length-1].commit,local:true,now,known:()=>true,name:s=>S[s][1],
+  runs:D.cases.map(c=>({...c,asked:c.requests.length,chosen:c.choices.filter(x=>x.kind.endsWith('choice')&&x.content&&x.content.chosen).length,things:Object.entries(c.stages).map(([id,t])=>({id,...t}))})),
+  state:id=>st(byId[id]),four,chip,esc,when,to:{unit:id=>`#/unit/${id}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`,record:no=>no[0]==='R'?caseLink('case',no):`#/doc/${encodeURIComponent(no)}`,
+    views:(u,r)=>[[1,2,3].includes(+u.slice(1))&&['space','专业空间形成与缩减'],[3,4,5].includes(+u.slice(1))&&['sheet','当次探索矩阵'],[6,7,8,9,10].includes(+u.slice(1))&&['deliver','决定与履约'],['case','逐件追踪']].filter(Boolean).map(([k,t])=>[caseLink(k,r.no),t])}});
 const short=v=>v?`<code>${esc(String(v).slice(0,7))}</code>`:'<span class="dim">未知</span>';
 
-function home(){
+function home(other){
   const bad=I.filter(i=>st(i).state==='fail'),part=I.filter(i=>st(i).state==='part'),wait=I.filter(i=>['none','work','void'].includes(st(i).state));
   const about=D.about,last=D.checks[D.checks.length-1];
   const layers=Object.entries(P.layers).map(([k,n])=>{const l=I.filter(i=>i.layer===k);return `<div class="card"><div class="row"><h3>${n}</h3></div><div class="row" style="margin:8px 0">${tally(l)}</div><small>${l.length} 项，${st({id:''})&&l.filter(i=>st(i).state==='pass').length} 项本范围通过</small></div>`}).join('');
-  const flow=N.map(n=>{const l=I.filter(i=>i.node===n.id),s=sum(l);return `<a class="node ${s}" href="#/node/${n.id}"><span class="n">${n.id}${n.next.length?' → '+n.next.join('、'):''}</span><b>${esc(n.name)}</b>${chip(s)}<span class="row">${tally(l)}</span>${(n.back||[]).length?`<span class="n">↩ 反馈回 ${n.back.join('、')}</span>`:''}</a>`}).join('');
+  const flow=()=>N.map(n=>{const l=I.filter(i=>i.node===n.id),s=sum(l);return `<a class="node ${s}" href="#/node/${n.id}"><span class="n">${n.id}${n.next.length?' → '+n.next.join('、'):''}</span><b>${esc(n.name)}</b>${chip(s)}<span class="row">${tally(l)}</span>${(n.back||[]).length?`<span class="n">↩ 反馈回 ${n.back.join('、')}</span>`:''}</a>`}).join('');
   const works=D.works.map(w=>{const l=I.filter(i=>(i.works||[]).includes(w.id));return `<tr><td><b>${w.id}　${esc(w.name)}</b><br><small>${esc(w.step)}</small></td><td>${esc(w.stage)}</td><td>${tally(l)}</td><td>${esc(w.now)}</td><td>${esc(w.next)}</td></tr>`}).join('');
-  return `<section><h1>${esc(about.goal||'')}</h1><p class="dim" style="margin-top:8px">正在看 ${esc(view().label)}，更新于 ${when(view().at)}。${last?`最近一次统一检查 ${last.tests} 条用例，不符 ${last.bad} 条。`:'还没有统一检查的记录。'}真实运行 ${D.cases.length} 次，审查与决定 ${D.records.length} 条。</p>
+  const page=`<section><h1>${esc(about.goal||'')}</h1><p class="dim" style="margin-top:8px">正在看 ${esc(view().label)}，更新于 ${when(view().at)}。${last?`最近一次统一检查 ${last.tests} 条用例，不符 ${last.bad} 条。`:'还没有统一检查的记录。'}真实运行 ${D.cases.length} 次，审查与决定 ${D.records.length} 条。</p>
   ${now()?'':'<p class="new" style="margin-top:10px">这是当时版本的状态。证据明细只在现在的版本里展开。</p>'}
   ${D.broken.length?`<p class="new" style="margin-top:10px">有 ${D.broken.length} 份证据读不出来，相关指标没有沿用旧结果：${D.broken.map(b=>esc(b.what+'，'+b.why)).join('；')}</p>`:''}</section>
-  <section>${four.head()}<p class="dim">施工版本 ${esc(D.views[D.views.length-1].label)}。本机快照 <code>${esc((D.share||{}).snapshot||'没有出')}</code>，${when(D.made)}。线上已核对的快照 <code>${esc(((D.share||{}).done||{}).id||'还没有')}</code>${(D.share||{}).done?'，'+when(D.share.done.made):''}${(D.share||{}).done&&D.share.done.id!==D.share.snapshot?'，<b>线上还不是这一版</b>':''}。</p></section>
-  <section><h2>十三个环节，四个维度分开看</h2>${four.table('环节',groups())}</section>
-  ${tracks()}
-  <section><h2>四个层次分开看</h2><div class="cards">${layers}</div></section>
+  <section>${units.bar()}</section>
+  <section><h2>十个单元</h2>${units.list()}</section>
+  <section>${units.blocks()}</section>
+  <section>${units.stray()}</section>
+  <section><h2>四个维度的总数</h2>${four.head()}<p>主工程和工作台的进展、六项工作和三个步骤在<a href="#/node">节点与工作</a>。</p><p class="dim">施工版本 ${esc(D.views[D.views.length-1].label)}。本机快照 <code>${esc((D.share||{}).snapshot||'没有出')}</code>，${when(D.made)}。线上已核对的快照 <code>${esc(((D.share||{}).done||{}).id||'还没有')}</code>${(D.share||{}).done?'，'+when(D.share.done.made):''}${(D.share||{}).done&&D.share.done.id!==D.share.snapshot?'，<b>线上还不是这一版</b>':''}。</p></section>
   <section><h2>已确认的故障</h2>${lines(bad,'没有实测不符的指标。')}</section>
   <section><h2>等你决定</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<div class="item"><span class="tag">待裁决</span><b>${esc(a.what)}</b><p>${esc(a.facts||'')}</p><p>影响：${esc(a.effect)}</p>${(a.options||[]).length?`<p>可选：${a.options.map(esc).join('；')}</p>`:''}<p><small>建议：${esc(a.advice)}${a.meanwhile?`。等待期间：${esc(a.meanwhile)}`:''}</small></p></div>`).join('')}</div>`:'<p class="dim">目前没有要你裁决的事。</p>'}</section>
+  ${sync()}`;
+  const angles=()=>`<section><h1>节点与工作</h1><p class="dim">同一批指标换个角度看。首页按单元看，这里不另设结论。</p></section>
+  ${tracks()}
+  <section><h2>十三个环节，四个维度分开看</h2>${four.table('环节',groups())}</section>
+  <section><h2>四个层次分开看</h2><div class="cards">${layers}</div></section>
   ${risks.path()}
-  <section><h2>十三个技术节点</h2><div class="flow">${flow}</div></section>
+  <section><h2>十三个技术节点</h2><div class="flow">${flow()}</div></section>
   <section><h2>六项工作</h2>${four.table('工作',D.works.map(w=>['',`${w.id} ${w.name}`,I.filter(i=>(i.works||[]).includes(w.id))]))}<div class="scroll" style="margin-top:12px"><table><thead><tr><th>工作</th><th>施工进度</th><th>验收状态</th><th>现在</th><th>下一步</th></tr></thead><tbody>${works}</tbody></table></div><p style="margin-top:8px"><small>施工进度由施工方填写。验收状态只从证据算出，两者互不影响。</small></p></section>
   <section><h2>三个步骤</h2><div class="cards">${D.steps.map(s=>`<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.state)}</p><small>${esc(s.left)}</small></div>`).join('')}</div></section>
-  ${sync()}
   <section><h2>部分成立</h2>${lines(part,'没有。')}</section>
-  <section><h2>还没有有效证据</h2>${lines(wait,'没有。')}</section>`}
+  <section><h2>还没有有效证据</h2>${lines(wait,'没有。')}</section>`;
+  return other?angles():page}
 
 function node(id){const n=N.find(x=>x.id===id),l=I.filter(i=>i.node===id);if(!n)return '<p>没有这个节点。</p>';
   return `<section><small><a href="javascript:history.back()">返回</a>　节点 ${n.id}　${esc(n.owner)}</small><h1>${esc(n.name)}</h1><p style="margin-top:6px">${esc(n.ask)}</p></section>
@@ -142,15 +155,16 @@ function cross(k){const head=N.map(n=>`<th><a href="#/node/${n.id}">${n.id}</a><
 
 const pics=l=>`<div class="pics">${l.filter(p=>p.file).map(p=>`<figure><a href="files/${esc(p.file)}" target="_blank"><img loading="lazy" src="files/${esc(p.file)}" alt="${esc(p.label||'原图')}"></a><figcaption>${esc(p.label||'')} <code>${esc(p.ref.slice(0,10))}</code></figcaption></figure>`).join('')}</div>`;
 const said=l=>[].concat(l||[]).map(t=>`<li>${esc(t)}</li>`).join('');
+const {space,sheet,deliver}=Cases(D,{esc,chip,when,short,said,bar:no=>(units.choose(no),units.bar(true))});
 const text=(name,t)=>t?`<details><summary>${esc(name)}　<small>${t.length} 字</small></summary><pre>${esc(t)}</pre></details>`:'';
 function cases(key,pickd,back){
   const c=D.cases.find(x=>x.key===key)||D.cases[0];if(!c)return '<p>还没有登记真实运行。</p>';
   const base=`#/case/${encodeURIComponent(c.key)}`,T=c.plan.tasks,R=Object.fromEntries(c.requests.map(r=>[r.id,r]));
   const cand=Object.values(c.candidates),rows=c.plan.rows.filter(r=>!cand.some(k=>k.request_id&&R[k.request_id]&&R[k.request_id].position.startsWith(`${r.batch}/${r.opportunity}/`)));
-  const things=[...cand.map(k=>({id:k.id,name:(T[k.task_id]||{}).text||'从别的运行带来的方案',mark:k.listed.length?'已列入清单':k.left_out.length?'没有列入':'还没有组织清单',k,t:T[k.task_id]})),...rows.map(r=>({id:`${r.batch}/${r.opportunity}`,name:(T[r.task_id]||{}).text||r.task_id,mark:'没有形成方案',t:T[r.task_id],place:`${r.batch}/${r.opportunity}/`})),...c.plan.unselected.map(u=>({id:u.task_id,name:(T[u.task_id]||{}).text||u.text||u.task_id,mark:'没有选中',why:u.reason,t:T[u.task_id]}))];
+  const things=[...cand.map(k=>({id:k.id,name:(T[k.task_id]||{}).text||'从别的运行带来的方案',mark:c.stages[k.id].mark,k,t:T[k.task_id]})),...rows.map(r=>({id:`${r.batch}/${r.opportunity}`,name:(T[r.task_id]||{}).text||r.task_id,mark:c.stages[`${r.batch}/${r.opportunity}`].mark,t:T[r.task_id],place:`${r.batch}/${r.opportunity}/`})),...(c.unread.candidate||[]).map(id=>({id,name:'登记过的方案，原件读不到',mark:c.stages[id].mark})),...c.plan.unselected.map(u=>({id:u.task_id,name:(T[u.task_id]||{}).text||u.text||u.task_id,mark:'没有选中',why:u.reason,t:T[u.task_id]}))];
   const cur=things.find(t=>t.id===pickd)||things[0];
   const facts=Object.values(c.facts).map(f=>`<tr><td>${chip(f.result==='none'?'none':f.result,names[f.result])}</td><td>${esc(f.expect)}</td><td>${esc(f.actual)}${f.detail.length?`<ul>${said(f.detail)}</ul>`:''}</td></tr>`).join('');
-  return `<section><h1>同案追踪</h1><div class="row" style="margin-top:10px">${D.cases.map(x=>`<a class="tag" ${x===c?'style="background:var(--ink);color:#fff"':''} href="#/case/${encodeURIComponent(x.key)}">${esc(x.key)}</a>`).join('')}</div></section>
+  return `<section><h1>逐件追踪</h1><div class="row" style="margin-top:10px">${D.cases.map(x=>`<a class="tag" ${x===c?'style="background:var(--ink);color:#fff"':''} href="#/case/${encodeURIComponent(x.key)}">${esc(x.key)}</a>`).join('')}</div></section>
   <section class="card"><dl><dt>运行</dt><dd><code>${esc(c.no)}</code>　${esc(c.run)}　<span class="tag">${esc(c.nature)}</span> ${c.rehearsal?'<span class="tag">选定、确认和同意都是演练</span>':''}　程序 ${short(c.commit)}　${when(c.opened)}</dd><dt>说明</dt><dd>${esc(c.note)}</dd><dt>委托原话</dt><dd>${esc(c.commission.text)}</dd></dl></section>
   <section><h2>逐项核对</h2><div class="scroll"><table><tbody>${facts}</tbody></table></div></section>
   <section class="two"><div><h2>选一项来追</h2>${things.map(t=>`<a class="pick" ${t===cur?'aria-current="true"':''} href="${base}/${encodeURIComponent(t.id)}${back?'/back':''}">${esc(t.name)}<br><small>${esc(t.mark)}　${esc(t.id)}</small></a>`).join('')||'<p class="dim">这次运行没有规划任务。</p>'}</div>
@@ -184,7 +198,7 @@ function log(){
   <section><h2>审查、复核、评测和用户决定</h2><div class="card">${[...D.records].reverse().map(r=>`<details><summary>${chip(r.result==='waived'?'waived':r.result||'none',{pass:'通过',fail:'未通过',waived:'免审',none:'没有结论',open:'正在审'}[r.result||'none'])} ${esc(r.kind)}　${esc(r.title)}　<small>${short(r.commit)}　${when(r.at)}</small></summary><p>${esc(r.quote)}</p>${(r.findings||[]).length?`<ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul>`:''}<p><small>原件 <code>${esc(r.path)}</code></small></p></details>`).join('')||'<p class="dim">没有登记。</p>'}</div></section>`}
 
 // ---- 按编号找。摘要页上复制来的编号，前面可以带快照号 ----
-const seek=t=>{const r=risks.find(t);if(r)return `#/risk/${r}`;const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
+const seek=t=>{const r=risks.find(t);if(r)return `#/risk/${r}`;const u=units.find(t);if(u)return `#/unit/${u}`;const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
   if(/^[0-9a-f]{10}$/.test(k))return `#/snap/${k}`;if(byId[k])return snap&&snap!==D.share.snapshot?`#/snap/${snap}/${k}`:`#/i/${k}`;if(N.some(n=>n.id===k))return `#/node/${k}`;
   const run=D.cases.find(c=>c.no===k)||D.cases.find(c=>c.stages[k]);if(run)return `#/case/${encodeURIComponent(run.key)}${w[1]||run.no!==k?'/'+encodeURIComponent(w[1]||k):''}`;
   if(D.records.some(x=>x.no===k)||D.checks.some(x=>x.id===k))return `#/doc/${encodeURIComponent(k)}`;return `#/lost/${encodeURIComponent(t.trim())}`};
@@ -199,16 +213,17 @@ const tracks=()=>D.tracks.length?`<section><h2>两件交付</h2><div class="card
 
 function draw(){
   const [,a,b,c,d]=location.hash.split('/').map(decodeURIComponent);
-  const tabs=[['','全景'],['risk','十二项风险'],['line','六条主线'],['case','同案追踪'],['log','故障与历史']];
-  $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['node','i','step'].includes(a))?'aria-current="page"':''}>${n}</a>`).join('');
+  const tabs=[['','十个单元'],['space','专业空间'],['sheet','探索矩阵'],['deliver','决定与履约'],['case','逐件追踪'],['node','节点与工作'],['line','六条主线'],['risk','十二项风险'],['log','故障与历史']];
+  $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['unit','i'].includes(a))||(k==='node'&&a==='step')?'aria-current="page"':''}>${n}</a>`).join('');
   $('#pick').innerHTML=D.views.map((v,n)=>`<option value="${n}" ${n===at?'selected':''}>${esc(v.label)}　${when(v.at)}</option>`).reverse().join('');
-  $('#main').innerHTML=a==='node'?node(b):a==='i'?one(b):a==='line'?cross(b):a==='risk'?(b?risks.risk(b):risks.list())||gone(b):a==='step'?risks.step(+b)||gone(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?gone(b):home();
+  $('#main').innerHTML=a==='node'?(b?node(b):home(true)):a==='space'?space(b):a==='sheet'?sheet(b,c):a==='deliver'?deliver(b):a==='i'?one(b):a==='line'?cross(b):a==='risk'?(b?risks.risk(b):risks.list())||gone(b):a==='step'?risks.step(+b)||gone(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?gone(b):(a==='unit'&&units.open(b),home());
 }
-const gone=t=>`<section><h1>没有找到 ${esc(t)}</h1><p>可以输入风险（风险 03）、指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`;
+const gone=t=>`<section><h1>没有找到 ${esc(t)}</h1><p>可以输入单元（M5）、风险（风险 03）、指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`;
 $('#find').onsubmit=e=>{e.preventDefault();const t=$('#code').value;if(t.trim())location.hash=seek(t)};
 $('#pick').onchange=e=>{at=+e.target.value;draw()};
 // 返回时回到原来的位置。
-const pos={};let was=location.hash;addEventListener('hashchange',()=>{pos[was]=scrollY;const back=/^#\/(i|node)\//.test(was);was=location.hash;draw();scrollTo(0,back&&pos[was]||0)});draw();
+const land=()=>{const m=location.hash.match(/^#\/unit\/(\w+)$/),e=m&&document.getElementById(`unit-${m[1]}`);if(e)scrollTo(0,e.getBoundingClientRect().top+scrollY-$('header').offsetHeight-8);return !!e};
+const pos={};let was=location.hash;addEventListener('hashchange',()=>{pos[was]=scrollY;const back=/^#\/(i|node|doc|case|space|sheet|deliver)\//.test(was);was=location.hash;draw();land()||scrollTo(0,back&&pos[was]||0)});units.bind($('#main'));draw();land();
 // 每分钟读一次旁边的 made.js。证据更新、网页重写之后，打开着的旧页会提示。
 setInterval(()=>{const s=document.createElement('script');s.src='made.js?'+Date.now();s.onload=()=>{s.remove();if(window.MADE>D.made&&!$('#fresh'))$('#main').insertAdjacentHTML('afterbegin','<p class="new" id="fresh">证据有更新。<button onclick="location.reload()">载入</button></p>')};s.onerror=()=>s.remove();document.head.append(s)},60000);
 </script>

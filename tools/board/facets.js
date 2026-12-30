@@ -1,8 +1,9 @@
 // 两份网页共用：把一项指标拆成四个维度分别判，再加最终验收。判法只写在这里，不合成总分。
 // 依据行本机是逐条的（result），私有页和历史版本是并好的（count），两种都认。最终验收原样取 state，这里不另判。
+// FRESH：后来才定的要求。还没有用例和证据时，不拿“代码在”说它做到了。
 // LATER：用户已定后置的指标。它自己照常待验证，所在环节的最终验收不等它。写在 indicators.toml，随模板走。
 const FACETS=[['build','工程实现'],['test','测试验证'],['review','独立审查'],['worth','专业效力'],['final','最终验收']];
-const facets=(i,r,LATER={})=>{
+const facets=(i,r,LATER={},FRESH={})=>{
   const rows=(r.proof||r.rows||[]).filter(p=>!p.past).flatMap(p=>p.count?Object.entries(p.count).map(([result,n])=>({kind:p.kind,result,n})):[{kind:p.kind,result:p.result,n:1}]);
   const n=(kinds,...res)=>rows.filter(p=>kinds.includes(p.kind)&&(!res.length||res.includes(p.result))).reduce((a,p)=>a+p.n,0);
   const REAL=['真实'],AUTO=['可控'],JUDGED=['独立评价','用户决定'],value=i.layer==='value',say=(s,why,next='')=>({s,why,next}),out={},told=!!(r.proof||r.rows)||r.state==='void';
@@ -29,12 +30,13 @@ const facets=(i,r,LATER={})=>{
   out.worth=!value?say('na','这一项只管工程'):bad?say('fail','真实结果或独立评价不成立','修复')
     :judged&&judged+cases===need?say('pass',`独立评价或用户本人确认 ${judged} 条成立`):cases?say('part',`只有 ${cases} 个真实案例成立，不能推到别的委托，也不说明比别的做法好`,'等独立评价')
     :worn?say('none','证据失效，之后代码改过','在现在的版本上再核'):say('none',LATER[i.id]?`还没有证据。${LATER[i.id]}`:'还没有证据',LATER[i.id]?'':'等专业评价');
+  if(FRESH[i.id]&&told&&!n([...AUTO,...REAL,...JUDGED,'作者自验'])){out.build=say('none','新增要求，还没有核过现在的实现做到没有','补证');if(!value)out.test=say('none','新增要求，还没有定用例','定用例')}
   if(!told)['build','test','worth'].forEach(k=>out[k]=say('none','这个版本没有带明细，请看本机工作台'));
   out.final=say(r.state,r.why);return out};
 // 几项合起来：有一项没过就是没过，都不适用才是不适用，有的成立、有的还缺就是部分成立。
 const together=l=>{const u=l.filter(s=>s!=='na');return !u.length?'na':u.includes('fail')?'fail':u.every(s=>s===u[0])?u[0]:u.some(s=>['pass','part'].includes(s))?'part':u.includes('work')?'work':'none'};
-const Facets=(seen,LATER)=>{
-  const {indicators:I,state,chip,esc,wrap,link}=seen,of=i=>facets(i,state(i.id),LATER),SHORT={pass:'通过',part:'部分',work:'进行中',none:'待验证',fail:'未通过',void:'未建设',na:'不适用'};
+const Facets=(seen,LATER,FRESH={})=>{
+  const {indicators:I,state,chip,esc,wrap,link}=seen,of=i=>facets(i,state(i.id),LATER,FRESH),SHORT={pass:'通过',part:'部分',work:'进行中',none:'待验证',fail:'未通过',void:'未建设',na:'不适用'};
   const cell=(l,k)=>{const counted=k==='final'?l.filter(i=>!LATER[i.id]):l,s=counted.map(i=>of(i)[k].s),need=s.filter(x=>x!=='na');return {s:together(s),ok:s.filter(x=>x==='pass').length,need:need.length}};
   const show=c=>`<span class="face"><i class="dot ${c.s}"></i><span>${SHORT[c.s]}${c.need>1&&c.s!=='pass'?`<small> ${c.ok}/${c.need}</small>`:''}</span></span>`;
   // groups：[链接, 名字, 指标]。后置的写在名字下面，不悄悄拿掉。
@@ -46,4 +48,4 @@ const Facets=(seen,LATER)=>{
     return {rows:FACETS.map(([k])=>[k,word[k],...c(k)]),stop,going,redo,unsure,worn,total:I.length}};
   const head=()=>{const t=top();return `<div class="tops">${t.rows.map(([k,w,a,b])=>`<div data-top="${k}"><b>${a}<small> / ${b}</small></b><span>${w}</span></div>`).join('')}</div><p>已经查实、还没有关闭的不符 <b>${t.stop}</b> 项，正在独立审查 <b>${t.going}</b> 项，已经修复等复核 <b>${t.redo}</b> 项，审查没有点名、有没有受影响待核 <b>${t.unsure}</b> 项，证据失效 <b>${t.worn}</b> 项。</p><p class="dim">共 ${t.total} 项指标。分母只算适用的，不适用的不算。五个数各看各的，不加成一个完成度。</p>`};
   const card=i=>{const f=of(i);return `<div class="fours">${FACETS.map(([k,t])=>`<div data-face="${k}"><h3>${t}</h3>${chip(f[k].s,k==='review'&&f[k].why.startsWith('用户明确免审')?'用户免审':SHORT[f[k].s])}<p>${esc(f[k].why)}</p>${f[k].next?`<small>下一步：${esc(f[k].next)}</small>`:''}</div>`).join('')}</div>`};
-  return {of,table,head,card,top,cell}};
+  return {of,table,head,card,top,cell,show}};
