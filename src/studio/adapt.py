@@ -21,7 +21,7 @@ from contracts.codec import ContractError, digest, dump, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ReturnContract
 from contracts.search import Adjustment, Commission, Confirmed, Material, Part, Requirement
 from harness import Harness, Refused
-from studio import declared, experts, table
+from studio import declared, experts, pcm, table
 from studio.express import given, segments
 from studio.intake import chances
 from studio.review import UNCONFIRMED, untold
@@ -32,7 +32,7 @@ AGAIN = "上一次的回答没有通过核对，照下面的问题逐条改正�
 # 改的时候，没有动的栏不必重抄，程序沿用上一次的那一栏。
 KEEP = "照旧"
 KEPT = f"只交回要改的栏，每栏写完整。不用改的栏整栏只写“{KEEP}”两个字，程序沿用上一次的。"
-PLACE = {"open": "打开", "fixed": "固定", "limited": "受限", "none": "不适用", "unclear": "说不清"}
+PLACE = {"open": "打开", "fixed": "固定", "limited": "受限", "none": "不适用", "unclear": "说不清", "idle": "有资格没用到"}
 
 
 class Waiting(Exception):
@@ -74,6 +74,7 @@ class Read:
     why: str
     variable: str | None = None
     holds: Literal["yes", "no", "unknown"] | None = None
+    value: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +201,20 @@ ASSIST = {
     "requirements": "对 ask 的解读，只写列在疑问里的要求。" + FIELDS["requirements"] + "\n没有这样的疑问就写 []"}
 
 
+HEARD = {
+    "answers": '对 input 的解读：委托的文字里有没有说到这件事。[{"id":"编号","quote":"委托里的原句，逐字照抄","why":"为什么这样读","value":"照疑问里写明的取值写"}]，没有说到的不写，都没有写 []',
+    "limits": ASSIST["limits"], "requirements": """对 ask 的解读，只写列在疑问里的要求，每条恰好一次。[{"id":"要求编号","fixed":false,"minor":null,"open":null,"why":null}]，至少写一种去向：
+fixed 写 true：每份方案都必须守住的条件。
+minor：委托说几份之间怎样才算（或不算）不同的，写只在哪几项关系上不同不算数 ["关系 id"]，从给出的关系里选。只说要明显不同、没有说怎样才算的，写 []。不是这类要求的写 null。
+open：委托留给创作者自己定的，写一句。
+why：这次不安排的，写明原因。没有这样的疑问就写 []"""}
+
+
+def _claims(data):
+    """专业声明有两种写法，照它自己写的 schema 认。"""
+    return parse(pcm.Pcm if isinstance(data, pcm.Pcm) or isinstance(data, dict) and data.get("schema") == pcm.SCHEMA else declared.Declared, data, "专业声明")
+
+
 class Adapter:
     """一次适配。inputs 是登记过的输入，之后各步都只从它取，所以恢复时与当初相同。"""
 
@@ -214,7 +229,7 @@ class Adapter:
         self.material = Material(
             inputs["material"]["name"], inputs["material"]["version"], text_digest(self.text), parse(tuple[Adjustment, ...], inputs["adjust"], "临时调整"))
         self.norm = experts.NORMS.get(self.expert)
-        self.declared = parse(declared.Declared, inputs["declared"]) if "declared" in inputs else None
+        self.declared = _claims(inputs["declared"]) if "declared" in inputs else None
 
     # ---- 五步 ----
 
@@ -283,10 +298,12 @@ class Adapter:
     def _computed(self) -> dict:
         """有专业声明的：条目、适用、约束和可选范围都由程序算。要求已经写成字段的，整条路一次模型也不用。"""
         made, asks = self.declared, self.commission.asks
+        listed_ = isinstance(made, declared.Declared)
+        kit = declared if listed_ else pcm
         if made.material != self.material.ref:
             return self._stopped("专业声明没有对上", ["专业声明不是这一版资料的。同名的资料换过内容，声明要由专业方重新确认"])
         inventory, wrong = self._inventory()
-        if wrong := wrong or [*declared.misfit(made, inventory), *table.adjusted(inventory, self.material.adjustments)]:
+        if wrong := wrong or [*kit.misfit(made, inventory), *table.adjusted(inventory, self.material.adjustments)]:
             return self._stopped("条目清单、专业声明或临时调整没有对上", wrong)
         said = unsure = None
         if asks is None:
@@ -305,21 +322,21 @@ class Adapter:
         count, vague = table.counted(self.commission, requirements, listed)
 
         def worked(source, **helps):
-            found = declared.work(source, self.commission, requirements, inventory, self.material, **helps)
+            found = kit.work(source, self.commission, requirements, inventory, self.material, **({} if listed_ else {"expert": self.expert}), **helps)
             checked = None if found.wrong else table.check(found.table, inventory, self.material, self.commission, requirements, self.expert, said, count)
             return found, checked, found.wrong or list(checked.wrong)
         found, checked, wrong = worked(made)
         helped = {"asked": [], "used": [], "refused": [], "proposed": [], "note": None}
         if not found.wrong and (doubts := [item for item in found.unresolved if item["kind"] != "fact"]):
             try:
-                value, unread = self._ask("assist", self._doubtful(found, doubts, inventory), ASSIST, lambda answer: self._read(answer, found, doubts, inventory))
+                value, unread = self._ask("assist", self._doubtful(found, doubts, inventory), ASSIST if listed_ else HEARD, lambda answer: (self._read if listed_ else self._heard)(answer, found, doubts, inventory))
             except (Waiting, Refused) as reason:
                 # 没有问到、超时或额度不许的，照未知往下走。已经算定的不受影响。
                 helped |= {"asked": [item["id"] for item in doubts], "note": f"声明里没有的几条没有问到，先都按未知处理：{reason}"}
             else:
                 better, fates, holds, helped = value or (made, {}, {}, {**helped, "asked": [item["id"] for item in doubts], "note": f"声明里没有的几条没有得到可用的回答，先都按未知处理：{'；'.join(unread)}"})
                 if helped["used"] or fates:
-                    later = worked(better, fates=fates, holds=holds)
+                    later = worked(better, fates=fates, **{"holds" if listed_ else "facts": holds})
                     # 采纳之后反而拼不成的，退回只用声明算出来的那一份。
                     if later[2]:
                         helped |= {"refused": [*helped["refused"], *(f"整份没有采用：{line}" for line in later[2])], "used": []}
@@ -333,11 +350,12 @@ class Adapter:
         usage = {
             "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "material": dump(self.material),
             "table": dump(found.table), "doubts": [], "inventory": dump(inventory), "matrix": digest(checked.matrix), "declared": {
-                "ref": declared.ref(made), "confirmed": dump(made.confirmed), "structured": asks is not None, "entries": found.entries, "laws": found.laws,
+                "ref": kit.ref(made), "schema": made.schema, "confirmed": made.standing, "inputs": found.inputs, "structured": asks is not None, "entries": found.entries, "laws": found.laws,
                 "things": found.things, "unresolved": found.unresolved, "left_out": list(dict.fromkeys(found.left_out)), "assist": helped}}
         self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
         return self._finished(found.table, checked, inventory, usage, unsure, [
-            *([vague] if vague else []), *(["专业声明是工程用的合成声明，不是正式专业资料，不能据此说正式资料已经接入"] if made.confirmed.stand_in else []),
+            *([vague] if vague else []), *(["专业声明是工程用的合成声明，不是正式专业资料，不能据此说正式资料已经接入"] if made.standing["stand_in"] else []),
+            *([f"专业声明是候选稿（{made.schema}，{made.version} 版），用户只授权联调，没有正式采用"] if made.standing.get("draft") else []),
             *([helped["note"]] if helped["note"] else []), *(f"没有采用的解读：{line}" for line in helped["refused"]),
             *(f"只记下、等专业方确认的限制：{item['text']}（“{item['quote']}”）" for item in helped["proposed"]),
             *(f"待证：{item['text']}" for item in found.unresolved)])
@@ -347,7 +365,7 @@ class Adapter:
         quotes, laws = {item.id: item.quote for item in inventory.entries} | {item.item: item.text for item in self.material.adjustments if item.change == "add"}, {item["id"]: item for item in found.laws}
         near = {laws[name]["entry"] for item in doubts for block in item["blocks"] if (name := block.partition(":")[2]) in laws}
         parts = {item["id"] for item in doubts if item["kind"] == "part"}
-        things = [f"{item.id}：{item.text}" for item in self.commission.things if parts & {part.id for part in item.parts}]
+        things = [f"{item.id}：{item.text}" for item in self.commission.things if parts & {part.id for part in item.parts or ()}]
         return {
             **_commission(replace(self.commission, asks=None, things=()), seen=False),
             "material": ["有疑问的几条和相关约束的原文：", *(f"{name}：{quotes[name]}" for name in quotes if name in near | {item["id"] for item in doubts}), *things],
@@ -396,7 +414,7 @@ class Adapter:
                 refused.append(f"新取值 {item.variable}={item.id}：依据“{item.quote}”不是给出的原文")
             else:
                 # 部位能不能做到，只凭解读不当成有依据，约束照样按待证核。
-                old[item.variable] = replace(old[item.variable], options=(*old[item.variable].options, declared.Option(item.id, item.text, parts=tuple(replace(part, holds="unknown") if part.holds == "yes" else part for part in item.parts))))
+                old[item.variable] = replace(old[item.variable], options=(*old[item.variable].options, declared.Option(item.id, item.text, parts=tuple(replace(part, holds="unknown") if part.holds == "yes" else part for part in item.parts or ()) or None)))
                 used.append({"id": f"{item.variable}={item.id}", "what": "补一种取值", "quote": item.quote, "why": item.text})
         proposed = [dump(item) for item in limits if quoted(item)]
         refused += [f"限制“{item.text}”没有给出原句" for item in limits if not quoted(item)]
@@ -405,6 +423,35 @@ class Adapter:
         made = replace(made, variables=tuple(old.values()))
         helped = {"asked": sorted(kinds), "used": used, "refused": [*wrong, *refused], "proposed": proposed, "note": None}
         return (made, {item.id: item for item in fates if item.id in asked}, holds, helped), [], [*wrong, *refused]
+
+    def _heard(self, answer: dict, found, doubts, inventory: Inventory):
+        """委托的文字里说到、没有写成字段的事实，和各条要求的去向。只认委托原句，取值要合声明的类型。提出的限制只记下来。"""
+        wrong: list[str] = []
+        reads, limits, fates = (_items(kind, answer.get(name), name, wrong) for name, kind in (("answers", Read), ("limits", Limit), ("requirements", Fate)))
+        kinds, inputs, facts, used, refused = {item["id"]: item["kind"] for item in doubts}, {item.id: item for item in self.declared.inputs}, {}, [], []
+        for item in reads:
+            if kinds.get(item.id) != "input":
+                refused.append(f"{item.id} 不在要问的几条里")
+            elif not item.quote.strip() or item.quote not in self.commission.text:
+                refused.append(f"{item.id} 的依据“{item.quote}”不是委托原文")
+            elif item.value is None or pcm.spelled(inputs[item.id], item.value) is None:
+                refused.append(f"{item.id} 写的“{item.value}”不合它的取值")
+            else:
+                facts[item.id] = (item.value, item.quote)
+                used.append({"id": item.id, "what": f"{inputs[item.id].name}：{(inputs[item.id].values or {}).get(item.value, item.value)}", "quote": item.quote, "why": item.why})
+        texts = [self.commission.text, *(item.quote for item in inventory.entries)]
+        proposed = [dump(item) for item in limits if item.quote.strip() and any(item.quote in text for text in texts)]
+        refused += [f"限制“{item.text}”没有给出原句" for item in limits if dump(item) not in proposed]
+        asked, plain = {name for name, kind in kinds.items() if kind == "ask"}, []
+        for item in fates:
+            if item.id not in asked:
+                refused.append(f"要求 {item.id} 不是等着解读的那几条")
+            elif item.required or item.wanted or item.between:
+                refused.append(f"要求 {item.id} 写了派哪项任务或要哪类作用，委托没有写成字段的不由局部解读定")
+            else:
+                plain.append(item)
+        helped = {"asked": sorted(kinds), "used": used, "refused": [*wrong, *refused], "proposed": proposed, "note": None}
+        return (self.declared, {item.id: item for item in plain}, facts, helped), [], [*wrong, *refused]
 
     def _inventory(self):
         """同一版资料只列一次，同项目的别的委托直接取用。资料方自己给的，核过再用。"""
@@ -635,7 +682,7 @@ def start(harness: Harness, run_id: str, commission, material: dict, grant, expe
         "commission": asked, "material": {"name": material["name"], "version": material["version"], "text": text}, "grant": parse(Grant, grant),
         "expert": parse(str, expert, "专家"), "adjust": parse(tuple[Adjustment, ...], adjust, "临时调整"),
         **({"inventory": parse(Inventory, {key: value for key, value in inventory.items() if key != "unassigned"})} if inventory else {}),
-        **({"declared": parse(declared.Declared, claims)} if claims else {}),
+        **({"declared": _claims(claims)} if claims else {}),
         **({"before": before} if before else {})}
     harness.open_run(run_id, "standalone", grant, inputs)
     if admit:

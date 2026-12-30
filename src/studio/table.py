@@ -44,10 +44,10 @@ class Inventory:
 
 @dataclass(frozen=True)
 class Use:
-    """一个条目这次怎么用：打开、固定、受限、不适用、说不清。除打开以外都要写原因。"""
+    """一个条目这次怎么用：打开、固定、受限、不适用、说不清。除打开以外都要写原因。idle 是有计算资格、这次没有用到，只由程序写。"""
 
     id: str
-    use: Literal["open", "fixed", "limited", "none", "unclear"]
+    use: Literal["open", "fixed", "limited", "none", "unclear", "idle"]
     why: str | None = None
 
 
@@ -623,7 +623,7 @@ def _twice(names, what: str) -> list[str]:
 def _entries(table: Table, inventory: Inventory, material: Material) -> list[str]:
     stopped = {item.item for item in material.adjustments if item.change == "stop"}
     wanted = ({item.id for item in inventory.entries} | {item.item for item in material.adjustments if item.change == "add"}) - stopped
-    uses, cited = {item.id: item for item in table.entries}, {name for item in table.variables for name in item.basis}
+    uses, cited = {item.id: item for item in table.entries}, {name for item in table.variables for name in (*item.basis, *(found.id for state in item.states for found in state.basis))}
     wrong = _twice((item.id for item in table.entries), "条目")
     wrong += [f"条目 {name} 没有交代这次怎么用" for name in sorted(wanted - set(uses))]
     wrong += [f"条目 {name} 这次已停用，不用写" if name in stopped else f"条目 {name} 资料里没有" for name in sorted(set(uses) - wanted)]
@@ -635,6 +635,8 @@ def _entries(table: Table, inventory: Inventory, material: Material) -> list[str
             wrong.append(f"条目 {name} 写了打开，却没有任何变量以它为依据")
         if item.use in ("none", "unclear") and name in cited:
             wrong.append(f"条目 {name} 写的是{'不适用' if item.use == 'none' else '说不清'}，却有变量以它为依据")
+    quotes = {item.id: item.quote for item in inventory.entries}
+    wrong += [f"变量 {item.id} 的状态 {state.id} 附的 {found.id} 不是资料原文" for item in table.variables for state in item.states for found in state.basis if quotes.get(found.id) != found.text]
     wrong += [f"unused 里的条目 {item.entry} 资料里没有" for item in table.unused if item.entry not in wanted]
     for item in table.variables:
         wrong += [

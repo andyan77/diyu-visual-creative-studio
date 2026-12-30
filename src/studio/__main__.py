@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -63,6 +64,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--material-name", help="资料叫什么，不写就用文件名")
     command.add_argument("--material-version", default="未写明", help="资料是哪一版")
     command.add_argument("--inventory", type=Path, help="资料方自己给的条目清单，不写就请模型列一次")
+    command.add_argument("--declared-sha256", help="获准那一份专业声明文件的校验值。写了就先核对，不是那一份就不用。原文和摘要一起换过的，只有这样认得出")
     command.add_argument("--declared", type=Path, help="这版资料的专业声明，由专业方确认。写了就由程序逐案求值，只有声明里没有的才请模型看")
     command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
     command.add_argument("--before", type=Path, help="旧的 usage.json。写了就列出换资料之后哪些条目和方向变了")
@@ -157,6 +159,8 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
     if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory")) and (
             not usage.exists() or load(usage).get("run") != options.run):
         raise Refused("CONFLICT", f"{out} 里已有别的运行写的文件，请换一个目录")
+    if options.declared_sha256 and (not options.declared or hashlib.sha256(options.declared.read_bytes()).hexdigest() != options.declared_sha256.lower()):
+        raise Refused("INVALID_INPUT", "专业声明不是获准的那一份：文件的校验值对不上")
     commission, paths = attach(load(options.commission), options.commission.resolve().parent)
     result = studio.prepare(
         options.run, commission, {

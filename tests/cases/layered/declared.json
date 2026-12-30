@@ -36,7 +36,7 @@
     {"id": "style", "label": "搭法", "level": "L2", "relations": ["build", "walk", "meet", "whole"]}
   ],
   "laws": [
-    {"id": "two_hems", "entry": "L5", "on": [{"dimension": "hem", "state": "apart"}], "able": {"can": "单独收放", "count": 2}, "why": "上下两层下缘分别收放，要有两条不同的下缘，各自能单独处理"},
+    {"id": "two_hems", "entry": "L5", "on": [{"dimension": "hem", "state": "apart"}], "able": {"can": "单独收放", "count": 2, "among": ["inner"]}, "why": "上下两层下缘分别收放，要有两条不同的下缘，各自能单独处理"},
     {"id": "skirt_open", "entry": "L6", "force": "usual", "on": [{"dimension": "lower", "state": "skirt"}, {"dimension": "front", "state": "open"}], "why": "长裙通常不配敞开的外套"}
   ],
   "needs": [

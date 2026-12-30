@@ -69,12 +69,13 @@ def number(task: TaskSpec, parted: bool = False) -> str:
 
 @dataclass(frozen=True)
 class Variable:
-    """一个专业变量，等义的维度和状态已经归并。states 是状态 → 说明。"""
+    """一个专业变量，等义的维度和状态已经归并。states 是状态 → 说明，own 是状态 → 只属于它的专业原文。"""
 
     label: str
     states: dict[str, str]
     basis: tuple[Basis, ...]
     found: str | None
+    own: dict[str, tuple[Basis, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -259,13 +260,14 @@ class CanonicalMatrix:
         """
         named, loose, uses, told, lines = [item.dimension for item in task.states], self.left(task), {}, set(), []
         # 原文 → 引用它的条目编号，和用到它的变量。
+        took = {item.dimension: self.variables[item.dimension].own.get(item.state, ()) for item in task.states}
         for name in (*named, *loose):
-            for found in self.variables[name].basis:
+            for found in (*self.variables[name].basis, *took.get(name, ())):
                 ids, names = uses.setdefault(found.text, ({}, {}))
                 ids[found.id] = names[name] = None
         for name in (*named, *loose):
             variable, free = self.variables[name], name in loose
-            for found in variable.basis:
+            for found in (*variable.basis, *took.get(name, ())):
                 if found.text not in told:
                     told.add(found.text)
                     ids, names = uses[found.text]
@@ -386,7 +388,7 @@ def _variables(matrix: Matrix) -> tuple[dict[str, Variable], dict[Held, Held], d
         first = members[0]
         variables[name] = Variable(
             first.label or name, dict(sorted(texts.items())), tuple(dict.fromkeys(basis for item in members for basis in item.basis)),
-            next((item.found for item in members if item.found), None))
+            next((item.found for item in members if item.found), None), {key: known[key].basis for key in texts if known[key].basis})
     return variables, names, notes
 
 

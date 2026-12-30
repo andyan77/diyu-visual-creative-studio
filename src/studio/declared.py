@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from itertools import combinations, product
 from typing import Literal
 
-from contracts.codec import digest
+from contracts.codec import digest, dump
 from contracts.search import (
     Chosen, Commission, Confirmed, Conflict, DeliveryDirection, Material, Part, Relation, Requirement, SharedDefault, State, View,
 )
@@ -41,7 +41,7 @@ class Option:
     id: str
     text: str
     same_as: str | None = None
-    parts: tuple[Part, ...] = ()
+    parts: tuple[Part, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -60,10 +60,14 @@ class Axis:
 
 @dataclass(frozen=True)
 class Able:
-    """要有几个不同的部位都能做到同一件事。"""
+    """要有几个不同的部位都能做到同一件事。
+
+    among 是在哪几个变量选到的东西里数。没有写就都数，核心商品也在内。核心商品写明了有这样部位的，总是算上。
+    """
 
     can: str
     count: int = 1
+    among: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,6 +128,11 @@ class Declared:
     kinds: tuple[Kind, ...] = ()
     defaults: tuple[SharedDefault, ...] = ()
 
+    @property
+    def standing(self) -> dict:
+        """凭什么拿来用，见 confirmed。"""
+        return dump(self.confirmed)
+
     def inventory(self) -> Inventory | None:
         """每个条目都带原文的，就是条目清单。"""
         if not all(item.quote for item in self.entries):
@@ -145,6 +154,8 @@ class Worked:
     things: list[dict] = field(default_factory=list)
     unresolved: list[dict] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)
+    # 声明给了输入字典的，本案用到的每条输入是什么情形。
+    inputs: list[dict] = field(default_factory=list)
 
 
 def _repeated(names, what: str) -> list[str]:
@@ -204,14 +215,19 @@ def _merged(declared: Declared) -> tuple[dict[str, Axis], dict]:
     return axes, names
 
 
-def _count(parts, able: Able) -> bool | None:
-    """凑不凑得够。同一个部位只算一次。没有依据的不算有，也不算没有。"""
+def _silent(parts: tuple[Part, ...] | None, can: str) -> bool:
+    """这件东西有没有能做到这件事的部位，根本没有说。写成空的是确认没有。"""
+    return parts is None or bool(parts) and not any(part.can == can for part in parts)
+
+
+def _count(owned, able: Able) -> bool | None:
+    """凑不凑得够。owned 是各件东西的部位。同一个部位只算一次。没有依据的、没有提供资料的，不算有，也不算没有。"""
     held: dict[str, set[str]] = {}
-    for part in parts:
+    for part in (part for parts in owned for part in parts or ()):
         if part.can == able.can:
             held.setdefault(part.id, set()).add(part.holds)
     sure, open_ = sum("yes" in found for found in held.values()), sum(found == {"unknown"} for found in held.values())
-    return True if sure >= able.count else None if sure + open_ >= able.count else False
+    return True if sure >= able.count else None if sure + open_ >= able.count or any(_silent(parts, able.can) for parts in owned) else False
 
 
 def _every(found) -> bool | None:
@@ -224,14 +240,14 @@ def _some(found) -> bool | None:
     return True if True in found else None if None in found else False
 
 
-def _barred(law: Law, on: dict[str, str], options: dict[str, dict[str, Option]], settled: dict[str, str], base: tuple[Part, ...]):
+def _barred(law: Law, on: dict[str, str], options: dict[str, dict[str, Option]], settled: dict[str, str], base: list[tuple[Part, ...] | None]):
     """这条约束生效时，哪些取法不行，哪些待证。返回 [(除 on 以外的取值, 是不是待证)]，只列最小的几个。组合太多算不动的返回空。
 
-    settled 和 on 是已经知道取什么的，base 是核心商品自己的部位。
+    settled 和 on 是已经知道取什么的，base 是各件核心商品自己的部位。
     """
     fixed = {**settled, **on}
     named = {item.dimension for item in (*law.all, *(each for group in law.any for each in group))}
-    able = {name for name, found in options.items() if law.able and any(part.can == law.able.can for item in found.values() for part in item.parts)}
+    able = {name for name, found in options.items() if law.able and (name in law.able.among if law.able.among else any(part.can == law.able.can for item in found.values() for part in item.parts or ()))}
     free = sorted(name for name in named | able if name not in fixed and name in options)
 
     def holds(row: dict[str, str]) -> bool | None:
@@ -241,7 +257,8 @@ def _barred(law: Law, on: dict[str, str], options: dict[str, dict[str, Option]],
         if law.any:
             found.append(_some(_every(map(took, group)) for group in law.any))
         if law.able:
-            found.append(_count((*base, *(part for name in sorted(row) if row[name] in options.get(name, {}) for part in options[name][row[name]].parts)), law.able))
+            mine = [parts for parts in base if not law.able.among or not _silent(parts, law.able.can)]
+            found.append(_count([*mine, *(options[name][row[name]].parts for name in sorted(row) if name in able and row[name] in options.get(name, {}))], law.able))
         return _every(found) if found else False
     size = 1
     for name in free:
@@ -274,8 +291,8 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
     def said(items) -> str:
         return "、".join(f"{axes[item.dimension].label if item.dimension in axes else item.dimension}={next((option.text for option in found if option.id == item.state), item.state) if (found := pool.get(item.dimension, {}).values()) else item.state}" for item in items)
 
-    def known(parts) -> tuple[Part, ...]:
-        return tuple(replace(part, holds=holds[part.id]) if holds and part.holds == "unknown" and part.id in holds else part for part in parts)
+    def known(parts) -> tuple[Part, ...] | None:
+        return parts and tuple(replace(part, holds=holds[part.id]) if holds and part.holds == "unknown" and part.id in holds else part for part in parts)
 
     # 适用条件。
     waits: dict[str, bool | None] = {}
@@ -315,7 +332,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         told = {"id": thing.id, "role": thing.role, "text": thing.text}
         slots = [names.get(slot, slot) for slot in thing.slots]
         if thing.role == "core":
-            base += known(thing.parts)
+            base.append(known(thing.parts))
             for item in thing.states:
                 fix(item, f"核心商品 {thing.id}")
         if thing.role == "choice":
@@ -328,7 +345,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
                     pool[slot][thing.id] = Option(thing.id, thing.text, parts=known(thing.parts))
         made.things.append({**told, "used": {"core": "已定，不拿来变化", "choice": f"可选，放在 {'、'.join(slots)}" if slots else "没有写放在哪里，不进计算", "reference": "只供参考，不进计算"}[thing.role]})
     seen: dict[tuple[str, str], str] = {}
-    for part in (*base, *(part for found in pool.values() for item in found.values() for part in item.parts)):
+    for part in (part for parts in (*base, *(item.parts for found in pool.values() for item in found.values())) for part in parts or ()):
         if part.holds != "unknown" and seen.setdefault((part.id, part.can), part.holds) != part.holds:
             made.wrong.append(f"部位 {part.id} 能不能{part.can}，两处写得相反")
 
@@ -353,6 +370,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
 
     # 专业约束。
     unknown: dict[str, list[str]] = {}
+    silent: dict[str, list[str]] = {}
     for law in declared.laws:
         line = {"id": law.id, "entry": law.entry, "force": law.force, "why": law.why}
         when = list(map(held, law.on))
@@ -368,7 +386,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         elif len(triggered) < len(when) or any(name not in pool or state not in pool[name] for name, state in triggered.items()) or any(settled.get(name, state) != state for name, state in triggered.items()):
             line["result"] = "没有触发：这次取不到它管的做法"
         else:
-            found = _barred(law, triggered, pool, settled, tuple(base))
+            found = _barred(law, triggered, pool, settled, base)
             line |= {"result": "生效", "on": [dump_(item) for item in when], "barred": [], "pending": []}
             if found is None:
                 line["result"] = f"组合超过 {MOST} 种，没有逐一核，触发它的取法先写待证"
@@ -378,11 +396,15 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
                 line["pending" if pending else "barred"].append([dump_(item) for item in rest])
                 conflicts.append(Conflict((*when, *rest), f"{'待证，先不采用：' if pending else ''}{law.why}"))
                 if pending and law.able:
-                    for part in (*base, *(part for item in rest for part in pool[item.dimension][item.state].parts)):
-                        if part.can == law.able.can and part.holds == "unknown":
-                            unknown.setdefault(part.id, []).append(law.id)
+                    for name, parts in (*((item.id, known(item.parts)) for item in commission.things if item.role == "core" and not law.able.among), *((said([item]), pool[item.dimension][item.state].parts) for item in rest)):
+                        if _silent(parts, law.able.can):
+                            silent.setdefault(name, []).append(law.id)
+                        for part in parts or ():
+                            if part.can == law.able.can and part.holds == "unknown":
+                                unknown.setdefault(part.id, []).append(law.id)
         made.laws.append(line)
     made.unresolved += [{"id": name, "kind": "part", "text": f"{name} 能不能做到，没有依据", "blocks": [f"law:{law}" for law in dict.fromkeys(laws)]} for name, laws in sorted(unknown.items())]
+    made.unresolved += [{"id": name, "kind": "fact", "text": f"{name} 没有提供部位资料，不知道有没有能做到的部位", "blocks": [f"law:{law}" for law in dict.fromkeys(laws)]} for name, laws in sorted(silent.items())]
 
     # 关系、方向和视图，只留还有依据的部分。
     views = tuple(item for item in declared.views if on("view", item.id))
@@ -438,7 +460,20 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         made.entries.append({"id": item.id, "roles": list(entry.roles) if entry else [], "result": {
             "open": "可用", "limited": "限定范围内可用", "fixed": "不进计算", "none": "不适用", "unclear": "待判" if not entry else "待证"}[last.use], "why": last.why})
 
-    # 要求去向。
+    delivery = tuple(replace(item, relations=kept) for item in declared.delivery if (kept := tuple(name for name in item.relations if name in relations)))
+    made.table = Table(
+        entries=tuple(uses),
+        variables=tuple(Opened(
+            name, axes[name].label, tuple(State(item.id, item.text) for item in pool[name].values()), tuple(entry for entry in axes[name].basis if entry in alive),
+            settled=settled.get(name), bare=name not in settled and (len(pool[name]) < 2 or name not in reached)) for name in pool if name in used),
+        relations=tuple(relations.values()), directions=tuple(ways), delivery=delivery, requirements=fated(requirements, asks, fates, made),
+        conflicts=tuple(Conflict(states, reason) for states, reason in {tuple(sorted(item.states, key=lambda each: (each.dimension, each.state))): item.reason for item in conflicts if all(each.dimension in used for each in item.states)}.items()),
+        views=views, kinds=declared.kinds, defaults=declared.defaults)
+    return made
+
+
+def fated(requirements: tuple[Requirement, ...], asks: dict, fates: dict[str, Fate] | None, made: Worked) -> tuple[Fate, ...]:
+    """每条要求的去向。写成字段的照字段，没有写成字段的照局部求助采纳的，都没有就留给主责。"""
     told = []
     for item in requirements:
         ask = asks.get(item.id)
@@ -451,16 +486,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         told.append(Fate(
             item.id, ask.force in ("must", "forbid"), ask.required, ask.wanted, between=ask.between, minor=ask.minor if ask.minor is not None or ask.force != "differ" or ask.between else (),
             open=ask.text if ask.force == "open" else f"{FORCES[ask.force]}：{ask.text}" if ask.force in FORCES else None))
-    delivery = tuple(replace(item, relations=kept) for item in declared.delivery if (kept := tuple(name for name in item.relations if name in relations)))
-    made.table = Table(
-        entries=tuple(uses),
-        variables=tuple(Opened(
-            name, axes[name].label, tuple(State(item.id, item.text) for item in pool[name].values()), tuple(entry for entry in axes[name].basis if entry in alive),
-            settled=settled.get(name), bare=name not in settled and (len(pool[name]) < 2 or name not in reached)) for name in pool if name in used),
-        relations=tuple(relations.values()), directions=tuple(ways), delivery=delivery, requirements=tuple(told),
-        conflicts=tuple(Conflict(states, reason) for states, reason in {tuple(sorted(item.states, key=lambda each: (each.dimension, each.state))): item.reason for item in conflicts if all(each.dimension in used for each in item.states)}.items()),
-        views=views, kinds=declared.kinds, defaults=declared.defaults)
-    return made
+    return tuple(told)
 
 
 def dump_(item: Chosen) -> str:

@@ -145,12 +145,12 @@ class Prepared:
 class Part:
     """一件东西的一个部位能不能做到某件事，例如一条下缘能不能单独收放。
 
-    id 认的是部位本身：同一个部位在几处被引用只算一个。holds 没有依据就写 unknown，不当成能，也不当成不能。
+    id 认的是部位本身：同一个部位在几处被引用只算一个。holds 没有依据就写 unknown 或不写，不当成能，也不当成不能。
     """
 
     id: str
     can: str
-    holds: Literal["yes", "no", "unknown"] = "yes"
+    holds: Literal["yes", "no", "unknown"] = "unknown"
     basis: str | None = None
 
 
@@ -158,7 +158,8 @@ class Part:
 class Thing:
     """本案的一件东西。core 是核心商品，states 是它已经定下的专业状态。choice 是可以选用的，放进 slots 里的变量，不等于要用。
 
-    reference 只供参考，不进计算，也不是必选。
+    reference 只供参考，不进计算，也不是必选。parts 没有写是没有提供部位资料，写成空的是确认没有这样的部位。
+    facts 是只属于这一件的事实，编号照专业声明的输入写。同一条写了两个不同的值就是有冲突。
     """
 
     id: str
@@ -166,8 +167,9 @@ class Thing:
     role: Literal["core", "choice", "reference"]
     slots: tuple[str, ...] = ()
     states: tuple[Chosen, ...] = ()
-    parts: tuple[Part, ...] = ()
+    parts: tuple[Part, ...] | None = None
     source: str | None = None
+    facts: tuple[Fact, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -355,20 +357,24 @@ class View:
 
 
 @dataclass(frozen=True)
-class State:
-    """专业变量的一个可选状态。same_as 声明与同一变量的另一状态等义，不增加机会。"""
-
-    id: str
-    text: str
-    same_as: str | None = None
-
-
-@dataclass(frozen=True)
 class Basis:
     """所依据的专业资料条目，text 是原文。"""
 
     id: str
     text: str
+
+
+@dataclass(frozen=True)
+class State:
+    """专业变量的一个可选状态。same_as 声明与同一变量的另一状态等义，不增加机会。
+
+    basis 是只属于这个状态的专业原文，取了它才随任务送到。整个变量共用的依据写在变量上。
+    """
+
+    id: str
+    text: str
+    same_as: str | None = None
+    basis: tuple[Basis, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -433,13 +439,17 @@ class Condition:
 
 @dataclass(frozen=True)
 class Adjustment:
-    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。"""
+    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。
+
+    needs 是限定时另外还要成立的输入，编号照专业声明写，都是真假值。原来的条件照旧。
+    """
 
     change: Literal["add", "stop", "limit"]
     item: str
     by: str
     basis: str
     text: str | None = None
+    needs: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

@@ -285,10 +285,33 @@ class ComputedTest(DeclaredCase):
     def test_what_the_goods_already_have_counts(self):
         """核心商品自己有一条能单独收放的下缘，配单层也成立。商品已定的状态不再变化，撤掉这条事实就恢复。"""
         found = copy.deepcopy(self.commission)
-        found["things"][0] |= {"parts": [{"id": "外套下缘", "can": "单独收放"}], "states": [{"dimension": "front", "state": "open"}]}
+        found["things"][0] |= {"parts": [{"id": "外套下缘", "can": "单独收放", "holds": "yes"}], "states": [{"dimension": "front", "state": "open"}]}
         done = self.made(commission=found)
         self.assertEqual(self.legal(done), {row for row in itertools.product(("open",), LOWER, HEMS, HEM)})
         self.assertFalse(any("front" in use["varies"] for way in done["files"]["matrix"]["search_directions"] for use in way["operators"]))
+
+
+class FactTest(DeclaredCase):
+    """部位资料没有提供、写明能力没有写、已证没有、已证能，各是各的。"""
+
+    def brought(self, **more):
+        found = copy.deepcopy(self.commission)
+        found["things"] += [{"id": "new", "text": "一件新的内层", "role": "choice", "slots": ["inner"], **more}]
+        done = self.made(commission=found)
+        law = next(item for item in done["files"]["usage"]["declared"]["laws"] if item["id"] == "two_hems")
+        return "yes" if ["inner=new"] not in law["barred"] + law["pending"] else "no" if ["inner=new"] in law["barred"] else "unknown", done
+
+    def test_what_was_not_given_is_neither_yes_nor_no(self):
+        def parts(*holds):
+            return [{"id": f"缘{n}", "can": "单独收放", **({"holds": value} if value else {})} for n, value in enumerate(holds)]
+        told, done = self.brought()
+        self.assertEqual(told, "unknown", "没有提供部位资料，不能判不成立")
+        self.assertIn("没有提供部位资料", str(done["files"]["usage"]["declared"]["unresolved"]))
+        self.assertEqual(self.brought(parts=parts(None, None))[0], "unknown", "没有写能不能，不能当成具备")
+        self.assertEqual(self.brought(parts=[])[0], "no", "写明没有这样的部位")
+        self.assertEqual(self.brought(parts=parts("yes", "no"))[0], "no")
+        self.assertEqual(self.brought(parts=parts("yes", "yes"))[0], "yes")
+        self.assertEqual(self.brought(parts=[{"id": "领", "can": "翻折", "holds": "yes"}])[0], "unknown", "只说了别的部位")
 
 
 class AssistTest(DeclaredCase):
