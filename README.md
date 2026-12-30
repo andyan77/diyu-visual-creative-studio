@@ -409,7 +409,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/intake/replies.json prepare --intake --run demo-14 --commission tests/cases/intake/raw.json --material tests/cases/exchange/material.md --inventory tests/cases/exchange/inventory.json --declared tests/cases/exchange/declarations.json --grant tests/cases/exchange/grant.json --expert 搭配专家 --out READ
 ```
 
-`READ` 换成仓库外的目录。照原文手写的预期核一遍：`python3 tests/cases/intake/check.py tests/cases/intake/raw.expected.json READ/intake.json`，会报出一处已经登记的缺陷（说到的木桌没有成为一件东西），别的都应对上。整套 M1 验收用 `tools/m1.py`，见实施方案 3.5 节“现行施工顺序”。
+`READ` 换成仓库外的目录。照原文手写的预期核一遍：`python3 tests/cases/intake/check.py tests/cases/intake/raw.expected.json READ/intake.json tests/cases/intake/raw.json tests/cases/exchange/grant.json tests/cases/exchange/material.md material 未写明 demo-14`，会报出一处已经登记的缺陷（说到的木桌没有成为一件东西），别的都应对上。整套 M1 验收用 `tools/m1.py`，见实施方案 3.5 节“现行施工顺序”。
 
 **写成字段却漏了一句，会提示。** 委托里有一句原话没有被任何要求引到，`notices` 会列出来，可能是背景，也可能是漏了。程序不替你补字段。
 

@@ -25,10 +25,16 @@ check = runpy.run_path(str(HERE / "check.py"))["check"]
 KNOWN = json.loads((HERE / "acceptance.json").read_text(encoding="utf-8"))["known"]
 
 
-def odd(name, got):
+def held(name, run, grant, former=None):
+    """核对要的原件：委托、授权、资料，和上一版。"""
+    return {"commission": load(HERE, name), "grant": grant, "material": {"name": "摆设手册", "version": "1", "text": (HAND / "material.md").read_text(encoding="utf-8")}, "run": run,
+            "former": former and {"commission": load(HERE, former[0]), "want": load(HERE, f"{former[0]}.expected"), "ref": former[1]["commission_ref"]}}
+
+
+def odd(name, got, grant, former=None):
     """对着手写的预期核一遍，去掉已经登记的缺陷，返回剩下的不符，说不准的也算。登记见 acceptance.json 的 known，验收照样会报。"""
-    booked = {(item["finding"]["field"], item["finding"]["object"]) for item in KNOWN if item.get("finding") and name in (item["finding"]["case"], *item.get("also", ()))}
-    return [item["say"] for item in check(load(HERE, f"{name}.expected"), got) if (item["field"], item["object"]) not in booked]
+    booked = [(item["finding"]["field"], item["finding"]["object"], item["finding"].get("got")) for item in KNOWN if item.get("finding") and name in (item["finding"]["case"], *item.get("also", ()))]
+    return [item["say"] for item in check(load(HERE, f"{name}.expected"), got, held(name, got["run"], grant, former)) if (item["field"], item["object"], item["got"]) not in booked]
 
 
 def load(folder, name):
@@ -85,7 +91,7 @@ class ReadTest(IntakeCase):
         first = self.got(self.said())
         for name, options in (("raw", {}), ("full", {}), ("vague", {}), ("linked", {}), ("short", {}), ("noted", {}), ("revised", {"before": first})):
             with self.subTest(name=name):
-                self.assertEqual(odd(name, self.got(self.said(name), **options)), [])
+                self.assertEqual(odd(name, self.got(self.said(name), **options), self.grant, ("raw", first) if options else None), [])
 
     def test_written_as_fields_asks_nobody(self):
         self.got(self.said("full"))
@@ -112,7 +118,8 @@ class ReadTest(IntakeCase):
     def test_the_checker_is_not_fooled(self):
         """把对的结果改坏一处，核对都要认得出来，且指得出是哪一栏、哪个对象。没有改坏的不多报。"""
         want, good = load(HERE, "raw.expected"), self.got(self.said())
-        usual = check(want, good)
+        given_ = held("raw", good["run"], self.grant)
+        usual = check(want, good, given_)
 
         def row(got, word):
             return next(item for item in got["requirements"] if word in item["text"])
@@ -134,7 +141,7 @@ class ReadTest(IntakeCase):
             with self.subTest(field=field, name=name):
                 bad = copy.deepcopy(good)
                 change(bad)
-                fresh = [item for item in check(want, bad) if item not in usual]
+                fresh = [item for item in check(want, bad, given_) if item not in usual]
                 self.assertEqual((fresh[0]["field"], fresh[0]["object"], fresh[0]["sure"]), (field, name, True))
 
 
@@ -243,7 +250,7 @@ class VersionTest(IntakeCase):
         grant = {**self.grant, "concurrency": 1}
         stopped = self.adapt(self.said(), run_id="cut", grant=grant)
         self.assertEqual((stopped["complete"], stopped["files"]), (False, {}))
-        self.assertEqual(odd("raw", self.got(self.said(), run_id="cut", grant=grant)), [])
+        self.assertEqual(odd("raw", self.got(self.said(), run_id="cut", grant=grant), grant), [])
         self.assertEqual(len(Reader.asked), 3, "只补没有做成的那一次")
 
 

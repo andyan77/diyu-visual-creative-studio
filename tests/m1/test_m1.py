@@ -135,13 +135,68 @@ class Evidence(unittest.TestCase):
         spent = m1.stock(self.home, self.spec)["spent"]["甲"]
         self.assertEqual((spent["times"], spent["characters"], spent["distinct"]), (3, one * 3, one))
 
+    def write(self, line, *values):
+        with sqlite3.connect(self.home / "data" / "harness.sqlite3") as ledger:
+            ledger.execute(line, values)
+
+    def test_the_ledger_itself_is_evidence(self):
+        """实收和计量只写在账本里。撤掉以后原件一件没少，也要报缺，结果也要失效，改回来就恢复。"""
+        whole = m1.stock(self.home, self.spec)["files"]
+        for column, gone, back, part in (("visibility", "unknown", "confirmed", "实收 requirements-1/a1"), ("metered", None, '{"total_tokens": 100}', "计量 requirements-1/a1"), ("metered", '{"total_tok', '{"total_tokens": 100}', "计量 requirements-1/a1")):
+            change = f"UPDATE requests SET {column} = ? WHERE run_id = '甲' AND position = 'requirements-1/a1'"
+            with self.subTest(column=column, gone=gone):
+                self.write(change, gone)
+                self.assertIn(("甲", part), self.lost())
+                now = m1.stock(self.home, self.spec)
+                self.assertEqual({name for name in whole if whole[name] != now["files"].get(name)}, {"私有/甲/实收与计量"})
+                self.assertIsNone(None if column == "visibility" else now["spent"]["甲"]["tokens"], "说不出的不沿用旧数")
+                self.write(change, back)
+                self.assertEqual((self.lost(), m1.stock(self.home, self.spec)["files"]), ([], whole))
+
+    def test_a_file_cut_short_is_missed_not_a_crash(self):
+        for name in ("cases.json", "封存.json", "甲.json"):
+            if not (self.home / name).exists():
+                name = m1.SEAL
+            kept = (self.home / name).read_bytes()
+            (self.home / name).write_bytes(kept[:-9])
+            with self.subTest(name=name):
+                self.assertTrue(self.lost())
+            (self.home / name).write_bytes(kept)
+        sent = self.home / "data" / "originals" / sha("甲的提问")
+        sent.write_bytes("甲的提问".encode()[:-1])  # 断在半个字上
+        self.assertTrue(self.lost())
+        sent.write_text("甲的提问", encoding="utf-8")
+        self.assertEqual(self.lost(), [])
+
+    def test_a_review_counts_only_for_the_judge_it_read(self):
+        """独立复验审的是哪一版判据就只替哪一版作证。没有登记、读不出来、引的话不在原件里，都不算。"""
+        home = self.home / "证据"
+        home.mkdir()
+        self.assertEqual(m1.reviewed(home)["state"], "lack")
+        folder = self.home / "board" / "evidence"
+        folder.mkdir(parents=True)
+        self.put("审查.md", "结论是没有通过")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=m1.ROOT, capture_output=True, text=True).stdout.strip()
+        record = f'[[record]]\nkind = "{m1.REVIEW}"\ntitle = "复验"\npath = "{self.home}/审查.md"\ncommit = "%s"\nquote = "%s"\nresult = "%s"\nat = 2026-12-29T23:00:00-08:00\n'
+        for judge, commit, quote, result, want in ((m1.JUDGE, head, "没有通过", "fail", None), (("src",), head, "没有通过", "fail", "fail"), (("src",), head, "没有通过", "pass", "pass"), (("src",), head, "原件里没有这句", "pass", "lack"), (("src",), "0000000", "没有通过", "pass", "lack")):
+            kept, m1.JUDGE = m1.JUDGE, judge
+            self.addCleanup(setattr, m1, "JUDGE", kept)
+            (folder / "sources.toml").write_text(record % (commit, quote, result), encoding="utf-8")
+            got = m1.reviewed(home)
+            m1.JUDGE = kept
+            with self.subTest(judge=judge, quote=quote, result=result, commit=commit):
+                same = not subprocess.run(["git", "diff", "--name-only", head, "--", *judge], cwd=m1.ROOT, capture_output=True, text=True).stdout
+                self.assertEqual(got["state"], want or ("fail" if same else "lack"))
+        (folder / "sources.toml").write_text("[[rec", encoding="utf-8")
+        self.assertEqual(m1.reviewed(home)["state"], "lack")
+
     def test_nothing_given_is_all_missing(self):
         found = m1.stock(None, self.spec)
         self.assertEqual(([item["case"] for item in found["lost"]], found["cases"]), (["甲", "乙", "丙"], []))
 
     def test_an_old_result_says_what_changed(self):
         spec, kept = m1.CASES, m1.read
-        result = {"schema": "m1/2", "public": False, "evidence": str(self.home), "files": m1.basis() | m1.stock(self.home, self.spec)["files"]}
+        result = {"schema": m1.SCHEMA, "public": False, "evidence": str(self.home), "files": m1.basis() | m1.stock(self.home, self.spec)["files"] | {"独立复验": m1.reviewed(self.home)["ref"]}}
         self.addCleanup(setattr, m1, "read", kept)
         m1.read = lambda path: self.spec if path == spec / "acceptance.json" else kept(path)
         self.assertEqual(m1.stale(result), [])
@@ -152,7 +207,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(m1.stale(result), ["私有/乙/专业资料"])
         self.put("乙.material", before)
         self.assertEqual(m1.stale(result), [])
-        self.assertTrue(m1.stale({"schema": "m1/1", "files": {}}), "旧判据的结果不再算数")
+        self.assertTrue(m1.stale({"schema": "m1/2", "files": {}}), "旧判据的结果不再算数")
         self.assertEqual(m1.stale({**result, "files": {**result["files"], "tools/m1.py": "0"}}), ["tools/m1.py"])
 
 
@@ -161,11 +216,12 @@ def facts(public=True):
     due = [(name, duty["by"]) for duty in SPEC["duties"] if not (public and duty["id"].startswith("P")) for name in duty["cases"]]
     return {
         "public": public, "lost": [], "dependent": [], "wired": True, "fooled": [0, 9], "board": ("pass", ""), "entry": {"wrong": [], "seen": []},
-        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2} for name, by in due],
+        "cases": [{"name": name, "kind": by, "crash": None, "intake": {"schema": "intake/1"}, "stages": {stage: [] for stage in m1.STAGES}, "traced": [3, 3], "same": True, "strange": [], "asked": 2, "closed": {"tried": 9, "missed": []}} for name, by in due],
+        "owed": {name: 3 for name, _ in due}, "posed": [[], 9], "review": {"state": "pass", "why": "", "past": []},
         "errors": [{"id": item["id"], "cases": item["cases"], "verdict": "hit", "located": True} for item in SPEC["errors"]],
         "traps": [{"id": item["id"], "expect": item["expect"], "verdict": item["expect"]} for item in SPEC["traps"]],
         "tests": {name: ["pass", ""] for item in SPEC["requirements"] for name in item["tests"]},
-        "wordings": [{"text": "话", "name": "它", "bad": bad, "rare": rare, "right": True, "sure": bad, "said": ""} for bad in (False, True) for rare in (False, True)]}
+        "wordings": [{"text": "话", "name": "它", "bad": bad, "rare": rare, "right": True, "ran": True, "located": bad, "sure": bad, "said": ""} for bad in (False, True) for rare in (False, True)]}
 
 
 class Verdict(unittest.TestCase):
@@ -182,6 +238,7 @@ class Verdict(unittest.TestCase):
         for name, change in {
             "少一案": lambda found: found["cases"].pop(), "一案没跑": lambda found: found["cases"].clear(), "没有用例结果": lambda found: found.update(tests={}), "少一个反例": lambda found: found["errors"].pop(),
             "反例没有跑": lambda found: found["errors"][4].update(verdict="没有跑", located=False), "没有陷阱": lambda found: found.update(traps=[]), "没有改写": lambda found: found.update(fooled=[0, 0]),
+            "没有互相冒充过": lambda found: found.update(posed=[[], 0]), "一种说法没有跑": lambda found: found["wordings"][2].update(ran=False, right=False, located=False),
             "原返过时": lambda found: found["cases"][0].update(stale="旧"), "缺原件": lambda found: found.update(lost=[{"case": "甲", "part": "预期", "why": "不在", "pending": False}])}.items():
             with self.subTest(name=name):
                 self.assertEqual(self.judge(change)["A"], "lack")
@@ -192,6 +249,31 @@ class Verdict(unittest.TestCase):
         for n in range(whole):
             got = self.judge(lambda found: found["cases"].pop(n), public=False)
             self.assertEqual((got["A"], got["metrics"]["3 有效案例独立执行完成"]["top"], got["metrics"]["3 有效案例独立执行完成"]["all"]), ("lack", whole - 1, whole))
+
+    def test_the_missing_case_stays_in_the_denominator(self):
+        """缺一案，它应回到依据的几处照样在分母里，九项里数案的也一样。"""
+        got = self.judge(lambda found: (found["cases"].pop(), found.update(lost=[{"case": "甲", "part": "真实原返", "why": "没有", "pending": True}])), public=False)["metrics"]
+        whole = len(facts(False)["cases"])
+        self.assertEqual([(got[name]["top"], got[name]["all"], got[name]["state"]) for name in got if name[0] in "17"], [(3 * whole - 3, 3 * whole, "lack"), (whole - 1, whole, "lack")])
+
+    def test_a_denominator_counted_two_ways_must_agree(self):
+        """应有的照原件数，和这次运行数出来的不一样，说明数法错了。"""
+        self.assertEqual(self.judge(lambda found: found["owed"].update(raw=2))["A"], "fail")
+
+    def test_the_author_never_signs_alone(self):
+        """自验全过，独立复验没有做、或做出来不通过，完整组都不能通过。公开组只说自验。"""
+        for state, want in (("lack", "lack"), ("fail", "fail"), ("pass", "pass")):
+            got = self.judge(lambda found: found["review"].update(state=state), public=False)
+            self.assertEqual((got["own"], got["A"]), ("pass", want))
+
+    def test_a_cell_nobody_checks_fails(self):
+        self.assertEqual(self.judge(lambda found: found["cases"][0]["closed"]["missed"].append("intake.limits.calls"))["A"], "fail")
+
+    def test_an_error_taken_for_another_fails(self):
+        self.assertEqual(self.judge(lambda found: found.update(posed=[["E07 冒充 E01"], 9]))["A"], "fail")
+
+    def test_a_rewording_seen_in_the_wrong_place_fails(self):
+        self.assertEqual(self.judge(lambda found: found["wordings"][2].update(located=False))["A"], "fail")
 
     def test_wrong_beats_missing(self):
         self.assertEqual(self.judge(lambda found: (found["cases"].pop(), found["errors"][0].update(verdict="没有认出", located=False)))["A"], "fail")
@@ -211,6 +293,10 @@ class Verdict(unittest.TestCase):
         got = self.judge(seen)
         self.assertEqual((got["A"], got["B"]["state"]), ("pass", "fail"))
         self.assertIn("本次复现：vague", " ".join(got["B"]["why"]))
+
+    def test_another_error_in_a_booked_field_is_not_the_booked_one(self):
+        got = self.judge(lambda found: next(item for item in found["cases"] if item["name"] == "twice")["stages"]["M1"].append(m1.finding("points.loose", "没有归入要求的原话", ["这是一只白色陶瓶"], [], "漏了提示")))
+        self.assertEqual(got["A"], "fail")
 
     def test_an_unbooked_mismatch_fails(self):
         got = self.judge(lambda found: found["cases"][0]["stages"]["M1"].append(m1.finding("goal.count", "要几套", 3, 4, "套数不对")))
@@ -232,7 +318,7 @@ class Counterexample(unittest.TestCase):
     error = next(item for item in SPEC["errors"] if item["id"] == "E05")
 
     def result(self, count=3, rule="about", told=(), crash=None, at=None):
-        return {"name": "raw", "crash": crash, "crashed": at, "intake": {"schema": "intake/1"}, "seen": {"goal": {"count": count, "rule": rule}}, "stages": {stage: list(told) if stage == "M1" else [] for stage in m1.STAGES}}
+        return {"name": "raw", "crash": crash, "crashed": at, "intake": {"schema": "intake/1"}, "seen": {"intake": {"goal": {"count": count, "rule": rule}}}, "stages": {stage: list(told) if stage == "M1" else [] for stage in m1.STAGES}}
 
     def verdict(self, broken, base=None):
         got = m1.seen_through(self.error, {"raw": base or self.result()}, broken)
@@ -241,6 +327,7 @@ class Counterexample(unittest.TestCase):
     def test_each_kind_is_told_apart(self):
         right, other = m1.finding("goal.count", "要几套", 3, 4, "套数"), m1.finding("goal.rule", "这个数怎么算", "about", "most", "算法")
         for name, broken, want in (
+            ("看出来的是同一栏的另一个值", [self.result(4, told=[m1.finding("goal.count", "要几套", 3, 7, "套数")])], ("说的不是它", False)), ("真的改坏，另外还变了一处", [self.result(4, "most", told=[right])], ("不是指定的错误", False)),
             ("真的改坏，看出来了", [self.result(4, told=[right])], ("hit", True)), ("看出来了，头一个说的是别处", [self.result(4, told=[other, right])], ("hit", False)),
             ("没有改坏", [self.result()], ("没有改坏", False)), ("没有改坏却报错", [self.result(told=[right])], ("没有改坏", False)), ("抛了无关异常", [self.result(4, crash="断了", at="M1")], ("其他异常", False)),
             ("改的是别处", [self.result(3, "most", told=[other])], ("不是指定的错误", False)), ("多算了两套", [self.result(5, told=[right])], ("不是指定的错误", False)),
@@ -259,6 +346,64 @@ class Counterexample(unittest.TestCase):
         self.assertEqual(self.verdict([self.result(4, told=[same])], self.result(told=[same])), ("没有认出", False))
 
 
+class Told(unittest.TestCase):
+    """应有的由原件推出，不从交出的结果里数。"""
+
+    given = {"commission": m1.read(m1.CASES / "raw.json"), "grant": m1.read(m1.HAND / "grant.json"), "material": {"name": "手册", "version": "1", "text": "一行\n中间这一行很要紧\n末了一行"}, "run": "raw", "former": None}
+
+    def asked(self, *more, drop=None):
+        lines = [line for line in (m1.CASES / "asked.txt").read_text(encoding="utf-8").splitlines() if line != drop]
+        facts_ = "\n".join(item["text"] for item in self.given["commission"]["facts"])
+        return [{"position": "requirements-1/a1", "sent_text": "\n\n".join([f"委托：{self.given['commission']['text']}", f"事实：{facts_}", *lines, *more]), "raw": None}]
+
+    def test_only_the_question_and_the_words_are_sent(self):
+        former = {"commission": {"text": "上一版说要贴金边", "facts": []}}
+        for more, given, want in (((), {}, []), (("中间这一行很要紧",), {}, [("context.stray", "专业资料", True)]), (("上一版说要贴金边",), {"former": former}, [("context.stray", "上一版的委托", True)]), (("谁也没说过的一行",), {}, [("context.stray", "说不清来历的一行", False)])):
+            wrong = []
+            m1.context(self.asked(*more), {**self.given, **given}, wrong)
+            with self.subTest(more=more):
+                self.assertEqual([(item["field"], item["object"], item["sure"]) for item in wrong], want)
+
+    def test_a_missing_line_of_the_question_is_seen(self):
+        wrong, line = [], (m1.CASES / "asked.txt").read_text(encoding="utf-8").splitlines()[2]
+        m1.context(self.asked(drop=line), self.given, wrong)
+        self.assertEqual([item["field"] for item in wrong], ["context.fixed"])
+
+    def test_the_same_number_is_due_whatever_was_handed_over(self):
+        want = m1.read(m1.CASES / "raw.expected.json")
+        whole = m1.checker["due"](want, self.given)
+        self.assertEqual(len(m1.checker["untraced"](want, self.given, [m1.finding("goal.quote", "要几套", "原句", None, "没有")])), 1)
+        self.assertEqual(m1.owed(want, self.given), len(whole) + 2)
+        self.assertTrue({"goal.quote", "separate.quote", "limits", "material", "commission_ref", "origins"} <= {field for field, _ in whole})
+
+    def test_an_expectation_must_place_every_clause(self):
+        want = m1.read(m1.CASES / "basket.expected.json")
+        self.assertEqual(m1.checker["uncovered"](want), ["做好两种就先交两种"])
+        want["requirements"].pop(2)
+        self.assertIn("提手不能拆下来", m1.checker["uncovered"](want))
+
+
+class Page(unittest.TestCase):
+    """数据在页面里不等于用户看得到。"""
+
+    def test_what_is_embedded_but_never_drawn_is_not_seen(self):
+        tool = m1.browser()
+        if not tool:
+            self.skipTest("这台机器上没有浏览器")
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "index.html"
+            for body, want in (("<section id='m1'><p>结果 abc</p></section>", True), ("<script>const D='结果 abc'</script><p>别的</p>", False), ("<section id='m1' hidden>结果 abc</section>", False), ("<section id='m1'><details><summary>展开</summary>结果 abc</details></section>", False)):
+                page.write_text(f"<!doctype html><html><head><meta charset='utf-8'></head><body>{body}</body></html>", encoding="utf-8")
+                with self.subTest(body=body):
+                    self.assertEqual("结果 abc" in m1.opened(page, tool), want)
+
+    def test_the_standing_line_follows_the_evidence(self):
+        result = {**m1.judge(SPEC, facts(False)), "mark": "0123456789ab", "lost": []}
+        self.assertIn("A 通过", m1.standing(result, []))
+        said = m1.standing(result, ["私有/甲/实收与计量", "tools/m1.py"])
+        self.assertTrue("已失效" in said and "实收与计量" in said and "甲" not in said and "通过" not in said, said)
+
+
 class Shell(unittest.TestCase):
     def test_wrong_use_is_64(self):
         for words in (["--没有这个"], ["--seal"]):
@@ -270,7 +415,8 @@ class Shell(unittest.TestCase):
         named = {case["name"] for case in SPEC["cases"]}
         self.assertEqual(named, {name for duty in SPEC["duties"] if duty["id"].startswith("N") for name in duty["cases"]})
         for item in SPEC["errors"]:
-            self.assertTrue(set(item["cases"]) <= named and item["target"]["field"] and item["target"]["object"] and item["effect"]["path"], item["id"])
+            self.assertTrue(set(item["cases"]) <= named and item["target"]["field"] and item["target"]["object"] and item["target"]["got"] and item["effect"], item["id"])
+            self.assertEqual({len(each) for each in item["effect"]}, {3}, f"{item['id']} 要写明每一处从什么变成什么")
         ids = {item["id"] for item in SPEC["errors"]}
         self.assertEqual({name for item in SPEC["requirements"] for name in item["errors"]} - ids, set())
         self.assertEqual(ids - {name for item in SPEC["requirements"] for name in item["errors"]}, set(), "每个反例都归到一条要求")

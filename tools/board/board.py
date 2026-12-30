@@ -410,25 +410,37 @@ def accepted(root: Path, folder: Path) -> dict | None:
     """M1 验收命令写下的结果，原样给网页看，这里不另判。连私有证据一起判的才算数，公开组只另列一行。
 
     代码、案例或私有原件变过的，写明是哪几件，标成失效。旧判据写下的只留在历次里，不再当成结论。
+    当前结果按验收的时间定：迟到的旧结果只进历次，盖不掉后来的。写坏的一份跳过，另写明是哪一份。
     """
-    def kept(made: Path, public: bool) -> list[Path]:
+    unread: list[str] = []
+
+    def loaded(path: Path) -> dict | None:
+        try:
+            found = json.loads(path.read_text(encoding="utf-8"))
+            return found if {"mark", "at", "commit", "A", "schema", "public", "files"} <= found.keys() else unread.append(path.name)
+        except (OSError, ValueError, AttributeError):
+            unread.append(path.name)
+
+    def kept(made: Path, public: bool) -> list[tuple[Path, dict]]:
         place = folder / ("m1-public" if public else "m1")
-        if made.exists() and (found := json.loads(made.read_bytes()))["public"] == public:
+        if made.exists() and (found := loaded(made)) and found["public"] == public:
             target = place / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(found['at']))}-{found['commit'][:7]}.json"
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(made.read_bytes())
-        return sorted(place.glob("*.json"))
+        return sorted(((path, found) for path in place.glob("*.json") if (found := loaded(path)) and found["public"] == public), key=lambda pair: pair[1]["at"])
     whole, part = kept(root / "build" / "m1.json", False), kept(root / "build" / "m1-public.json", True)
     if not whole:
         return None
-    past = [json.loads(path.read_text(encoding="utf-8")) for path in whole]
+    past = [found for _, found in whole]
     last, moved = past[-1], m1.stale(past[-1])
-    found = {"mark": last["mark"], "fresh": not moved, "moved": moved, "withdrawn": last["schema"] != "m1/2", "path": str(whole[-1]), "times": len(whole), "at": last["at"], "commit": last["commit"], "A": last["A"],
-             "past": [{"at": item["at"], "commit": item["commit"], "mark": item["mark"], "A": item["A"], "withdrawn": item["schema"] != "m1/2"} for item in reversed(past)], "public_only": None}
+    found = {"mark": last["mark"], "fresh": not moved, "moved": moved, "withdrawn": last["schema"] != m1.SCHEMA, "path": str(whole[-1][0]), "unread": sorted(set(unread)), "times": len(whole), "at": last["at"], "commit": last["commit"], "A": last["A"],
+             "past": [{"at": item["at"], "commit": item["commit"], "mark": item["mark"], "A": item["A"], "withdrawn": item["schema"] != m1.SCHEMA} for item in reversed(past)], "public_only": None}
     if part:
-        only = json.loads(part[-1].read_text(encoding="utf-8"))
+        only = part[-1][1]
         found["public_only"] = {**{name: only[name] for name in ("mark", "at", "commit", "A")}, "fresh": not m1.stale(only)}
+    # 首页和脱敏摘要都用这一句，跟着证据变，不靠人改。
+    found["standing"] = "M1 前置：还没有用现在的判据跑过" if found["withdrawn"] else m1.standing(last, moved)
     return found if found["withdrawn"] else {"mark": last["mark"], **{name: value for name, value in last.items() if name not in ("mark", "files", "tests")}, **found, "tests": len(last["tests"])}
 
 
@@ -480,6 +492,8 @@ def main(words=None) -> int:
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT), "reached": reach(ROOT)}
     content = build(evidence, definitions(), head)
     content["m1"] = accepted(ROOT, folder)
+    if content["m1"]:
+        content["about"] = {**content["about"], "goal": "｜".join(filter(None, (content["about"].get("goal"), content["m1"]["standing"])))}
     # 摘要页出不出得来，都不影响本机这一页。
     content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"), ROOT)
     page = write(out, content, evidence)

@@ -28,5 +28,11 @@
       "requirements": "[{\"quote\": \"放在窗边时，瓶身不能贴东西\", \"text\": \"放在窗边时，瓶身不能贴任何东西\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"放在桌上时可以贴标签\", \"text\": \"放在桌上时可以贴标签\", \"force\": \"open\", \"each\": true}, {\"quote\": \"放在桌上时可以贴标签，最多贴一张\", \"text\": \"放在桌上时，标签最多贴一张\", \"force\": \"must\", \"each\": true}, {\"quote\": \"除了木桌，别的台面都可以用\", \"text\": \"不能用木桌当台面\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"除了木桌，别的台面都可以用\", \"text\": \"木桌以外的台面都可以用\", \"force\": \"open\", \"each\": true}, {\"quote\": \"至少 2 套要能让一个人单手端走\", \"text\": \"至少 2 套摆法能让一个人单手端走\", \"force\": \"must\", \"each\": false}, {\"quote\": \"没有我同意，不要加别的商品\", \"text\": \"没有委托人同意，不能加别的商品\", \"force\": \"forbid\", \"each\": true}]",
       "separate": "无"
     }
+  ],
+  "每种都要盖布": [
+    {
+      "requirements": "[{\"quote\": \"想恰好 4 种明显不同的装法\", \"text\": \"恰好要 4 种明显不同的装法\", \"force\": \"differ\", \"each\": false, \"distinct\": 4, \"rule\": \"exact\"}, {\"quote\": \"只换盖布不算不同\", \"text\": \"只换盖布不能算作不同的装法\", \"force\": \"differ\", \"each\": false}, {\"quote\": \"提手不能拆下来\", \"text\": \"提手不能拆下来\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"里面装什么由你们定\", \"text\": \"里面装什么由创作者决定\", \"force\": \"open\", \"each\": true}, {\"quote\": \"每种都要盖布\", \"text\": \"每种装法都要盖布\", \"force\": \"must\", \"each\": true}, {\"quote\": \"旧照片只作参考\", \"text\": \"旧照片只作参考\", \"force\": \"reference\", \"each\": true}, {\"quote\": \"至少 1 种要能挂在墙上\", \"text\": \"至少 1 种装法能挂在墙上\", \"force\": \"must\", \"each\": false}]",
+      "separate": "{\"quote\": \"做好两种就先交两种\", \"apart\": true}"
+    }
   ]
 }

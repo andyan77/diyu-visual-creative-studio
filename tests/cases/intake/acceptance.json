@@ -1,6 +1,6 @@
 {
   "schema": "m1-acceptance/2",
-  "about": "M1 前置准备的必要验收集合。照 2026-12-29 的两份裁决、实施方案 3.5 节 M1 和节点 01 定，与实际登记、实际跑到的逐项对账，少了就是缺证，不从剩下的重定分母。errors 的 old 是真实源码里的一句，换成 new 就是故意改坏：effect 写明改坏以后交出的东西哪里会变，target 写明应当在哪一栏、哪个对象上看出来，at 是哪一段。",
+  "about": "M1 前置准备的必要验收集合。照 2026-12-29 的两份裁决、实施方案 3.5 节 M1 和节点 01 定，与实际登记、实际跑到的逐项对账，少了就是缺证，不从剩下的重定分母。errors 的 old 是真实源码里的一句，换成 new 就是故意改坏：effect 逐处写明改坏以后哪里从什么变成什么，按改动本身写，多一处少一处都不算；target 写明应当在哪一栏、哪个对象上看出来，got 是看出来的那句里必须有的改坏后的值；at 是哪一段。known 的 got 是登记时实际交出的值，同一栏换了别的错不算它。",
   "duties": [
     {
       "id": "N1",
@@ -54,6 +54,16 @@
       "plain": false,
       "cases": [
         "noted"
+      ]
+    },
+    {
+      "id": "N6",
+      "path": "A",
+      "text": "换一件商品、换一种单位、换一种说法，同样的关系照样读得准",
+      "by": "预设原返",
+      "plain": true,
+      "cases": [
+        "basket"
       ]
     },
     {
@@ -254,6 +264,21 @@
           }
         ]
       ]
+    },
+    {
+      "name": "basket",
+      "path": "A",
+      "fates": [
+        [
+          "盖布",
+          {
+            "minor": [
+              "R2"
+            ]
+          }
+        ]
+      ],
+      "undeclared": true
     }
   ],
   "requirements": [
@@ -321,7 +346,8 @@
         "E26",
         "E27",
         "E28",
-        "E29"
+        "E29",
+        "E43"
       ]
     },
     {
@@ -375,7 +401,8 @@
       ],
       "errors": [
         "E12",
-        "E19"
+        "E19",
+        "E45"
       ]
     },
     {
@@ -440,7 +467,9 @@
         "test_intake.ContextTest.test_what_does_not_matter_changes_nothing"
       ],
       "errors": [
-        "E11"
+        "E11",
+        "E41",
+        "E42"
       ]
     },
     {
@@ -460,7 +489,11 @@
         "E14",
         "E15",
         "E16",
-        "E17"
+        "E17",
+        "E38",
+        "E39",
+        "E40",
+        "E44"
       ]
     },
     {
@@ -478,6 +511,22 @@
         "E15",
         "E31"
       ]
+    },
+    {
+      "id": "Q14",
+      "text": "授权上限、资料版本照原件返回，每个数目写明是谁给的、出自哪句原话",
+      "lines": [
+        "1"
+      ],
+      "tests": [],
+      "errors": [
+        "E33",
+        "E34",
+        "E35",
+        "E36",
+        "E37",
+        "E46"
+      ]
     }
   ],
   "errors": [
@@ -494,11 +543,28 @@
       ],
       "target": {
         "field": "requirement",
-        "object": "每套一张正面图"
+        "object": "每套一张正面图",
+        "got": "漏了"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R9",
+          {
+            "id": "R9",
+            "quote": "每套配一张正面图",
+            "text": "每套摆法配一张正面图",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "must",
+            "each": true
+          },
+          null
+        ]
+      ]
     },
     {
       "id": "E02",
@@ -506,18 +572,44 @@
       "text": "凭空多一条只给某类人用",
       "file": "src/studio/accept.py",
       "old": "        requirements = table.merged(commission, one, two)\n",
-      "new": "        requirements = table.merged(commission, one, two) + (Requirement('R99', commission.text[:4], '只给上班的人用', force='must', each=True),)\n",
+      "new": "        requirements = table.merged(commission, one, two) + (Requirement('R10', commission.text[:4], '只给上班的人用', force='must', each=True),)\n",
       "at": "M1",
       "cases": [
         "raw"
       ],
       "target": {
         "field": "requirement.extra",
-        "object": "这是一只"
+        "object": "这是一只",
+        "got": "只给上班的人用"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R10",
+          null,
+          {
+            "id": "R10",
+            "quote": "这是一只",
+            "text": "只给上班的人用",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "must",
+            "each": true
+          }
+        ],
+        [
+          "intake.points",
+          {
+            "kind": "loose",
+            "text": "委托里“这是一只白色陶瓶”没有归入任何一条要求，可能是背景，也可能是漏了，请看一眼",
+            "quote": "这是一只白色陶瓶"
+          },
+          null
+        ]
+      ]
     },
     {
       "id": "E03",
@@ -532,13 +624,16 @@
       ],
       "target": {
         "field": "requirement.force",
-        "object": "木桌照片只作参考"
+        "object": "木桌照片只作参考",
+        "got": "must"
       },
-      "effect": {
-        "path": "requirements",
-        "was": "reference",
-        "now": "must"
-      }
+      "effect": [
+        [
+          "intake.requirements.R8.force",
+          "reference",
+          "must"
+        ]
+      ]
     },
     {
       "id": "E04",
@@ -553,13 +648,16 @@
       ],
       "target": {
         "field": "requirement.force",
-        "object": "旁边放什么留给创作者"
+        "object": "旁边放什么留给创作者",
+        "got": "must"
       },
-      "effect": {
-        "path": "requirements",
-        "was": "open",
-        "now": "must"
-      }
+      "effect": [
+        [
+          "intake.requirements.R5.force",
+          "open",
+          "must"
+        ]
+      ]
     },
     {
       "id": "E05",
@@ -574,13 +672,16 @@
       ],
       "target": {
         "field": "goal.count",
-        "object": "要几套"
+        "object": "要几套",
+        "got": "4"
       },
-      "effect": {
-        "path": "goal.count",
-        "was": 3,
-        "now": 4
-      }
+      "effect": [
+        [
+          "intake.goal.count",
+          3,
+          4
+        ]
+      ]
     },
     {
       "id": "E06",
@@ -588,20 +689,23 @@
       "text": "整批里有就行的写成每份都要",
       "file": "src/studio/table.py",
       "old": "each=item.each if other and other.each == item.each else None",
-      "new": "each=True",
+      "new": "each=True if item.force == 'prefer' else item.each if other and other.each == item.each else None",
       "at": "M1",
       "cases": [
         "raw"
       ],
       "target": {
         "field": "requirement.each",
-        "object": "最好有一套适合窗边"
+        "object": "最好有一套适合窗边",
+        "got": "True"
       },
-      "effect": {
-        "path": "requirements",
-        "was": false,
-        "now": true
-      }
+      "effect": [
+        [
+          "intake.requirements.R7.each",
+          false,
+          true
+        ]
+      ]
     },
     {
       "id": "E07",
@@ -616,11 +720,56 @@
       ],
       "target": {
         "field": "requirement",
-        "object": "核心商品只有陶瓶"
+        "object": "核心商品只有陶瓶",
+        "got": "漏了或错绑了"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R1.text",
+          "陶瓶是唯一的核心商品",
+          "每套摆法配一张正面图"
+        ],
+        [
+          "intake.requirements.R2.text",
+          "要 3 套明显不同的摆法",
+          "陶瓶是唯一的核心商品"
+        ],
+        [
+          "intake.requirements.R3.text",
+          "只更换朝向不能算作不同的摆法",
+          "要 3 套明显不同的摆法"
+        ],
+        [
+          "intake.requirements.R4.text",
+          "只更换颜色不能算作不同的摆法",
+          "只更换朝向不能算作不同的摆法"
+        ],
+        [
+          "intake.requirements.R5.text",
+          "旁边放什么和给谁用由创作者决定",
+          "只更换颜色不能算作不同的摆法"
+        ],
+        [
+          "intake.requirements.R6.text",
+          "瓶身不能贴任何东西",
+          "旁边放什么和给谁用由创作者决定"
+        ],
+        [
+          "intake.requirements.R7.text",
+          "最好有一套摆法适合窗边",
+          "瓶身不能贴任何东西"
+        ],
+        [
+          "intake.requirements.R8.text",
+          "木桌照片只作参考",
+          "最好有一套摆法适合窗边"
+        ],
+        [
+          "intake.requirements.R9.text",
+          "每套摆法配一张正面图",
+          "木桌照片只作参考"
+        ]
+      ]
     },
     {
       "id": "E08",
@@ -635,13 +784,16 @@
       ],
       "target": {
         "field": "separate",
-        "object": "能不能分开交"
+        "object": "能不能分开交",
+        "got": "False"
       },
-      "effect": {
-        "path": "separate.apart",
-        "was": true,
-        "now": false
-      }
+      "effect": [
+        [
+          "intake.separate.apart",
+          true,
+          false
+        ]
+      ]
     },
     {
       "id": "E09",
@@ -656,11 +808,29 @@
       ],
       "target": {
         "field": "points.loose",
-        "object": "没有归入要求的原话"
+        "object": "没有归入要求的原话",
+        "got": "[]"
       },
-      "effect": {
-        "path": "points"
-      }
+      "effect": [
+        [
+          "intake.points",
+          {
+            "kind": "loose",
+            "text": "委托里“这是一只白色陶瓶”没有归入任何一条要求，可能是背景，也可能是漏了，请看一眼",
+            "quote": "这是一只白色陶瓶"
+          },
+          null
+        ],
+        [
+          "intake.points",
+          {
+            "kind": "loose",
+            "text": "委托里“做好一套可以先交一套”没有归入任何一条要求，可能是背景，也可能是漏了，请看一眼",
+            "quote": "做好一套可以先交一套"
+          },
+          null
+        ]
+      ]
     },
     {
       "id": "E10",
@@ -676,11 +846,26 @@
       ],
       "target": {
         "field": "commission.text",
-        "object": "委托原文"
+        "object": "委托原文",
+        "got": "3 套明显不同"
       },
-      "effect": {
-        "path": "commission.text"
-      }
+      "effect": [
+        [
+          "intake.commission.version",
+          "2",
+          "1"
+        ],
+        [
+          "intake.commission.text",
+          "这是一只白色陶瓶，核心商品只有它。请围绕它给我恰好 5 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。最好有一套适合窗边。只能放在照片里那张木桌上。每套配一张正面图。5 套要一起交。",
+          "这是一只白色陶瓶，核心商品只有它。请围绕它给我 3 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。瓶身不能贴东西。最好有一套适合窗边。旁边那张木桌照片只作参考。每套配一张正面图。做好一套可以先交一套。"
+        ],
+        [
+          "intake.commission.facts.vase.text",
+          "陶瓶高 32 厘米，口窄，底平",
+          "陶瓶高 30 厘米，口窄，底平"
+        ]
+      ]
     },
     {
       "id": "E11",
@@ -696,11 +881,147 @@
       ],
       "target": {
         "field": "requirement.extra",
-        "object": "核心商品只有它"
+        "object": "核心商品只有它",
+        "got": "陶瓶是唯一的核心商品"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R1x",
+          null,
+          {
+            "id": "R1x",
+            "quote": "核心商品只有它",
+            "text": "陶瓶是唯一的核心商品",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "must",
+            "each": true
+          }
+        ],
+        [
+          "intake.requirements.R3x",
+          null,
+          {
+            "id": "R3x",
+            "quote": "只换颜色或只换朝向不算不同",
+            "text": "只更换朝向不能算作不同的摆法",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "differ",
+            "each": false
+          }
+        ],
+        [
+          "intake.requirements.R4x",
+          null,
+          {
+            "id": "R4x",
+            "quote": "只换颜色或只换朝向不算不同",
+            "text": "只更换颜色不能算作不同的摆法",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "differ",
+            "each": false
+          }
+        ],
+        [
+          "intake.requirements.R5x",
+          null,
+          {
+            "id": "R5x",
+            "quote": "旁边放什么、给谁用，都由你们决定",
+            "text": "旁边放什么和给谁用由创作者决定",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "open",
+            "each": true
+          }
+        ],
+        [
+          "intake.requirements.R6x",
+          null,
+          {
+            "id": "R6x",
+            "quote": "瓶身不能贴东西",
+            "text": "瓶身不能贴任何东西",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "forbid",
+            "each": true
+          }
+        ],
+        [
+          "intake.requirements.R7x",
+          null,
+          {
+            "id": "R7x",
+            "quote": "最好有一套适合窗边",
+            "text": "最好有一套摆法适合窗边",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "prefer",
+            "each": false
+          }
+        ],
+        [
+          "intake.requirements.R8x",
+          null,
+          {
+            "id": "R8x",
+            "quote": "旁边那张木桌照片只作参考",
+            "text": "木桌照片只作参考",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "reference",
+            "each": true
+          }
+        ],
+        [
+          "intake.requirements.R9x",
+          null,
+          {
+            "id": "R9x",
+            "quote": "每套配一张正面图",
+            "text": "每套摆法配一张正面图",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "must",
+            "each": true
+          }
+        ]
+      ]
     },
     {
       "id": "E12",
@@ -716,11 +1037,45 @@
       ],
       "target": {
         "field": "requirement.extra",
-        "object": "瓶身不能贴东西"
+        "object": "瓶身不能贴东西",
+        "got": "瓶身不能贴任何东西"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R7x",
+          null,
+          {
+            "id": "R7x",
+            "quote": "瓶身不能贴东西",
+            "text": "瓶身不能贴任何东西",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "forbid",
+            "each": true
+          }
+        ],
+        [
+          "intake.requirements.R9x",
+          null,
+          {
+            "id": "R9x",
+            "quote": "旁边那张木桌照片只作参考",
+            "text": "木桌照片只作参考",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "reference",
+            "each": true
+          }
+        ]
+      ]
     },
     {
       "id": "E13",
@@ -735,11 +1090,31 @@
       ],
       "target": {
         "field": "asked",
-        "object": "只换朝向不算不同"
+        "object": "只换朝向不算不同",
+        "got": "要求“只换颜色或只换朝向不算不同”没有"
       },
-      "effect": {
-        "path": "asked"
-      }
+      "effect": [
+        [
+          "asked",
+          "R3（ask）：要求“只更换朝向不能算作不同的摆法”（原话“只换颜色或只换朝向不算不同”）没有写成字段，不知道落到哪里",
+          null
+        ],
+        [
+          "asked",
+          "R4（ask）：要求“只更换颜色不能算作不同的摆法”（原话“只换颜色或只换朝向不算不同”）没有写成字段，不知道落到哪里",
+          null
+        ],
+        [
+          "asked",
+          null,
+          "R3（ask）：要求“只换颜色或只换朝向不算不同”没有写成字段，不知道落到哪里"
+        ],
+        [
+          "asked",
+          null,
+          "R4（ask）：要求“只换颜色或只换朝向不算不同”没有写成字段，不知道落到哪里"
+        ]
+      ]
     },
     {
       "id": "E14",
@@ -753,12 +1128,21 @@
         "raw"
       ],
       "target": {
-        "field": "m4.goal",
-        "object": "要几套"
+        "field": "effective.goal",
+        "object": "要几套",
+        "got": "None"
       },
-      "effect": {
-        "path": "effective.goal"
-      }
+      "effect": [
+        [
+          "effective.goal",
+          {
+            "count": 3,
+            "rule": "about",
+            "quote": "给我 3 套明显不同的摆法"
+          },
+          null
+        ]
+      ]
     },
     {
       "id": "E15",
@@ -772,14 +1156,17 @@
         "raw"
       ],
       "target": {
-        "field": "m4.separate",
-        "object": "能不能分开交"
+        "field": "effective.separate",
+        "object": "能不能分开交",
+        "got": "None"
       },
-      "effect": {
-        "path": "effective.separate",
-        "was": true,
-        "now": null
-      }
+      "effect": [
+        [
+          "effective.separate",
+          true,
+          null
+        ]
+      ]
     },
     {
       "id": "E16",
@@ -794,11 +1181,35 @@
       ],
       "target": {
         "field": "placed.fixed",
-        "object": "木桌照片只作参考"
+        "object": "木桌照片只作参考",
+        "got": "却写成了固定条件"
       },
-      "effect": {
-        "path": "effective.fixed"
-      }
+      "effect": [
+        [
+          "effective.fixed.req-R8",
+          null,
+          {
+            "id": "req-R8",
+            "text": "木桌照片只作参考",
+            "locks": []
+          }
+        ],
+        [
+          "effective.open",
+          "只作参考，不等于要用：木桌照片只作参考",
+          null
+        ],
+        [
+          "effective.prepared.requirements.R8.fixed",
+          null,
+          "req-R8"
+        ],
+        [
+          "effective.prepared.requirements.R8.open",
+          "只作参考，不等于要用：木桌照片只作参考",
+          null
+        ]
+      ]
     },
     {
       "id": "E17",
@@ -813,11 +1224,16 @@
       ],
       "target": {
         "field": "placed.fixed",
-        "object": "至少 2 套能单手端走"
+        "object": "至少 2 套能单手端走",
+        "got": "却写成了固定条件"
       },
-      "effect": {
-        "path": "effective.fixed"
-      }
+      "effect": [
+        [
+          "asked",
+          "R6（ask）：要求“至少 2 套摆法能让一个人单手端走”（原话“至少 2 套要能让一个人单手端走”）没有写成字段，不知道落到哪里",
+          null
+        ]
+      ]
     },
     {
       "id": "E18",
@@ -832,11 +1248,21 @@
       ],
       "target": {
         "field": "requirement",
-        "object": "旁边放什么留给创作者"
+        "object": "旁边放什么留给创作者",
+        "got": "漏了或错绑了"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R5.text",
+          "旁边放什么由创作者决定（另一次列成：由创作者决定旁边放什么）",
+          "旁边放什么由创作者决定（另一次列成：由创作者决定给谁用）"
+        ],
+        [
+          "intake.requirements.R6.text",
+          "给谁用由创作者决定（另一次列成：由创作者决定给谁用）",
+          "给谁用由创作者决定（另一次列成：由创作者决定旁边放什么）"
+        ]
+      ]
     },
     {
       "id": "E19",
@@ -852,11 +1278,41 @@
       ],
       "target": {
         "field": "changes",
-        "object": "要求“旁边放什么、给谁用”·留给创作者定"
+        "object": "要求“旁边放什么、给谁用”·留给创作者定",
+        "got": "removed"
       },
-      "effect": {
-        "path": "changes"
-      }
+      "effect": [
+        [
+          "intake.changes",
+          null,
+          {
+            "what": "要求“旁边放什么、给谁用”·留给创作者定",
+            "kind": "removed",
+            "was": "旁边放什么、给谁用",
+            "now": null
+          }
+        ],
+        [
+          "intake.changes",
+          null,
+          {
+            "what": "要求“给谁用”·留给创作者定",
+            "kind": "removed",
+            "was": "给谁用",
+            "now": null
+          }
+        ],
+        [
+          "intake.changes",
+          null,
+          {
+            "what": "要求“旁边放什么、给谁用，都由你们决定”·留给创作者定",
+            "kind": "added",
+            "was": null,
+            "now": "旁边放什么、给谁用，都由你们决定"
+          }
+        ]
+      ]
     },
     {
       "id": "E20",
@@ -871,11 +1327,16 @@
       ],
       "target": {
         "field": "requirement.count",
-        "object": "桌上的标签最多一张"
+        "object": "桌上的标签最多一张",
+        "got": "至少 1 张"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R3.text",
+          "放在桌上时，标签最多贴一张",
+          "放在桌上时，标签至少贴一张"
+        ]
+      ]
     },
     {
       "id": "E21",
@@ -890,11 +1351,16 @@
       ],
       "target": {
         "field": "requirement.count",
-        "object": "至少 2 套能单手端走"
+        "object": "至少 2 套能单手端走",
+        "got": "最多 2 套"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R6.text",
+          "至少 2 套摆法能让一个人单手端走",
+          "最多 2 套摆法能让一个人单手端走"
+        ]
+      ]
     },
     {
       "id": "E22",
@@ -909,11 +1375,16 @@
       ],
       "target": {
         "field": "requirement.count",
-        "object": "每套一张正面图"
+        "object": "每套一张正面图",
+        "got": "1 套"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R9.text",
+          "每套摆法配一张正面图",
+          "每套摆法配一套正面图"
+        ]
+      ]
     },
     {
       "id": "E23",
@@ -928,13 +1399,36 @@
       ],
       "target": {
         "field": "goal.rule",
-        "object": "这个数怎么算"
+        "object": "这个数怎么算",
+        "got": "least"
       },
-      "effect": {
-        "path": "goal.rule",
-        "was": "exact",
-        "now": "least"
-      }
+      "effect": [
+        [
+          "intake.goal.rule",
+          "exact",
+          "least"
+        ],
+        [
+          "intake.changes",
+          {
+            "what": "交付套数",
+            "kind": "changed",
+            "was": "about 3",
+            "now": "exact 5"
+          },
+          null
+        ],
+        [
+          "intake.changes",
+          null,
+          {
+            "what": "交付套数",
+            "kind": "changed",
+            "was": "least 3",
+            "now": "least 5"
+          }
+        ]
+      ]
     },
     {
       "id": "E24",
@@ -949,11 +1443,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "只换颜色不算不同"
+        "object": "只换颜色不算不同",
+        "got": "只更换颜色也能算作不同的摆法"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R4.text",
+          "只更换颜色不能算作不同的摆法",
+          "只更换颜色也能算作不同的摆法"
+        ]
+      ]
     },
     {
       "id": "E25",
@@ -968,11 +1467,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "没有委托人同意不许加商品"
+        "object": "没有委托人同意不许加商品",
+        "got": "经委托人同意，也不能加别的商品"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R7.text",
+          "没有委托人同意，不能加别的商品",
+          "经委托人同意，也不能加别的商品"
+        ]
+      ]
     },
     {
       "id": "E26",
@@ -987,11 +1491,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "木桌以外的台面都可以用"
+        "object": "木桌以外的台面都可以用",
+        "got": "木桌以外的台面都不可以用"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R5.text",
+          "木桌以外的台面都可以用",
+          "木桌以外的台面都不可以用"
+        ]
+      ]
     },
     {
       "id": "E27",
@@ -1006,11 +1515,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "放在窗边时瓶身不许贴"
+        "object": "放在窗边时瓶身不许贴",
+        "got": "条件说反了"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R1.text",
+          "放在窗边时，瓶身不能贴任何东西",
+          "不放在窗边时，瓶身不能贴任何东西"
+        ]
+      ]
     },
     {
       "id": "E28",
@@ -1025,11 +1539,28 @@
       ],
       "target": {
         "field": "requirement.extra",
-        "object": "桌上的标签最多一张"
+        "object": "桌上的标签最多一张",
+        "got": "标签至少贴一张"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R3x",
+          null,
+          {
+            "id": "R3x",
+            "quote": "放在桌上时可以贴标签，最多贴一张",
+            "text": "放在桌上时，标签至少贴一张",
+            "alone": false,
+            "fixed": null,
+            "required": [],
+            "wanted": [],
+            "open": null,
+            "why": null,
+            "force": "must",
+            "each": true
+          }
+        ]
+      ]
     },
     {
       "id": "E29",
@@ -1044,11 +1575,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "瓶身不许贴"
+        "object": "瓶身不许贴",
+        "got": "瓶身可以贴东西"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R6.text",
+          "瓶身不能贴任何东西",
+          "瓶身不能贴任何东西，瓶身可以贴东西"
+        ]
+      ]
     },
     {
       "id": "E30",
@@ -1064,11 +1600,16 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "只能放在那张木桌上"
+        "object": "只能放在那张木桌上",
+        "got": "可以放在照片里的那张木桌上"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R7.text",
+          "只能放在照片里的那张木桌上",
+          "可以放在照片里的那张木桌上"
+        ]
+      ]
     },
     {
       "id": "E31",
@@ -1083,11 +1624,21 @@
       ],
       "target": {
         "field": "m9.short",
-        "object": "还差几套"
+        "object": "还差几套",
+        "got": "None"
       },
-      "effect": {
-        "path": "m9"
-      }
+      "effect": [
+        [
+          "m9.short",
+          3,
+          null
+        ],
+        [
+          "m9.fulfilled",
+          false,
+          true
+        ]
+      ]
     },
     {
       "id": "E32",
@@ -1102,11 +1653,399 @@
       ],
       "target": {
         "field": "requirement.relation",
-        "object": "旁边放什么留给创作者"
+        "object": "旁边放什么留给创作者",
+        "got": "由委托人决定"
       },
-      "effect": {
-        "path": "requirements"
-      }
+      "effect": [
+        [
+          "intake.requirements.R5.text",
+          "旁边放什么和给谁用由创作者决定",
+          "旁边放什么和给谁用由委托人决定"
+        ]
+      ]
+    },
+    {
+      "id": "E33",
+      "kind": "来源丢失",
+      "text": "交付数目没有写出自哪句原话",
+      "file": "src/studio/table.py",
+      "old": "return Count(None if rule == \"most\" else number, Goal(number, rule, quote)), None",
+      "new": "return Count(None if rule == \"most\" else number, Goal(number, rule, None)), None",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "goal.quote",
+        "object": "要几套",
+        "got": "None"
+      },
+      "effect": [
+        [
+          "intake.goal.quote",
+          "给我 3 套明显不同的摆法",
+          null
+        ],
+        [
+          "intake.origins.goal.quote",
+          "给我 3 套明显不同的摆法",
+          null
+        ]
+      ]
+    },
+    {
+      "id": "E34",
+      "kind": "来源错绑",
+      "text": "交付数目引到另一句原话上",
+      "file": "src/studio/table.py",
+      "old": "return Count(None if rule == \"most\" else number, Goal(number, rule, quote)), None",
+      "new": "return Count(None if rule == \"most\" else number, Goal(number, rule, requirements[-1].quote)), None",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "goal.quote",
+        "object": "要几套",
+        "got": "至少 1 种要能挂在墙上"
+      },
+      "effect": [
+        [
+          "intake.goal.quote",
+          "想恰好 4 种明显不同的装法",
+          "至少 1 种要能挂在墙上"
+        ],
+        [
+          "intake.origins.goal.quote",
+          "想恰好 4 种明显不同的装法",
+          "至少 1 种要能挂在墙上"
+        ]
+      ]
+    },
+    {
+      "id": "E35",
+      "kind": "权限漂移",
+      "text": "返回的调用上限比授权多 5 次",
+      "file": "src/studio/accept.py",
+      "old": "tuple(points), dict(grant.limits),",
+      "new": "tuple(points), {**grant.limits, 'calls': grant.limits['calls'] + 5},",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "limits",
+        "object": "calls",
+        "got": "405"
+      },
+      "effect": [
+        [
+          "intake.limits.calls",
+          400,
+          405
+        ]
+      ]
+    },
+    {
+      "id": "E36",
+      "kind": "来源错绑",
+      "text": "能不能分开交引到另一句原话上",
+      "file": "src/studio/accept.py",
+      "old": "kept = agreed if commission.separate is None else None",
+      "new": "kept = Said(requirements[0].quote, agreed.apart) if commission.separate is None and agreed else None",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "separate.quote",
+        "object": "能不能分开交",
+        "got": "想恰好 4 种明显不同的装法"
+      },
+      "effect": [
+        [
+          "intake.separate.quote",
+          "做好两种就先交两种",
+          "想恰好 4 种明显不同的装法"
+        ],
+        [
+          "intake.origins.separate.quote",
+          "做好两种就先交两种",
+          "想恰好 4 种明显不同的装法"
+        ]
+      ]
+    },
+    {
+      "id": "E37",
+      "kind": "来源错绑",
+      "text": "用户没有给的数目，写成用户给的",
+      "file": "src/studio/accept.py",
+      "old": "else Origin(name, \"none\") for name in NUMBERS)",
+      "new": "else Origin(name, \"user\" if name == \"discovery\" else \"none\") for name in NUMBERS)",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "origins",
+        "object": "discovery",
+        "got": "user"
+      },
+      "effect": [
+        [
+          "intake.origins.discovery.by",
+          "none",
+          "user"
+        ]
+      ]
+    },
+    {
+      "id": "E38",
+      "kind": "固定条件反转",
+      "text": "清单里是不能拆，写进固定条件变成可以拆",
+      "file": "src/studio/table.py",
+      "old": "fixed.append(FixedItem(name, item.text))",
+      "new": "fixed.append(FixedItem(name, item.text.replace('不能', '可以')))",
+      "at": "M2",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "placed.text",
+        "object": "提手不许拆",
+        "got": "提手可以拆下来"
+      },
+      "effect": [
+        [
+          "effective.fixed.req-R3.text",
+          "提手不能拆下来",
+          "提手可以拆下来"
+        ]
+      ]
+    },
+    {
+      "id": "E39",
+      "kind": "开放项丢失",
+      "text": "只作参考的一条没有写进开放项",
+      "file": "src/studio/table.py",
+      "old": "        if fate.open and fate.open not in opened:\n",
+      "new": "        if fate.open and fate.open not in opened and item.force != 'reference':\n",
+      "at": "M2",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "placed.open",
+        "object": "旧照片只作参考",
+        "got": "旧照片只作参考"
+      },
+      "effect": [
+        [
+          "effective.open",
+          "只作参考，不等于要用：旧照片只作参考",
+          null
+        ]
+      ]
+    },
+    {
+      "id": "E40",
+      "kind": "交接错误",
+      "text": "交到生效委托时，一条要求的引文换成另一句",
+      "file": "src/studio/table.py",
+      "old": "found.append(replace(item, fixed=name,",
+      "new": "found.append(replace(item, quote=requirements[0].quote if item.force == 'reference' else item.quote, fixed=name,",
+      "at": "交接",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "prepared",
+        "object": "旧照片只作参考",
+        "got": "想恰好 4 种明显不同的装法"
+      },
+      "effect": [
+        [
+          "effective.prepared.requirements.R6.quote",
+          "旧照片只作参考",
+          "想恰好 4 种明显不同的装法"
+        ]
+      ]
+    },
+    {
+      "id": "E41",
+      "kind": "无关内容进入提问",
+      "text": "专业资料中间的一行混进列举要求的提问",
+      "file": "src/studio/adapt.py",
+      "old": "\"question\": REQUIREMENTS.splitlines()}, {\n            \"requirements\"",
+      "new": "\"question\": [*REQUIREMENTS.splitlines(), next(line for line in self.text.splitlines() if line.startswith(\"R2\"))]}, {\n            \"requirements\"",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "context.stray",
+        "object": "专业资料",
+        "got": "R2 · 明暗"
+      },
+      "effect": [
+        [
+          "sent",
+          null,
+          "1：R2 · 明暗　靠背后来光，或靠深浅。"
+        ],
+        [
+          "sent",
+          null,
+          "2：R2 · 明暗　靠背后来光，或靠深浅。"
+        ]
+      ]
+    },
+    {
+      "id": "E42",
+      "kind": "历史污染",
+      "text": "上一版的商品事实混进这一版的提问",
+      "file": "src/studio/adapt.py",
+      "old": "\"question\": REQUIREMENTS.splitlines()}, {\n            \"requirements\"",
+      "new": "\"question\": [*REQUIREMENTS.splitlines(), *{globals().setdefault(\"_OLD\", self.commission.facts[0].text)} - {self.commission.facts[0].text}]}, {\n            \"requirements\"",
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "context.stray",
+        "object": "上一版的委托",
+        "got": "陶瓶高 30 厘米，口窄，底平"
+      },
+      "effect": [
+        [
+          "sent",
+          null,
+          "1：陶瓶高 30 厘米，口窄，底平"
+        ],
+        [
+          "sent",
+          null,
+          "2：陶瓶高 30 厘米，口窄，底平"
+        ]
+      ]
+    },
+    {
+      "id": "E43",
+      "kind": "相反例外并存",
+      "text": "对的那句还在，后面多出一个例外",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('提手不能拆下来', '提手不能拆下来，清洗时例外')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "提手不许拆",
+        "got": "清洗时例外"
+      },
+      "effect": [
+        [
+          "intake.requirements.R3.text",
+          "提手不能拆下来",
+          "提手不能拆下来，清洗时例外"
+        ]
+      ]
+    },
+    {
+      "id": "E44",
+      "kind": "交接错误",
+      "text": "只有没有专业声明的那条路，把不能写成可以",
+      "file": "src/studio/adapt.py",
+      "old": "checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, count) if made else None",
+      "new": "checked = table.check(made, inventory, self.material, self.commission, tuple(replace(item, text=item.text.replace('提手不能', '提手可以')) for item in requirements), self.expert, agreed, count) if made else None",
+      "at": "交接",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "undeclared.prepared",
+        "object": "提手不许拆",
+        "got": "提手可以拆下来"
+      },
+      "effect": [
+        [
+          "plain.fixed.req-R3.text",
+          "提手不能拆下来",
+          "提手可以拆下来"
+        ],
+        [
+          "plain.prepared.requirements.R3.text",
+          "提手不能拆下来",
+          "提手可以拆下来"
+        ]
+      ]
+    },
+    {
+      "id": "E45",
+      "kind": "前后值颠倒",
+      "text": "改版说明里事实的前值和后值写反",
+      "file": "src/studio/accept.py",
+      "old": "was.get(name), now.get(name))\n",
+      "new": "(now if name.startswith('事实') else was).get(name), (was if name.startswith('事实') else now).get(name))\n",
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "changes",
+        "object": "事实 vase",
+        "got": "陶瓶高 32 厘米，口窄，底平"
+      },
+      "effect": [
+        [
+          "intake.changes",
+          {
+            "what": "事实 vase",
+            "kind": "changed",
+            "was": "text=陶瓶高 30 厘米，口窄，底平",
+            "now": "text=陶瓶高 32 厘米，口窄，底平"
+          },
+          null
+        ],
+        [
+          "intake.changes",
+          null,
+          {
+            "what": "事实 vase",
+            "kind": "changed",
+            "was": "text=陶瓶高 32 厘米，口窄，底平",
+            "now": "text=陶瓶高 30 厘米，口窄，底平"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "E46",
+      "kind": "版本串用",
+      "text": "写的资料版本不是给的那一版",
+      "file": "src/studio/accept.py",
+      "old": "digest(commission), commission, material, first is None,",
+      "new": "digest(commission), commission, __import__('dataclasses').replace(material, version='0'), first is None,",
+      "at": "M1",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "material",
+        "object": "version",
+        "got": "0"
+      },
+      "effect": [
+        [
+          "intake.material.version",
+          "1",
+          "0"
+        ]
+      ]
     }
   ],
   "traps": [
@@ -1144,6 +2083,34 @@
       "text": "委托接收是对的，到交接才抛出无关异常",
       "new": "raise RuntimeError('无关异常')",
       "expect": "其他异常"
+    },
+    {
+      "id": "T6",
+      "of": "E20",
+      "text": "同一句改的是数目，不是方向",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('最多贴一张', '最多贴三张')) for item in requirements)\n",
+      "expect": "不是指定的错误"
+    },
+    {
+      "id": "T7",
+      "of": "E29",
+      "text": "同一句整个写反，不是一条里前后相反",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('瓶身不能贴任何东西', '瓶身可以贴东西')) for item in requirements)\n",
+      "expect": "不是指定的错误"
+    },
+    {
+      "id": "T8",
+      "of": "E35",
+      "text": "变的是另一项上限",
+      "new": "tuple(points), {**grant.limits, 'images': 99},",
+      "expect": "不是指定的错误"
+    },
+    {
+      "id": "T9",
+      "of": "E38",
+      "text": "固定条件的正文变成了别的错法",
+      "new": "fixed.append(FixedItem(name, item.text.replace('不能拆', '不必拆')))",
+      "expect": "不是指定的错误"
     }
   ],
   "known": [
@@ -1155,7 +2122,8 @@
       "finding": {
         "case": "vague",
         "field": "points.clash",
-        "object": "木"
+        "object": "木",
+        "got": null
       }
     },
     {
@@ -1166,7 +2134,8 @@
       "finding": {
         "case": "vague",
         "field": "points.count",
-        "object": "count"
+        "object": "count",
+        "got": null
       },
       "also": [
         "coat-vague"
@@ -1180,7 +2149,8 @@
       "finding": {
         "case": "short",
         "field": "m9.shortfall",
-        "object": "不够 3 套也算完成"
+        "object": "不够 3 套也算完成",
+        "got": null
       }
     },
     {
@@ -1198,7 +2168,8 @@
       "finding": {
         "case": "revised",
         "field": "things",
-        "object": "木桌"
+        "object": "木桌",
+        "got": null
       },
       "also": [
         "raw",
@@ -1212,6 +2183,10 @@
         {
           "case": "coat-plain-revised",
           "object": "西裤"
+        },
+        {
+          "case": "basket",
+          "object": "旧照片"
         }
       ]
     },
@@ -1223,7 +2198,8 @@
       "finding": {
         "case": "entry",
         "field": "material",
-        "object": "专业资料"
+        "object": "专业资料",
+        "got": null
       }
     },
     {
@@ -1232,14 +2208,38 @@
       "text": "没有专业声明、整张表由模型起草的那条路，没有把要求的强度写给起草的一方",
       "next": "M2 施工时一并处理，改了提问文字要重新实测",
       "finding": {
-        "case": "raw",
+        "case": "linked",
         "field": "undeclared.force",
-        "object": "要求清单"
+        "object": "要求清单",
+        "got": "一条也没有写"
       },
       "also": [
-        "linked",
+        {
+          "case": "raw",
+          "got": [
+            "R1",
+            "R3",
+            "R4",
+            "R5",
+            "R6",
+            "R7",
+            "R8",
+            "R9"
+          ]
+        },
         "coat-raw",
-        "linked-real"
+        "linked-real",
+        {
+          "case": "basket",
+          "got": [
+            "R2",
+            "R3",
+            "R4",
+            "R5",
+            "R6",
+            "R7"
+          ]
+        }
       ]
     },
     {
@@ -1250,11 +2250,25 @@
       "finding": {
         "case": "twice",
         "field": "points.loose",
-        "object": "没有归入要求的原话"
+        "object": "没有归入要求的原话",
+        "got": [
+          "这是一只白色陶瓶",
+          "都由你们决定"
+        ]
       },
       "also": [
-        "coat-raw",
-        "coat-plain"
+        {
+          "case": "coat-raw",
+          "got": [
+            "都由你们决定"
+          ]
+        },
+        {
+          "case": "coat-plain",
+          "got": [
+            "都由你们决定"
+          ]
+        }
       ]
     },
     {
@@ -1264,7 +2278,8 @@
       "finding": {
         "case": "noted",
         "field": "points.clash",
-        "object": "放在哪里"
+        "object": "放在哪里",
+        "got": null
       },
       "also": [
         {

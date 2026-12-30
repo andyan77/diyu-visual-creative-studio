@@ -571,8 +571,8 @@ class AcceptedTest(unittest.TestCase):
 
     def put(self, at=1.0, public=False, **more):
         spec = board.m1.read(board.m1.CASES / "acceptance.json")
-        files = board.m1.basis() | ({} if public else board.m1.stock(self.private, spec)["files"])
-        made = {"schema": "m1/2", "at": at, "public": public, "evidence": str(self.private), "commit": "abcdef1", "mark": "m", "files": files, "tests": {}, "A": "pass", **more}
+        files = board.m1.basis() | ({} if public else board.m1.stock(self.private, spec)["files"] | {"独立复验": board.m1.reviewed(self.private)["ref"]})
+        made = {"schema": board.m1.SCHEMA, "own": "lack", "review": {"state": "lack"}, "needs": {}, "lost": [], "at": at, "public": public, "evidence": str(self.private), "commit": "abcdef1", "mark": "m", "files": files, "tests": {}, "A": "pass", **more}
         (self.root / "build" / ("m1-public.json" if public else "m1.json")).write_text(json.dumps(made), encoding="utf-8")
         return board.accepted(self.root, self.folder)
 
@@ -607,6 +607,28 @@ class AcceptedTest(unittest.TestCase):
         self.assertEqual((found["withdrawn"], found["fresh"], "metrics" in found), (True, False, False))
         found = self.put(at=90000.0, A="lack")
         self.assertEqual((found["withdrawn"], found["A"], [item["withdrawn"] for item in found["past"]]), (False, "lack", [False, True]))
+
+    def test_a_late_old_result_does_not_take_the_place(self):
+        """后来的已经收下，更早的那一份才送到，只进历次。"""
+        self.put(at=90000.0, A="fail", mark="n")
+        found = self.put(at=2.0, mark="m")
+        self.assertEqual((found["mark"], found["A"], [item["mark"] for item in found["past"]]), ("n", "fail", ["n", "m"]))
+
+    def test_a_result_cut_short_is_skipped_and_named(self):
+        self.put(mark="m")
+        (self.root / "build" / "m1.json").write_text('{"schema": "m1/3", "at": 9', encoding="utf-8")
+        found = board.accepted(self.root, self.folder)
+        self.assertEqual((found["mark"], found["fresh"], found["unread"]), ("m", True, ["m1.json"]))
+
+    def test_the_standing_line_follows_what_is_there(self):
+        """首页那一句跟着证据变：撤掉一件就写失效，放回来就恢复。"""
+        said = self.put()["standing"]
+        self.assertIn("A 通过", said)
+        (self.private / "cases.json").write_text("{", encoding="utf-8")
+        found = board.accepted(self.root, self.folder)
+        self.assertTrue(not found["fresh"] and "已失效" in found["standing"], found["standing"])
+        (self.private / "cases.json").write_text('{"cases": []}', encoding="utf-8")
+        self.assertEqual(board.accepted(self.root, self.folder)["standing"], said)
 
     def test_the_latest_is_shown_and_a_failure_stays_a_failure(self):
         self.put()
