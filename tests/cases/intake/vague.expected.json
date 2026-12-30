@@ -6,23 +6,35 @@
   "separate": null,
   "requirements": [
     {
+      "name": "可以垫木托",
       "in": "可以垫木托",
-      "says": [
+      "on": [
         "木托"
+      ],
+      "means": [
+        "可:垫|用|放"
       ],
       "force": "open"
     },
     {
+      "name": "木头的东西都不要",
       "in": "木头的东西都不要",
-      "says": [
+      "on": [
         "木头"
+      ],
+      "means": [
+        "不:用|要|选|放|出现"
       ],
       "force": "forbid"
     },
     {
+      "name": "两三套",
       "in": "两三套就行",
-      "says": [
-        "两三套"
+      "on": [
+        "套"
+      ],
+      "count": [
+        "2–3 套"
       ],
       "force": "must",
       "each": false
@@ -56,7 +68,9 @@
     "围绕这只陶瓶做几套摆法"
   ],
   "points": [
-    "clash",
+    "clash:vase",
+    "clash:木",
+    "count",
     "loose"
   ],
   "changes": []

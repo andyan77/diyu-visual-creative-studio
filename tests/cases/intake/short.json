@@ -1,0 +1,14 @@
+{
+  "schema": "commission/1",
+  "id": "short",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "围绕这只陶瓶给我 3 套明显不同的摆法。做好一套可以先交一套。最后不够 3 套也算完成。",
+  "facts": [
+    {
+      "id": "vase",
+      "text": "陶瓶高 30 厘米，口窄，底平"
+    }
+  ]
+}

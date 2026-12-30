@@ -39,6 +39,7 @@ GROUPS = {
     "harness": ["contracts", "harness"],
     "studio": ["contracts", "cie", "harness", "studio"],
     "delivery": [],
+    "m1": [],
 }
 PRIVATE = {
     "本机路径": r"/(?:home|Users|mnt)/\w|[A-Z]:\\\\?Users",
@@ -203,7 +204,7 @@ def main() -> int:
     target, manifest = build()
     report("构建产物 " + "、".join(f"{name} {item['version']} {item['sha256'][:12]}" for name, item in manifest["packages"].items()), [])
     report(f"交付包 {target.name} {hashlib.sha256(target.read_bytes()).hexdigest()}", [])
-    names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成", "delivery": "交付包，从领取到移除"}
+    names = {"contracts": "契约", "cie": "CIE 独用", "harness": "Harness 独用（未装 CIE）", "studio": "集成", "delivery": "交付包，从领取到移除", "m1": "M1 验收程序自己"}
     with ThreadPoolExecutor(max_workers=max(8, os.cpu_count() or 8)) as pool:
         running = {
             group: [pool.submit(run_tests, group, path.name) for path in sorted((TESTS / group).glob("test_*.py"))]

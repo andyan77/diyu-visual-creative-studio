@@ -3,11 +3,12 @@
     uv run --no-cache --offline --no-project --python 3.12 tools/m1.py --evidence 私有证据目录
     uv run --no-cache --offline --no-project --python 3.12 tools/m1.py --public
 
-不写 --evidence 或 --public 时，缺的真实原件照实报证据不足。--public 只判仓库里公开的案例，供 CI 用，不能据此说前置准备完整。
-退出码：0 通过，1 未通过，2 证据不足，64 用法不对。只看前置准备（结论 A）。业务、交接和六条主线另外分别写，不互相代签。
+--public 只判仓库里公开的案例，供 CI 用，不能据此说前置准备完整。两种结果分开存：完整的写 build/m1.json，公开的写 build/m1-public.json。
+退出码：0 通过，1 未通过，2 证据不足，64 用法不对，70 验收程序自己跑断、没有结论。只看前置准备（结论 A）。业务、交接和六条主线另外分别写，不互相代签。
 
-验收集合在 tests/cases/intake/acceptance.json，先定下再跑。预期照委托原文手写，由不引用本程序的 check.py 核。
-故意改坏的例子改的是真实源码的副本，看得出错、也说得出先错在哪一段，才算检出。结果写到 build/m1.json，终端、CI 和工作台读同一份。
+必验集合和职责在 tests/cases/intake/acceptance.json，先定下再跑，跑完逐项对账，少了就是缺证。预期照委托原文手写，由不引用本程序的 check.py 核。
+私有原件的摘要记在证据目录的 封存.json，它自己的摘要写在验收定义里，所以少一件、换一版都看得出来。补了新原件，用 --seal 重新封存，再把摘要写进验收定义。
+故意改坏的例子改的是真实源码的副本。真的改坏了、在指定的那一栏和那个对象上看出来，才算检出。别的异常和没有改坏的都不算。
 """
 
 from __future__ import annotations
@@ -25,16 +26,26 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES, HAND = ROOT / "tests" / "cases" / "intake", ROOT / "tests" / "cases" / "exchange"
-# 结论靠哪些文件成立。其中任一处变了，以前的结果就不再算数。
-LEANS = ("src", "tests/cases/intake", "tests/cases/exchange", "tests/studio/test_intake.py", "tests/studio/support.py", "tools/m1.py")
+FULL, PUBLIC = ROOT / "build" / "m1.json", ROOT / "build" / "m1-public.json"
+# 结论靠哪些文件成立。其中任一处变了，以前的结果就不再算数。私有原件另由 stock 逐件列出。
+LEANS = ("src", "tests/cases/intake", "tests/cases/exchange", "tests/studio/test_intake.py", "tests/studio/support.py", "tests/m1", "tools/m1.py", "tools/check.py")
 STAGES = ("输入", "M1", "交接", "M2")
 LINES = {"1": "专业知识与语义", "2": "搜索与抗收敛", "3": "上下文", "4": "决定与成立条件", "5": "需求与履约", "6": "性能、成本与可靠性"}
 WORD = {"pass": "通过", "fail": "未通过", "lack": "证据不足"}
+PARTS = ("commission", "expected", "material", "inventory", "declared", "grant")
+NAMES = {"commission": "委托", "expected": "预期", "material": "专业资料", "inventory": "条目清单", "declared": "专业声明", "grant": "授权"}
+SEAL = "封存.json"
+# 专业适配和它问的两样。M1 的验证里不该出现别的请求。
+WITHIN = ("requirements-", "usage/", "assist/")
+# 写进事实里、其实是在定规矩的话。商品本身是什么样不算。
+RULING = re.compile(r"(你们|创作者|我|委托人)[^，。；]*(决定|定)|不要|不许|不能|必须|只能|可以")
+MARKS = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference": "参考", "open": "创作者", "differ": "不同"}
 check = runpy.run_path(str(CASES / "check.py"))["check"]
 
 
@@ -46,38 +57,179 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def worst(*states: str) -> str:
+    return "fail" if "fail" in states else "lack" if "lack" in states else "pass"
+
+
+# ---- 私有原件：该有哪些，实际有哪些，是不是封存时的那一版 ----
+
+
 def basis() -> dict[str, str]:
+    """仓库这一侧的依据。"""
     files = [path for name in LEANS for path in ([ROOT / name] if (ROOT / name).is_file() else sorted((ROOT / name).rglob("*"))) if path.is_file() and "__pycache__" not in path.parts]
     return {path.relative_to(ROOT).as_posix(): sha(path.read_bytes()) for path in files}
+
+
+def rows(home: Path, run: str) -> list[tuple]:
+    """一次真实运行登记过的列举请求：哪一次、实发摘要、原返摘要、送达是否证实、用量。没有收到原返的也列。只读，不对账，不续跑。"""
+    if not (home / "harness.sqlite3").is_file():
+        return []
+    database = sqlite3.connect(f"file:{home / 'harness.sqlite3'}?mode=ro", uri=True)
+    try:
+        return database.execute("SELECT position, sent_ref, raw_ref, visibility, metered FROM requests WHERE run_id = ? AND position LIKE 'requirements-%' ORDER BY position", (run,)).fetchall()
+    finally:
+        database.close()
+
+
+def parts(evidence: Path, case: dict) -> dict[str, Path]:
+    """一案用到的文件：登记的六样，加上委托里的商品图。"""
+    found = {NAMES[name]: evidence / case[name] for name in PARTS if case.get(name)}
+    try:
+        images = read(evidence / case["commission"]).get("images", ())
+    except (OSError, ValueError):
+        images = ()
+    return found | {f"商品图 {n}": (evidence / case["commission"]).parent / item["path"] for n, item in enumerate(images, 1)}
+
+
+def seal(evidence: Path) -> str:
+    """把现在的私有原件逐件记下摘要，写成封存清单。返回清单自己的摘要，要写进验收定义才生效。"""
+    index = read(evidence / "cases.json")["cases"]
+    made = {"schema": "m1-seal/1", "cases": sha((evidence / "cases.json").read_bytes()), "files": {case["name"]: {name: sha(path.read_bytes()) for name, path in parts(evidence, case).items()} for case in index},
+            "runs": {case["name"]: {row[0]: list(row[1:3]) for row in rows(evidence / case["real"]["home"], case["real"]["run"])} for case in index if case.get("real")}}
+    (evidence / SEAL).write_text(json.dumps(made, ensure_ascii=False, indent=1), encoding="utf-8")
+    return sha((evidence / SEAL).read_bytes())
+
+
+def stock(evidence: Path | None, spec: dict, instead: dict | None = None) -> dict:
+    """照验收定义逐案清点私有原件。返回齐的案例、缺的和错版的（lost）、每件的摘要，和各次真实运行实际发了多少。
+
+    instead 只供检验这一步自己：把某个路径换成别的内容，None 是当它不存在。
+    """
+    instead, files, ready, lost, spent = instead or {}, {}, [], [], {}
+
+    def take(path: Path) -> bytes | None:
+        path = Path(os.path.normpath(path))
+        if path in instead:
+            return instead[path]
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
+
+    def miss(case: str, part: str, why: str, pending: bool = False) -> None:
+        lost.append({"case": case, "part": part, "why": why, "pending": pending})
+    due = {name: duty for duty in spec["duties"] if duty["id"].startswith("P") for name in duty["cases"]}
+    if not evidence:
+        for name in due:
+            miss(name, "整案", "没有给私有证据目录")
+        return {"cases": [], "lost": lost, "files": files, "spent": spent}
+    index, sealed = take(evidence / "cases.json"), take(evidence / SEAL)
+    files["私有/cases.json"], files[f"私有/{SEAL}"] = (data and sha(data) for data in (index, sealed))
+    if files[f"私有/{SEAL}"] != spec["seal"]:
+        miss("全部", "封存清单", "没有" if sealed is None else "不是验收定义认的那一份")
+    held = json.loads(sealed) if sealed else {"cases": None, "files": {}, "runs": {}}
+    if index is None:
+        miss("全部", "案例登记", "没有 cases.json")
+    elif files["私有/cases.json"] != held["cases"]:
+        miss("全部", "案例登记", "和封存时的不是同一版")
+    known = {case["name"]: case for case in (json.loads(index)["cases"] if index else ())}
+    for name, duty in due.items():
+        before = len(lost)
+        if not (case := known.get(name)):
+            miss(name, "整案", "没有登记")
+            continue
+        if case["path"] != duty["path"] or bool(case.get("real")) != (duty["by"] == "真实原返回放"):
+            miss(name, "整案", "登记的路径或证据种类和职责不符")
+        if absent := [NAMES[part] for part in PARTS if not case.get(part)]:
+            miss(name, "、".join(absent), "没有登记")
+        for part, path in parts(evidence, case).items():
+            data, old = take(path), held["files"].get(name, {}).get(part)
+            files[f"私有/{name}/{part}"] = data and sha(data)
+            if data is None:
+                miss(name, part, "原件不在")
+            elif sha(data) != old:
+                miss(name, part, "没有封存过" if old is None else "和封存时的不是同一版")
+        if duty["plain"] and (told := prefilled(json.loads(take(evidence / case["commission"]) or b"{}"))):
+            miss(name, "委托", f"说是没有预填，事实里却写着“{told[0]}”")
+        if case.get("real"):
+            home = evidence / case["real"]["home"]
+            found, old = {row[0]: row for row in rows(home, case["real"]["run"])} if take(home / "harness.sqlite3") is not None else {}, held["runs"].get(name, {})
+            if not old and not found:
+                miss(name, "真实原返", "还没有取过。提问里没有了预填的那句，旧原返配不上，不能借用", True)
+            for place in dict.fromkeys((*old, *found)):
+                row = found.get(place)
+                if not row:
+                    miss(name, f"真实原返 {place}", "账本里没有这一次")
+                    continue
+                for what, ref, one in (("实发", row[1], (old.get(place) or [None])[0]), ("原返", row[2], (old.get(place) or [None, None])[1])):
+                    data = ref and take(home / "originals" / ref)
+                    files[f"私有/{name}/{place} {what}"] = data and sha(data)
+                    if data is None:
+                        miss(name, f"{what} {place}", "原件不在")
+                    elif sha(data) != ref or ref != one:
+                        miss(name, f"{what} {place}", "没有封存过" if one is None else "内容和登记的不符")
+            sent = [take(home / "originals" / row[1]) for row in found.values()]
+            if found and None not in sent:
+                texts = [data.decode() for data in sent]
+                meters = [json.loads(row[4] or "{}").get("total_tokens") for row in found.values()]
+                spent[name] = {"times": len(texts), "characters": sum(map(len, texts)), "distinct": sum(map(len, dict.fromkeys(texts))), "each": [len(text) for text in texts],
+                               "received": sum(row[3] == "confirmed" for row in found.values()), "tokens": None if None in meters else sum(meters), "prefilled": prefilled(json.loads(take(evidence / case["commission"]) or b"{}"))}
+        if len(lost) == before:
+            ready.append({**case, **{part: str(evidence / case[part]) for part in PARTS}, "kind": duty["by"], "plain": duty["plain"], **({"real": {**case["real"], "home": str(evidence / case["real"]["home"])}} if case.get("real") else {})})
+    # 要和上一版对照的，上一版缺了也做不了。
+    for case in [case for case in ready if case.get("before") and case["before"] not in {each["name"] for each in ready}]:
+        ready.remove(case)
+        miss(case["name"], "上一版", f"{case['before']} 缺原件，没有办法对照", any(item["pending"] for item in lost if item["case"] == case["before"]))
+    return {"cases": ready, "lost": lost, "files": files, "spent": spent}
+
+
+def prefilled(commission: dict) -> list[str]:
+    """写进事实里、其实是在定规矩的话。它会一起送给模型，读出来的开放或限制就不能算是从原话读的。"""
+    return [item["text"] for item in commission.get("facts", ()) if item.get("value") is not None or RULING.search(item["text"])]
+
+
+def stale(result: dict) -> list[str]:
+    """这份结果当时靠的东西，现在哪几样不在了或变了。空的才还算数。"""
+    if result.get("schema") != "m1/2":
+        return ["判据已换，旧结果不再算数"]
+    now = basis()
+    if not result["public"]:
+        now |= stock(Path(result["evidence"]), read(CASES / "acceptance.json"))["files"]
+    return sorted(name for name in now.keys() | result["files"].keys() if now.get(name) != result["files"].get(name))
 
 
 # ---- 逐案逐段核。在独立进程里跑，src 可以是改坏了的副本 ----
 
 
+def finding(field: str, name: str, one, two, say: str, sure: bool = True) -> dict:
+    return {"field": field, "object": name, "want": one, "got": two, "sure": sure, "say": say}
+
+
 def probe(src: str, plan: list[dict]) -> list[dict]:
-    """每案只做委托接收，存下、重读、再做一遍，然后交给专业适配。每一段写下哪里不对。"""
+    """每案只做委托接收，存下、重读、再做一遍，然后交给专业适配，再让规划和履约真正读那几栏的函数读一次。每一段写下哪里不对。"""
     sys.path.insert(0, src)
     from contracts.codec import parse
     from contracts.execution import Receipt
-    from contracts.search import Commission, Matrix
     from harness import Harness
     from harness.controlled import ControlledExecutor
     from studio import Studio
-    from studio.intake import attach, freeze
+    from studio.intake import attach
 
     class Reader(ControlledExecutor):
-        """列举取预设的或存下的真实原返。局部求助只凭那一行写的字认是哪一条，分不清就只能取头一个。"""
+        """列举取预设的或存下的真实原返。局部求助只凭那一行写的字认是哪一条，分不清就只能取头一个。整张使用表不答，只看发了什么。"""
         saved, fates, asked, missing, home = None, [], [], [], None
 
         def _answer(self, request, text, fault, pictures):
             usual = super()._answer(request, text, None, pictures)
             self.asked.append(text)
+            if "\n要求清单：" in text:
+                return Receipt("failed", "", received_digest=usual.received_digest, note="验收只看发了什么，不起草")
             if "程序照专业声明算完以后还定不了的" in text:
-                rows = []
+                found = []
                 for line in (line for line in text.split("\n") if re.match(r"\w+（ask）", line)):
                     hit = next((fate for word, fate in self.fates if word in line), {"why": "这次没有对应的去向"})
-                    rows.append({"id": line.partition("（")[0], **hit})
-                return Receipt("completed", json.dumps([{"answers": "[]", "limits": "[]", "requirements": json.dumps(rows, ensure_ascii=False)}], ensure_ascii=False), received_digest=usual.received_digest)
+                    found.append({"id": line.partition("（")[0], **hit})
+                return Receipt("completed", json.dumps([{"answers": "[]", "limits": "[]", "requirements": json.dumps(found, ensure_ascii=False)}], ensure_ascii=False), received_digest=usual.received_digest)
             if self.saved is None:
                 return usual
             # 两次列举问的是同一份，按请求号查是哪一次，每次回放都给当时那一次的。
@@ -88,16 +240,18 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
                 return Receipt("failed", "", received_digest=usual.received_digest, note="没有这一份提问的真实原返")
             return Receipt("completed", json.dumps(kept, ensure_ascii=False), received_digest=usual.received_digest)
 
+    plain = lambda value: json.loads(json.dumps(value, ensure_ascii=False))
     results, made = [], {}
     for case in plan:
-        started, out = time.perf_counter(), {"name": case["name"], "path": case["path"], "kind": case["kind"], "stages": {name: [] for name in STAGES}, "traced": [0, 0]}
+        started, at = time.perf_counter(), "输入"
+        out = {"name": case["name"], "path": case["path"], "kind": case["kind"], "stages": {name: [] for name in STAGES}, "crash": None, "traced": [0, 0], "seen": {}, "strange": []}
         results.append(out)
         with tempfile.TemporaryDirectory() as home:
             try:
                 want, source = read(Path(case["expected"])), read(Path(case["commission"]))
                 commission, paths = attach(source, Path(case["commission"]).parent)
                 grant, material = read(Path(case["grant"])), Path(case["material"]).read_text(encoding="utf-8")
-                claims, listing = (read(Path(case[name])) if case.get(name) else None for name in ("declared", "inventory"))
+                claims, listing = read(Path(case["declared"])), read(Path(case["inventory"]))
                 Reader.saved = kept(case["real"]) if case.get("real") else {name: [items] for name, items in read(CASES / case["turns"]).items()} if case.get("turns") else None
                 Reader.fates, Reader.asked, Reader.missing = case.get("fates", []), [], []
                 given = {"name": case.get("material_name", "样例手册"), "version": case.get("material_version", "1"), "text": material}
@@ -106,112 +260,193 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
                     where = Reader.home = Path(home) / name
                     return Studio(Harness(where, grant["operator"], grant["project"], Reader(where / "controlled", replies=read(CASES / "replies.json"))))
 
-                def go(one, intake=True):
-                    return one.prepare(case["name"], commission, given, grant, "搭配专家", inventory=listing, before=made.get(case.get("before")), paths=paths, declared=claims, intake=intake)
-                one = studio("one")
+                def go(one, intake=True, declared=claims):
+                    return one.prepare(case["name"], commission, given, grant, "搭配专家", inventory=listing, before=made.get(case.get("before")), paths=paths, declared=declared, intake=intake)
+                one, at = studio("one"), "M1"
                 done = go(one)
                 if Reader.missing:
                     out["stale"] = "存下的真实原返对不上现在的提问文字，旧证据不再算数"
-                got = json.loads(json.dumps(done["files"].get("intake"), ensure_ascii=False))
+                got = plain(done["files"].get("intake"))
                 if not got:
-                    out["stages"]["M1"].append(f"没有交出结果：{'；'.join(done.get('reasons', done.get('next', [])))[:300]}")
+                    out["crash"] = f"没有交出结果：{'；'.join(done.get('reasons', done.get('next', [])))[:300]}"
                     continue
-                made[case["name"]] = got
-                # 输入：登记的就是给的那一份。
-                recorded = one.harness.recorded(case["name"], "input")
-                saved = json.loads(json.dumps(recorded["commission"], ensure_ascii=False))
-                out["stages"]["输入"] += [f"登记的{name}不是给的那一份" for name in ("text", "facts", "id", "version") if name != "facts" and saved[name] != commission[name] or name == "facts" and [
-                    (item["id"], item["text"]) for item in saved["facts"]] != [(item["id"], item["text"]) for item in commission.get("facts", ())]]
+                made[case["name"]], out["seen"] = got, {name: value for name, value in got.items() if name != "run"}
+                saved, bad = plain(one.harness.recorded(case["name"], "input")["commission"]), out["stages"]["输入"]
+                bad += [finding(f"input.{name}", f"登记的{name}", commission[name], saved[name], f"登记的{name}不是给的那一份") for name in ("text", "id", "version") if saved[name] != commission[name]]
+                facts = [(item["id"], item["text"]) for item in commission.get("facts", ())]
+                if [(item["id"], item["text"]) for item in saved["facts"]] != facts:
+                    bad.append(finding("input.facts", "登记的事实", facts, saved["facts"], "登记的事实不是给的那一份"))
                 if got["material"]["ref"] != sha(given["text"].replace("\r\n", "\n").encode()):
-                    out["stages"]["输入"].append("资料的摘要对不上原件")
+                    bad.append(finding("input.material", "专业资料", None, got["material"]["ref"], "资料的摘要对不上原件"))
                 # M1：只拿手写的预期核。
-                out["stages"]["M1"] += check(want, got)
+                bad = out["stages"]["M1"]
+                bad += check(want, got)
                 if one.query(case["name"], None, "intake/intake").get("content") != got:
-                    out["stages"]["M1"].append("存下再读出来的不是同一份")
-                asked = [item["position"] for item in one.harness.query(case["name"])["positions"]]
-                out["asked"], out["downstream"] = len(asked), len([name for name in asked if not name.startswith("requirements-")])
-                again = json.loads(json.dumps(go(studio("two"))["files"].get("intake"), ensure_ascii=False))
-                out["same"], out["digest"] = again == got, sha(json.dumps(got, ensure_ascii=False, sort_keys=True).encode())
+                    bad.append(finding("record", "存下的结果", None, None, "存下再读出来的不是同一份"))
+                bad += [finding("contract", name, name, None, f"交出的结果少了 {name}") for name, *_ in read(CASES / "acceptance.json")["contract"] if name not in got]
                 out["trail"] = trail(one, case["name"])
-                out["stages"]["M1"] += [f"交出的结果少了 {name}" for name, *_ in read(CASES / "acceptance.json")["contract"] if name not in got]
-                out["traced"] = traced(got, commission, one, case["name"], asked)
-                out["characters"] = sum(len(text) for text in set(Reader.asked))
-                out["points"], out["intake"] = [[item["kind"], item["text"]] for item in got["points"]], got
-                if not claims:
-                    continue
+                texts = [item["sent_text"] or "" for item in out["trail"]]
+                out["asked"], out["replayed"] = len(texts), {"times": len(texts), "characters": sum(map(len, texts)), "distinct": sum(map(len, dict.fromkeys(texts)))}
+                bad += context(texts, commission, made.get(case.get("before")), given, grant)
+                again = plain(go(studio("two"))["files"].get("intake"))
+                out["same"], out["digest"] = again == got, sha(json.dumps(got, ensure_ascii=False, sort_keys=True).encode())
+                out["traced"] = traced(want, got, commission, out["trail"])
+                out["points"], out["intake"], out["prefilled"] = [[item["kind"], item["text"]] for item in got["points"]], got, prefilled(commission)
                 # 交接：专业适配收到的、发去解读的、写进生效委托的，都是这一份。
-                before = len(Reader.asked)
-                whole = go(one, intake=False)
-                files, wrong = json.loads(json.dumps(whole["files"], ensure_ascii=False)), out["stages"]["交接"]
-                if not files:
-                    out["stages"]["M2"].append(f"没有写出矩阵：{'；'.join(whole.get('reasons', []))[:300]}")
+                at, before = "交接", len(Reader.asked)
+                files, bad = plain(go(one, intake=False)), out["stages"]["交接"]
+                if not files["files"]:
+                    out["crash"] = f"没有写出矩阵：{'；'.join(files.get('reasons', []))[:300]}"
                     continue
-                effective, rows = files["commission"], {item["id"]: item for item in got["requirements"]}
-                if files["usage"].get("intake") != got:
-                    wrong.append("使用表依据的不是这一份委托接收")
-                for line in (line for text in Reader.asked[before:] for line in text.split("\n") if re.match(r"\w+（ask）", line)):
-                    if (row := rows.get(line.partition("（")[0])) and row["text"] not in line:
-                        wrong.append(f"发去解读时没有写明 {row['id']} 是哪一条：“{row['text']}”")
-                landed = {item["id"]: item for item in effective["prepared"]["requirements"]}
-                wrong += [f"要求 {name} 没有交到" for name in rows if (landed.get(name, {}).get("quote"), landed.get(name, {}).get("text")) != (rows[name]["quote"], rows[name]["text"])]
-                spec = freeze(parse(Commission, effective), parse(Matrix, files["matrix"]))
-                said = got["separate"]["apart"] if got["separate"] else got["commission"].get("separate")
-                for what, mine, theirs in (
-                        ("套数和怎么算", got["goal"] and (got["goal"]["count"], got["goal"]["rule"]), spec.goal and (spec.goal.count, spec.goal.rule)), ("能不能分开交", said, spec.separate),
-                        ("履约要核的不同方案数", got["distinct"], parse(Commission, effective).kinds)):
-                    if mine != theirs:
-                        wrong.append(f"{what}没有照样交到：交出 {mine}，收到 {theirs}")
-                # M2：收到之后有没有照强度落实。这里只核用没用对 M1 的字段，不核专业取舍。
-                fixed, bad = {item["id"] for item in effective["fixed"]}, out["stages"]["M2"]
-                for name, row in rows.items():
-                    held = f"req-{name}" in fixed
-                    if held and (row.get("force") in ("open", "prefer", "reference", "differ") or row.get("each") is False):
-                        bad.append(f"{name}“{row['text']}”不是每份都要守的，却写成了固定条件")
-                    if not held and row.get("force") in ("must", "forbid") and row.get("each") and not row.get("distinct"):
-                        bad.append(f"{name}“{row['text']}”每份都要守，却没有写进固定条件")
-                for word, fate in case.get("fates", []):
-                    for row in (row for row in landed.values() if word in row["text"] and "minor" in fate and not wrong):
-                        if row.get("minor") != fate["minor"]:
-                            bad.append(f"{row['id']}“{row['text']}”的解读记错了")
-            except Exception as error:  # 改坏了的源码可能在任何一处崩，崩也算看得出来。
-                out["stages"]["M1" if "intake" not in out else "交接"].append(f"跑不下去：{type(error).__name__} {str(error)[:200]}")
+                files = files["files"]
+                handed(want, got, files, [line for text in Reader.asked[before:] for line in text.split("\n") if re.match(r"\w+（ask）", line)], out)
+                read_on(want, got, files, out, parse)
+                placed(want, got, files["commission"], case.get("fates", []), out["stages"]["M2"])
+                if case.get("undeclared"):
+                    before = len(Reader.asked)
+                    three = studio("three")
+                    go(three, intake=False, declared=None)
+                    undeclared(got, next((text for text in Reader.asked[before:] if "\n要求清单：" in text), None), out)
+                    out["strange"] += beyond(three, case["name"])
+                out["strange"] += beyond(one, case["name"])
+            except Exception as error:  # 改坏了的源码可能在任何一处崩。崩了只说明有异常，不说明认出了哪一种错。
+                out["crash"] = f"{at} 跑不下去：{type(error).__name__} {str(error)[:200]}"
             finally:
-                out["seconds"] = round(time.perf_counter() - started, 3)
+                out["crashed"], out["seconds"] = at if out["crash"] else None, round(time.perf_counter() - started, 3)
     return results
 
 
 def kept(real: dict) -> dict[tuple[str, str], list]:
-    """真实运行里（实发全文的摘要，哪一次）→ 收到的原返。只读，不对账，不续跑。"""
-    home, found = Path(real["home"]), {}
-    database = sqlite3.connect(f"file:{home / 'harness.sqlite3'}?mode=ro", uri=True)
-    for place, sent, raw in database.execute("SELECT position, sent_ref, raw_ref FROM requests WHERE run_id = ? AND position LIKE 'requirements-%' AND raw_ref IS NOT NULL ORDER BY position", (real["run"],)):
+    """真实运行里（实发全文的摘要，哪一次）→ 收到的原返。"""
+    found, home = {}, Path(real["home"])
+    for place, sent, raw, *_ in rows(home, real["run"]):
         text, answer = ((home / "originals" / name).read_bytes() for name in (sent, raw))
         body = json.loads(answer)
         found[sha(text), place] = body["items"] if isinstance(body, dict) else body
-    database.close()
     return found
 
 
+def beyond(studio, run: str) -> list[str]:
+    """这次运行里不属于委托接收和专业适配的请求。"""
+    return [item["position"] for item in studio.harness.query(run)["positions"] if not item["position"].startswith(WITHIN) and not (item["position"] + "/").startswith(WITHIN)]
+
+
 def trail(studio, run: str) -> list[dict]:
-    """每次提问实际发出的全文和收到的原返。"""
-    found = [studio.query(run, item["requests"][-1]["request_id"])["request"] for item in studio.harness.query(run)["positions"]]
+    """逐次请求实际发出的全文和收到的原返。同一处重问几次就列几次。"""
+    found = [studio.query(run, each["request_id"])["request"] for item in studio.harness.query(run)["positions"] for each in item["requests"]]
     return [{name: item.get(name) for name in ("position", "sent_text", "raw", "visibility")} for item in found]
 
 
-def traced(got: dict, commission: dict, studio, run: str, asked) -> list[int]:
-    """能不能回到依据：每条要求和从原话读出的数目引得到原话，图和事实是给的那一份，每次提问有实发和原返。返回（回得去的，应当回得去的）。"""
-    marks = [row["quote"] in commission["text"] for row in got["requirements"]]
+def traced(want: dict, got: dict, commission: dict, sent: list[dict]) -> list[int]:
+    """能不能回到依据：预期的每条要求找得到引着原话的那一条，每件事实和每张图都在，读出来的数目引得到原话，每次提问有实发和原返。返回（回得去的，应当回得去的）。"""
+    marks = [any((row["quote"] in item["in"] or item["in"] in row["quote"]) and row["quote"] in commission["text"] for row in got["requirements"]) for item in want["requirements"]]
+    marks += [row["quote"] in commission["text"] for row in got["requirements"]]
     marks += [bool(item["quote"]) and item["quote"] in commission["text"] for item in got["origins"] if item["by"] == "words" and item["field"] != "distinct"]
-    marks += [item in commission["facts"] for item in ({name: value for name, value in fact.items() if value is not None} for fact in got["commission"]["facts"])]
-    marks += [any(image["ref"] == each["ref"] for each in commission["images"]) for image in got["commission"].get("images", ())]
-    marks += [bool(got["commission_ref"] and got["material"]["ref"])]
-    for place in studio.harness.query(run)["positions"]:
-        last = studio.query(run, place["requests"][-1]["request_id"])["request"]
-        marks.append(bool(last.get("sent_text") and last.get("raw")))
+    marks += [any(fact["id"] == item["id"] and fact["text"] == item["text"] for fact in got["commission"]["facts"]) for item in commission["facts"]]
+    marks += [any(image["ref"] == each["ref"] for each in got["commission"].get("images", ())) for image in commission.get("images", ())]
+    marks += [bool(got["commission_ref"]), bool(got["material"]["ref"])]
+    marks += [bool(item["sent_text"] and item["raw"]) for item in sent]
     return [sum(marks), len(marks)]
 
 
-# ---- 汇总 ----
+def context(texts: list[str], commission: dict, before: dict | None, material: dict, grant: dict) -> list[dict]:
+    """发给模型的有没有缺，有没有夹带。必须有原话和每条事实，不能有专业资料、授权和上一版才有的原话。"""
+    found, old = [], before["commission"]["text"] if before else ""
+    stray = {**{f"上一版的“{part}”": part for part in re.split(r"[。；]", old) if len(part) > 5 and part not in commission["text"]}, "授权编号": grant["id"], **{"专业资料": line for line in material["text"].split("\n") if len(line) > 15 and line not in commission["text"]}}
+    for n, text in enumerate(texts, 1):
+        found += [finding("context.missing", f"第 {n} 次提问", part[:30], None, f"第 {n} 次提问里没有“{part[:30]}”") for part in (commission["text"], *(item["text"] for item in commission["facts"])) if part not in text]
+        found += [finding("context.stray", name, None, part[:30], f"第 {n} 次提问里夹带了{name}") for name, part in stray.items() if part in text]
+    return found
+
+
+def named(want: dict, row: dict) -> str:
+    """这一条在预期里叫什么。找不到就用它自己的原话。"""
+    near = [item for item in want["requirements"] if row["quote"] in item["in"] or item["in"] in row["quote"]]
+    good = [item for item in near if all(re.search(word, row["text"]) for word in item.get("on", ())) and not any(re.search(word, row["text"]) for word in item.get("not", ()))]
+    return (good or [{"name": row["quote"]}])[0]["name"]
+
+
+def handed(want: dict, got: dict, files: dict, lines: list[str], out: dict) -> None:
+    """有专业声明的那条路：适配依据的、发去解读的和写进生效委托的，是不是 M1 交出的那一份。"""
+    wrong, mine, effective = out["stages"]["交接"], {item["id"]: item for item in got["requirements"]}, files["commission"]
+    out["seen"] |= {"asked": lines, "effective": {name: effective.get(name) for name in ("goal", "distinct", "separate", "fixed", "open")}}
+    if files["usage"].get("intake") != got:
+        wrong.append(finding("usage.intake", "使用表", None, None, "使用表依据的不是这一份委托接收"))
+    for line in lines:
+        if (row := mine.get(line.partition("（")[0])) and row["text"] not in line:
+            wrong.append(finding("asked", named(want, row), row["text"], line, f"发去解读时没有写明 {row['id']} 是哪一条：“{row['text']}”"))
+    landed = {item["id"]: item for item in effective["prepared"]["requirements"]}
+    wrong += [finding("prepared", named(want, row), row["text"], landed.get(name), f"要求 {name} 没有照样交到") for name, row in mine.items() if any(landed.get(name, {}).get(each) != row.get(each) for each in ("quote", "text", "force", "each"))]
+
+
+def read_on(want: dict, got: dict, files: dict, out: dict, parse) -> None:
+    """规划（M4）和履约（M9）真正读这几栏的函数，单独读一次。只算，不派发。应当是什么照手写的预期，再改动那一栏看它跟不跟着变，不变就是没有读。"""
+    from dataclasses import replace
+
+    import cie
+    from contracts.search import Commission, Goal, Matrix
+    from studio import apart, carry, review
+    from studio.intake import ample, freeze
+    wrong, effective, matrix = out["stages"]["交接"], parse(Commission, files["commission"]), parse(Matrix, files["matrix"])
+    spec, aim = freeze(effective, matrix), want["goal"] and (want["goal"]["count"], want["goal"]["rule"])
+    seen = out["seen"]["m4"] = {"goal": spec.goal and [spec.goal.count, spec.goal.rule], "separate": spec.separate, "opportunities": spec.opportunities, "estimate": spec.estimate}
+    if (seen["goal"] and tuple(seen["goal"])) != aim:
+        wrong.append(finding("m4.goal", "要几套", aim, seen["goal"], f"规划读到的套数：应为 {aim}，实际 {seen['goal']}"))
+    if spec.separate != want["separate"]:
+        wrong.append(finding("m4.separate", "能不能分开交", want["separate"], spec.separate, f"规划读到的分交：应为 {want['separate']}，实际 {spec.separate}"))
+    if aim and effective.opportunities is None:
+        more = freeze(replace(effective, goal=Goal(20, "exact"), distinct=20), matrix)
+        # 只够做十次时，能分开交的照排得下的先排，不能分开的一份也不派。写成恰好 20 套，是因为只说大约的要凑成整批才派，看不出读没读这一栏。
+        seen["more"], seen["gate"] = more.opportunities, cie.plan(more, matrix, None, {**ample(matrix), "calls": 10}).status
+        if more.opportunities == spec.opportunities:
+            wrong.append(finding("m4.reads", "要几套", "跟着套数变", spec.opportunities, "套数改成 20，规划安排的次数没有跟着变"))
+        if seen["gate"] != ("OK" if want["separate"] else "GAP"):
+            wrong.append(finding("m4.gate", "能不能分开交", "OK" if want["separate"] else "GAP", seen["gate"], "排不够时，规划没有照能不能分开交来决定派不派"))
+    due = None if not aim or aim[1] == "most" else aim[0]
+    if not (plan := cie.plan(spec, matrix, None, ample(matrix)).plan):
+        out["seen"]["m9"] = "排不出计划，履约没有读到"
+        return
+    agreed = carry.agreed({"commission": files["commission"]})
+    told = review.fulfilled(agreed, matrix, plan, review.follow(plan, matrix, (), (), ()), {"complete": False}, apart.Apart((), (), apart.Swaps({}, {}, frozenset())))
+    short = next((item["short"] for item in told.get("lacking", ()) if item["kind"] == "distinct"), None)
+    out["seen"]["m9"] = {"kinds": agreed.kinds, "short": short, "fulfilled": told["fulfilled"], "unplaced": [item["what"] for item in told.get("lacking", ()) if item["kind"] == "requirement"]}
+    if short != due:
+        wrong.append(finding("m9.short", "还差几套", due, short, f"一份成果都没有时，履约应报还差 {due} 套，实际 {short}"))
+    wrong += [finding("m9.unplaced", named(want, item), item["quote"], None, f"没有安排的“{item['quote']}”没有报成还缺") for item in files["commission"]["prepared"]["requirements"] if item.get("why") and f"委托要求“{item['quote']}”" not in out["seen"]["m9"]["unplaced"]]
+    if want.get("shortfall") and short and not any(want["shortfall"][-6:] in json.dumps(item, ensure_ascii=False) for item in told["lacking"]):
+        out["stages"]["M1"].append(finding("m9.shortfall", want["shortfall"], "有字段记着准许缺额", None, f"“{want['shortfall']}”没有字段，履约照原套数报欠 {short} 套，也没有提到这句约定"))
+
+
+def placed(want: dict, got: dict, effective: dict, fates: list, wrong: list[dict]) -> None:
+    """M2 收到之后有没有照强度落实。这里只核用没用对 M1 的字段，不核专业取舍。"""
+    fixed, landed = {item["id"] for item in effective["fixed"]}, {item["id"]: item for item in effective["prepared"]["requirements"]}
+    for row in got["requirements"]:
+        held, name = f"req-{row['id']}" in fixed, named(want, row)
+        if held and (row.get("force") in ("open", "prefer", "reference", "differ") or row.get("each") is False):
+            wrong.append(finding("placed.fixed", name, "不写成固定条件", "写成了固定条件", f"“{row['text']}”不是每份都要守的，却写成了固定条件"))
+        if not held and row.get("force") in ("must", "forbid") and row.get("each") and not row.get("distinct"):
+            wrong.append(finding("placed.loose", name, "写成固定条件", "没有写", f"“{row['text']}”每份都要守，却没有写进固定条件"))
+        for word, fate in fates:
+            if word in row["text"] and row.get("force") == "differ" and "minor" in fate and landed[row["id"]].get("minor") != fate["minor"]:
+                wrong.append(finding("placed.minor", name, fate["minor"], landed[row["id"]].get("minor"), f"“{row['text']}”的解读记错了"))
+
+
+def undeclared(got: dict, text: str | None, out: dict) -> None:
+    """没有专业声明的那条路：起草使用表的一方实际收到的要求清单里，每条写没写明、强度写没写。"""
+    wrong = out["stages"]["交接"]
+    if text is None:
+        wrong.append(finding("undeclared", "要求清单", "发给起草的一方", None, "没有专业声明的那条路没有发出要求清单"))
+        return
+    listed = text.partition("\n要求清单：")[2].split("\n")
+    lines = {row["id"]: next((line for line in listed if line.startswith(f"{row['id']}：")), "") for row in got["requirements"]}
+    out["seen"]["undeclared"] = list(lines.values())
+    wrong += [finding("undeclared.text", row["quote"], row["text"], lines[row["id"]], f"没有专业声明的那条路没有写清 {row['id']}") for row in got["requirements"] if row["text"] not in lines[row["id"]] or row["quote"] not in lines[row["id"]]]
+    bare = [row["id"] for row in got["requirements"] if row.get("force") and MARKS[row["force"]] not in lines[row["id"]].replace(row["text"], "").replace(row["quote"], "")]
+    if bare:
+        wrong.append(finding("undeclared.force", "要求清单", "每条写明强度", bare, f"没有专业声明的那条路，{len(bare)} 条要求没有把强度写给起草的一方"))
+
+
+# ---- 改坏了看不看得出来 ----
 
 
 def run_probe(src: Path, plan: list[dict]) -> list[dict]:
@@ -219,26 +454,65 @@ def run_probe(src: Path, plan: list[dict]) -> list[dict]:
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
-        return [{"name": case["name"], "path": case["path"], "kind": case["kind"], "stages": {**{name: [] for name in STAGES}, "M1": [f"跑不起来：{done.stderr.strip()[-300:]}"]}, "traced": [0, 1]} for case in plan]
+        return [{"name": case["name"], "path": case["path"], "kind": case["kind"], "stages": {name: [] for name in STAGES}, "crash": f"跑不起来：{done.stderr.strip()[-300:]}", "crashed": "输入", "traced": [0, 1], "seen": {}, "strange": []} for case in plan]
 
 
-def first(results: list[dict]) -> str | None:
-    """头一个对不上的是哪一段。各案都看，取最靠前的。"""
-    return next((stage for stage in STAGES if any(item["stages"][stage] for item in results)), None)
-
-
-def spoiled(error: dict, plan: list[dict]) -> dict:
-    """把真实源码的副本改坏一处，再照样跑一遍。"""
+def spoiled(error: dict, plan: list[dict]) -> list[dict] | None:
+    """把真实源码的副本改坏一处，照样跑指定的那几案。要改的那一句找不到就没有跑。"""
+    mine = [next(case for case in plan if case["name"] == name) for name in error["cases"]]
     with tempfile.TemporaryDirectory() as folder:
         shutil.copytree(ROOT / "src", Path(folder) / "src", ignore=shutil.ignore_patterns("__pycache__"))
         path = Path(folder) / error["file"]
         text = path.read_text(encoding="utf-8")
         if text.count(error["old"]) != 1:
-            return {**error, "found": None, "said": "要改的那一句在现在的源码里找不到，这个反例没有跑"}
+            return None
         path.write_text(text.replace(error["old"], error["new"]), encoding="utf-8")
-        results = run_probe(Path(folder) / "src", plan)
-    where = first(results)
-    return {**error, "found": where, "said": next((f"{item['name']}：{item['stages'][where][0]}" for item in results if where and item["stages"][where]), "没有看出来")}
+        return run_probe(Path(folder) / "src", mine)
+
+
+def moved(one, two, at: str = "") -> list[tuple[str, object, object]]:
+    """两份结果逐处比，哪里变了：（路径，原来，现在）。"""
+    if isinstance(one, dict) and isinstance(two, dict):
+        return [item for key in dict.fromkeys((*one, *two)) for item in moved(one.get(key), two.get(key), f"{at}.{key}" if at else key)]
+    if isinstance(one, list) and isinstance(two, list) and len(one) == len(two):
+        return [item for n, (a, b) in enumerate(zip(one, two)) for item in moved(a, b, f"{at}[{n}]")]
+    return [] if one == two else [(at, one, two)]
+
+
+def told(item: dict) -> tuple:
+    return item["field"], item["object"], json.dumps(item["got"], ensure_ascii=False, sort_keys=True)
+
+
+def seen_through(error: dict, base: dict[str, dict], results: list[dict] | None) -> dict:
+    """这一处改坏认没认出来。verdict 只有 hit 才算检出：真的改坏了，没有别的异常，在指定的那一栏和对象上看出来。located 是头一个看出来的就是它，段也对。"""
+    def said(verdict: str, why: str, **more) -> dict:
+        return {"verdict": verdict, "located": False, "found": None, "said": why, "moved": None, **more}
+    if results is None:
+        return said("没有跑", "要改的那一句在现在的源码里找不到")
+    mine = base.get(error["cases"][-1])
+    if not mine or not mine.get("intake") or mine["crash"]:
+        return said("没有跑", "正常版本在这一案上没有跑成，比不出来")
+    result, effect = results[-1], error["effect"]
+    # 跑断了就是另有异常。只有那一处错在更早的一段已经看出来、后面是因它停下的，才接着判。
+    crash, reached = next((item for item in results if item["crash"]), None), STAGES.index(error["at"])
+    if crash and (crash is not result or STAGES.index(crash["crashed"]) <= reached or not any(item["field"] == error["target"]["field"] for item in result["stages"][error["at"]])):
+        return said("其他异常", f"{crash['name']}：{crash['crash']}", found=crash.get("crashed"))
+    changed = moved(mine["seen"], result["seen"])
+    hits = [item for item in changed if item[0].startswith(effect["path"])]
+    if not changed:
+        return said("没有改坏", "交出的东西和正常版本一模一样")
+    if not hits or "was" in effect and not any(item[1:] == (effect["was"], effect["now"]) for item in hits):
+        return said("不是指定的错误", f"变的是 {changed[0][0]}：{str(changed[0][1])[:40]} → {str(changed[0][2])[:40]}，不是要的那一处")
+    old = {told(item) for stage in STAGES for item in mine["stages"][stage]}
+    fresh = [(stage, item) for stage in STAGES for item in result["stages"][stage] if told(item) not in old and item["sure"]]
+    shown = " → ".join(str(value)[:60] for value in hits[0][1:])
+    if not fresh:
+        return said("没有认出", "改坏了，没有一处看得出来", moved=f"{hits[0][0]}：{shown}")
+    aim = next((each for each in fresh if (each[1]["field"], each[1]["object"]) == (error["target"]["field"], error["target"]["object"])), None)
+    lead = fresh[0]
+    if not aim:
+        return said("说的不是它", f"{result['name']}：{lead[1]['say']}", found=lead[0], moved=f"{hits[0][0]}：{shown}")
+    return said("hit", f"{result['name']}：{aim[1]['say']}", found=aim[0], moved=f"{hits[0][0]}：{shown}", located=lead == aim and aim[0] == error["at"], field=aim[1]["field"], object=aim[1]["object"], lead=[lead[0], lead[1]["field"], lead[1]["object"]])
 
 
 def units() -> dict[str, list[str]]:
@@ -251,231 +525,314 @@ def units() -> dict[str, list[str]]:
         return {}
 
 
-def entry() -> list[str]:
-    """照用户的用法从命令行跑一遍：写出、重读、再跑不重问。"""
-    wrong = []
+def entry() -> dict:
+    """照用户的用法从命令行跑一遍：写出、重读、再跑不重问，再看只给委托不给资料时收不收。wrong 是不对的，seen 是照实看到的缺陷。"""
+    wrong, seen = [], []
     with tempfile.TemporaryDirectory() as folder:
         def call(*words: str):
             done = subprocess.run([sys.executable, "-B", "-m", "studio", "--home", f"{folder}/home", "--replies", str(CASES / "replies.json"), *words], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, timeout=120)
-            return done.returncode, json.loads(done.stdout)
+            return done.returncode, json.loads(done.stdout) if done.stdout.strip() else {}
         words = ["prepare", "--run", "m1", "--commission", str(CASES / "raw.json"), "--material", str(HAND / "material.md"), "--inventory", str(HAND / "inventory.json"), "--declared", str(HAND / "declarations.json"),
                  "--grant", str(HAND / "grant.json"), "--expert", "搭配专家", "--out", f"{folder}/out", "--intake"]
+        known = [("things", "木桌")]
         code, _ = call(*words)
-        if code or (found := check(read(CASES / "raw.expected.json"), read(Path(folder) / "out" / "intake.json"))):
-            return [f"命令行跑不出对的结果（退出码 {code}）", *(found if not code else [])]
+        if code or (found := [item["say"] for item in check(read(CASES / "raw.expected.json"), read(Path(folder) / "out" / "intake.json")) if (item["field"], item["object"]) not in known]):
+            return {"wrong": [f"命令行跑不出对的结果（退出码 {code}）", *(found if not code else [])], "seen": seen}
         written = (Path(folder) / "out" / "intake.json").read_bytes()
         if call("query", "--run", "m1", "--record", "intake/intake")[1].get("content") != json.loads(written):
             wrong.append("从运行记录重读出来的不是同一份")
         call(*words)
         if (Path(folder) / "out" / "intake.json").read_bytes() != written or len(call("query", "--run", "m1")[1]["positions"]) != 2:
             wrong.append("再执行一次，结果变了或又问了一遍")
-    return wrong
+        at = words.index("--material")
+        if call(*[word.replace("m1", "m2") if word == "m1" else word for n, word in enumerate(words) if n not in (at, at + 1)])[0]:
+            seen.append(finding("material", "专业资料", "先接委托，后绑资料", None, "只给委托、不给专业资料，命令不收"))
+    return {"wrong": wrong, "seen": seen}
 
 
-def plans(evidence: Path | None) -> tuple[list[dict], list[dict], list[str]]:
-    """公开的案例、私有的真实案例，和登记了却缺原件的。"""
-    spec = read(CASES / "acceptance.json")
+# ---- 汇总 ----
+
+
+def public_plan(spec: dict) -> list[dict]:
     hand = {"material": str(HAND / "material.md"), "inventory": str(HAND / "inventory.json"), "declared": str(HAND / "declarations.json"), "grant": str(HAND / "grant.json")}
-    public = [{**hand, **case, "kind": "结构化输入" if case["path"] == "B" else "预设原返", "commission": str(CASES / f"{case.get('of', case['name'])}.json"), "expected": str(CASES / f"{case['name']}.expected.json")} for case in spec["cases"]]
-    if not evidence or not (evidence / "cases.json").exists():
-        return public, [], [] if not evidence else [f"{evidence} 里没有 cases.json"]
-    private, lost = [], []
-    for case in read(evidence / "cases.json")["cases"]:
-        case = {**case, **{name: str(evidence / case[name]) for name in ("commission", "expected", "material", "inventory", "declared", "grant") if case.get(name)}, "kind": "真实原返回放" if case.get("real") else "结构化输入"}
-        if case.get("real"):
-            case["real"] = {**case["real"], "home": str(evidence / case["real"]["home"])}
-        gone = [name for name in ("commission", "expected", "material", "inventory", "declared", "grant") if case.get(name) and not Path(case[name]).is_file()]
-        gone += ["真实运行的账本"] if case.get("real") and not (Path(case["real"]["home"]) / "harness.sqlite3").is_file() else []
-        (lost if gone else private).append(f"{case['name']} 缺 {'、'.join(gone)}" if gone else case)
-    return public, private, lost
+    duty = {name: item for item in spec["duties"] for name in item["cases"]}
+    return [{**hand, **case, "kind": duty[case["name"]]["by"], "plain": duty[case["name"]]["plain"], "commission": str(CASES / f"{case.get('of', case['name'])}.json"), "expected": str(CASES / f"{case['name']}.expected.json")} for case in spec["cases"]]
 
 
-def rate(top: int, all_: int, unit: str) -> dict:
-    return {"top": top, "all": all_, "unit": unit, "state": "lack" if not all_ else "pass" if top == all_ else "fail"}
+def rate(top: int, all_: int, unit: str, short: str = "fail") -> dict:
+    return {"top": top, "all": all_, "unit": unit, "state": "lack" if not all_ else "pass" if top == all_ else short}
+
+
+def spots_of(item: dict) -> list[dict]:
+    """一条登记的缺陷在哪几案、哪个对象上看得到。别处的对象不同就另写。"""
+    return [item["finding"], *({"object": item["finding"]["object"], **(each if isinstance(each, dict) else {"case": each})} for each in item.get("also", ()))]
 
 
 def judge(spec: dict, facts: dict) -> dict:
-    """只凭事实下结论，不碰文件。缺关键证据的一律证据不足，不能写成通过。"""
-    results, errors, tests, public = facts["cases"], facts["errors"], facts["tests"], facts["public"]
-    live, stale = [item for item in results if not item.get("stale")], [item["name"] for item in results if item.get("stale")]
-    real = [item for item in live if item["kind"] == "真实原返回放" and item.get("intake")]
-    asked = {case["name"] for case in spec["cases"]}
-    ran = {item["name"] for item in live if item.get("intake")}
-    # 正确的版本自己就不对时，改坏了也“看得出来”，那不算检出。
-    clean = {item["name"] for item in live if item.get("intake") and not any(item["stages"].values())} >= asked
-    caught = {item["id"]: clean and bool(item["found"]) for item in errors}
+    """只凭事实下结论，不碰文件。该有的照验收定义数，缺的一律证据不足，不能写成通过，也不能算成程序出错。"""
+    public, lost, tests = facts["public"], facts["lost"], facts["tests"]
+    due = [name for duty in spec["duties"] if not (public and duty["id"].startswith("P")) for name in duty["cases"]]
+    results = {item["name"]: item for item in facts["cases"]}
+    live = [item for item in results.values() if not item.get("stale")]
+    outdated = [item["name"] for item in results.values() if item.get("stale")]
+    ran, broken = [item for item in live if item.get("intake") and not item["crash"]], [item for item in live if item["crash"]]
+    gone = [name for name in due if name not in results or name in outdated]
+    absent = "lack" if gone or lost else "pass"
+    # 已登记的缺陷照认，别的不符都算没有交代。
+    booked = {(each["case"], item["finding"]["field"], each["object"]): item["id"] for item in spec["known"] if item.get("finding") for each in spots_of(item)}
+    found = [(item["name"], stage, each) for item in ran for stage in STAGES for each in item["stages"][stage]] + [("entry", "M1", each) for each in facts["entry"]["seen"]]
+    loose = [(name, stage, each) for name, stage, each in found if each["sure"] and (name, each["field"], each["object"]) not in booked]
+    vague = [(name, stage, each) for name, stage, each in found if not each["sure"]]
+    clean = {item["name"] for item in ran} - {name for name, *_ in (*loose, *vague)}
+    hits = {item["id"]: item["verdict"] == "hit" and set(item["cases"]) <= clean for item in facts["errors"]}
+    spots = {item["id"]: hits[item["id"]] and item["located"] for item in facts["errors"]}
+    # 反例没有跑，它要的案例没有跑成，或者正常版本在那一案上还有说不准的，是缺证，不是没有认出。
+    seen, there = {item["id"]: item["verdict"] for item in facts["errors"]}, {item["name"] for item in ran} - {name for name, *_ in vague}
+    unrun = [item["id"] for item in spec["errors"] if seen.get(item["id"], "没有跑") == "没有跑" or not set(item["cases"]) <= there]
+    traps = [(item["id"], item["expect"], item["verdict"]) for item in facts["traps"]]
+    words, rare = [item for item in facts["wordings"] if not item["rare"]], [item for item in facts["wordings"] if item["rare"]]
 
-    def proven(item: dict) -> bool:
-        return bool(item["tests"] or item["errors"]) and all(tests.get(name, ["none"])[0] == "pass" for name in item["tests"]) and all(caught.get(name) for name in item["errors"])
+    def proven(item: dict) -> str:
+        ways = [tests.get(name, ["none"])[0] for name in item["tests"]]
+        if not (ways or item["errors"]) or "none" in ways or any(name in unrun for name in item["errors"]):
+            return "lack"
+        return "pass" if all(way == "pass" for way in ways) and all(hits.get(name) for name in item["errors"]) else "fail"
     covered = {item["id"]: proven(item) for item in spec["requirements"]}
-    wanted = len(asked) + len([item for item in results if item["name"] not in asked]) + len(facts["lost"])
-    controls = [item for item in live if item["kind"] != "真实原返回放"]
-    alarms = [f"{item['name']}：{line}" for item in controls for stage in STAGES for line in item["stages"][stage]]
+    caught, wrongs = sum(hits.values()), [item for item in words if item["bad"]]
+    said, spotted = sum(item["right"] for item in wrongs), sum(spots.values())
+    short = lambda count: "lack" if unrun and count + len(unrun) + said == aims else "fail"
+    alarms = sorted({name for name, *_ in loose}) + [item["text"] for item in words if not item["bad"] and not item["right"]]
+    aims = len(spec["errors"]) + len(wrongs)
     metrics = {
-        "1 必要输入、输出和来源可追溯": rate(sum(item["traced"][0] for item in live), sum(item["traced"][1] for item in live), "处依据"),
-        "2 必要要求有效验证覆盖": rate(sum(covered.values()), len(spec["requirements"]), "条要求"),
-        # 跑了却没有交出结果是程序不对。缺原件、原返失效或没有给，是证据不够，两样不混。
-        "3 有效案例独立执行完成": {**rate(len(ran), wanted, "案"), **({"state": "lack"} if len(ran) < wanted and all(item.get("intake") for item in live) else {})},
-        "4 已知关键错误检出": rate(sum(caught.get(item["id"], False) for item in spec["errors"]), len(spec["errors"]), "个反例"),
-        "5 正确对照误报": {**rate(len(controls) - len({line.partition("：")[0] for line in alarms}), len(controls), "个正确对照没有误报"), "wrong": len(alarms)},
-        "6 缺证据却报通过": {"top": facts["fooled"][0], "all": facts["fooled"][1], "unit": "次，分母是故意拿掉证据的次数", "state": "lack" if not facts["fooled"][1] else "fail" if facts["fooled"][0] else "pass"},
-        "7 同版回放一致": rate(sum(bool(item.get("same")) for item in live), len(live), "案"),
-        "8 关键反例首次偏差定位": rate(sum(clean and item["found"] == item["at"] for item in errors), len(spec["errors"]), "个反例"),
-        "9 独立验证时执行了下游业务": {"top": sum(item.get("downstream", 0) for item in live), "all": sum(item.get("asked", 0) for item in live), "unit": "次，分母是全部请求", "state": "fail" if any(item.get("downstream") for item in live) else "pass" if live else "lack"}}
+        "1 必要输入、输出和来源可追溯": rate(sum(item["traced"][0] for item in ran), sum(item["traced"][1] for item in ran), f"处依据，另有 {len(gone)} 案缺原件没有计入" if gone else "处依据"),
+        "2 必要要求有效验证覆盖": rate(sum(state == "pass" for state in covered.values()), len(covered), "条要求", worst(*(state for state in covered.values() if state != "pass"))),
+        "3 有效案例独立执行完成": rate(len(ran), len(due), "案", "fail" if broken else "lack"),
+        "4 已知关键错误检出": rate(caught + said, aims, "个反例，改坏源码的和改写说明的都算", short(caught)),
+        "5 正确对照误报": {**rate(len(ran) + sum(not item["bad"] for item in words) - len(alarms), len(ran) + sum(not item["bad"] for item in words), "个正确对照没有误报，合法的同义说法也算"), "wrong": len(alarms)},
+        "6 缺证据却报通过": {"top": facts["fooled"][0], "all": facts["fooled"][1], "unit": "次，分母是逐件拿掉或换掉证据的次数", "state": "lack" if not facts["fooled"][1] else "fail" if facts["fooled"][0] else "pass"},
+        "7 同版回放一致": rate(sum(bool(item.get("same")) for item in ran), len(ran), "案"),
+        "8 关键反例首次偏差定位": rate(spotted + said, aims, "个反例，段、栏和对象都对", short(spotted)),
+        "9 独立验证时执行了下游业务": {"top": sum(len(item["strange"]) for item in live), "all": sum(item.get("asked") or 0 for item in live), "unit": "次，分母是委托接收的提问次数", "state": "fail" if any(item["strange"] for item in live) else "pass" if live else "lack"}}
+    if absent == "lack":
+        for name in ("1", "7"):
+            key = next(key for key in metrics if key.startswith(name))
+            metrics[key]["state"] = worst(metrics[key]["state"], "lack")
 
     def of(*names: str) -> str:
-        states = [metrics[next(key for key in metrics if key.startswith(name))]["state"] for name in names]
-        return "fail" if "fail" in states else "lack" if "lack" in states else "pass"
-
-    def worst(*states: str) -> str:
-        return "fail" if "fail" in states else "lack" if "lack" in states else "pass"
-    raws = "pass" if real else "lack"
+        return worst(*(metrics[next(key for key in metrics if key.startswith(name))]["state"] for name in names))
+    say = [f"{item['case']} 的{item['part']}：{item['why']}" for item in lost]
+    gaps = "" if not (lost or outdated) else "。缺：" + "；".join([*say, *(f"{name} 的真实原返对不上现在的提问" for name in outdated)])
+    private, papers = "lack" if public else absent, "lack" if any(not item["pending"] for item in lost) else "pass"
+    odd = [f"{name}：{each['say']}" for name, _, each in vague]
+    traps_ok = traps and all(one == two for _, one, two in traps)
     needs = {
-        "P1 独立运行": (worst("fail" if facts["entry"] else "pass", of("3", "7", "9")), "从命令行跑出、重读、再跑不重问，逐案也都跑完" if not facts["entry"] else "；".join(facts["entry"])),
-        "P2 原始输入、事实、权限和版本": (worst("pass" if {item["path"] for item in live} >= {"A", "B", "C", "D"} else "lack", "lack" if public or facts["lost"] else raws), "四条输入路径" + ("，只有公开的编造案例" if public else f"，真实案例 {len([item for item in live if item['name'] not in asked])} 份")),
-        "P3 独立的验收依据": (worst("fail" if facts["dependent"] else "pass", "fail" if facts["unquoted"] else "pass"), "预期照原文手写，核对脚本不引用被测程序" if not (facts["dependent"] or facts["unquoted"]) else "；".join([*facts["dependent"], *facts["unquoted"]])),
-        "P4 字段契约和语义可追溯": (of("1"), "intake/1，见 src/studio/accept.py"),
-        "P5 处理、上下文、原返和采纳可见": (worst("pass" if any(item.get("asked") for item in live) else "lack", "lack" if public or stale else raws), "每次提问的实发、原返和采纳都查得到" + (f"；{'、'.join(stale)} 的真实原返已失效" if stale else "")),
-        "P6 正常、边界、异常、反例和回归": (worst(of("2", "4", "5", "8"), "lack" if not tests else "fail" if any(state[0] in ("fail", "error") for state in tests.values()) else "pass"), f"{len(tests)} 条用例，{len(spec['errors'])} 个改坏源码的反例"),
-        "P7 CI 和 M1 到 M2 的交接": ("fail" if not facts["wired"] or any(line for item in controls for line in item["stages"]["交接"]) else "pass", "统一检查会跑这条命令" if facts["wired"] else "统一检查还没有接上"),
-        "P8 工作台": (facts["board"][0], facts["board"][1])}
+        "P1 独立运行": (worst("fail" if facts["entry"]["wrong"] else "pass", of("3", "7", "9")), "；".join(facts["entry"]["wrong"]) or f"从命令行跑出、重读、再跑不重问，应跑 {len(due)} 案，跑成 {len(ran)} 案" + (f"，跑断的：{'；'.join(item['crash'] for item in broken)}" if broken else "")),
+        "P2 原始输入、事实、权限和版本": (private, "只有公开的编造案例" if public else f"私有原件逐件对过封存时的摘要{gaps or '，齐'}"),
+        "P3 独立的验收依据": ("fail" if facts["dependent"] else papers, "；".join(facts["dependent"]) or "预期照原文手写，核对脚本不引用被测程序，预填的话没有当成商品事实"),
+        "P4 字段契约和语义可追溯": (worst(of("1"), "lack" if odd else "pass", "fail" if any(not item["right"] for item in (*words, *rare)) else "pass"), f"intake/1，见 src/studio/accept.py。改写同一条要求的 {len(words)} 种常见说法、{len(rare)} 种少见说法，判错 {sum(not item['right'] for item in (*words, *rare))} 种。少见的允许报说不准，有 {sum(not item['sure'] and item['said'] != '没有不符' for item in rare)} 种是这样" + (f"。程序说不准的：{'；'.join(odd[:3])}" if odd else "")),
+        "P5 处理、上下文、原返和采纳可见": (worst(private, "pass" if any(item.get("asked") for item in ran) else "lack", "fail" if any(each["field"].startswith("context") for _, _, each in loose) else "pass"), "每次提问的实发、原返和采纳都查得到" + ("，只有公开案例" if public else gaps)),
+        "P6 正常、边界、异常、反例和回归": (worst(of("2", "4", "5", "8"), "pass" if traps_ok else "fail" if traps else "lack", "lack" if not tests else "fail" if any(state[0] in ("fail", "error") for state in tests.values()) else "pass"), f"{len(tests)} 条用例，{len(spec['errors'])} 个改坏源码的反例，{len(traps)} 个不该算检出的陷阱{'都没有算' if traps_ok else '有算错的'}"),
+        "P7 CI 和 M1 到 M2 的交接": (worst("pass" if facts["wired"] else "fail", "fail" if any(stage == "交接" for _, stage, _ in loose) else "pass", "pass" if ran else "lack"), ("统一检查会跑公开组" if facts["wired"] else "统一检查还没有接上") + "。有声明、无声明两条路和规划、履约的读取都实际读过"),
+        "P8 工作台": facts["board"]}
     scope = {name: state for name, (state, _) in needs.items() if not (public and name[:2] in ("P2", "P5", "P8"))}
-    shown = [{**item, "open": open_(item, live)} for item in spec["known"]]
-    bad = {stage: [f"{item['name']}（{item['kind']}）：{line}" for item in live for line in item["stages"][stage]] for stage in STAGES}
-    lines = {}
-    for number, name in LINES.items():
-        mine = [item for item in spec["requirements"] if number in item["lines"]]
-        lines[f"{number} {name}"] = {"top": sum(covered[item["id"]] for item in mine), "all": len(mine), "requirements": [item["id"] for item in mine]}
+    shown = []
+    for item in spec["known"]:
+        aim = item.get("finding")
+        where = sorted({name for name, _, each in found if booked.get((name, each["field"], each["object"])) == item["id"]}) if aim else []
+        could = not aim or aim["case"] == "entry" or aim["case"] in {each["name"] for each in ran}
+        shown.append({"id": item["id"], "where": item["where"], "text": item["text"], "next": item["next"], "open": bool(where) or not aim or not could, "cases": where,
+                      "status": f"本次复现：{'、'.join('命令行' if name == 'entry' else name for name in where)}" if where else f"原有登记，本次没有复验：{item['why']}" if not aim else "这次没有再出现" if could else "本次没有跑到"})
+    lines = {f"{number} {name}": {"top": sum(covered[item["id"]] == "pass" for item in mine), "all": len(mine), "requirements": [item["id"] for item in mine], "limit": spec["limits"][number]} for number, name in LINES.items() if (mine := [item for item in spec["requirements"] if number in item["lines"]])}
 
-    def told(stage: str, *also: str) -> tuple[str, list[str]]:
-        known = [f"{item['id']} {item['text']}" for item in shown if item["where"] == stage and item["open"]]
-        lines_ = [line for name in (*also, stage) for line in bad[name]]
-        return ("fail" if known or lines_ else "pass" if real else "lack"), [*lines_, *known]
+    def side(where: str, *stages: str) -> dict:
+        why = [f"{item['id']} {item['text']}（{item['status']}）" for item in shown if item["where"] == where and item["open"]] + [f"没有登记过的不符，{name}：{each['say']}" for name, stage, each in loose if stage in stages]
+        return {"state": "fail" if why else "lack" if public or absent == "lack" else "pass", "why": why + ([f"待证，{line}" for line in say] if where == "M1" else [])}
     return {
-        "metrics": metrics, "needs": {name: {"state": state, "why": why} for name, (state, why) in needs.items()}, "covered": covered, "known": shown, "lines": lines, "stale": stale,
-        "A": worst(*scope.values(), *(item["state"] for item in metrics.values()), "lack" if facts["lost"] or stale else "pass"),
-        "B": dict(zip(("state", "why"), told("M1", "输入"))), "C": dict(zip(("state", "why"), told("交接"))), "beyond": bad["M2"]}
+        "metrics": metrics, "needs": {name: {"state": state, "why": why} for name, (state, why) in needs.items()}, "covered": covered, "known": shown, "lines": lines, "stale": outdated, "due": due,
+        "A": worst(*scope.values(), *(item["state"] for item in metrics.values()), absent), "B": side("M1", "输入", "M1"), "C": side("交接", "交接"), "beyond": [f"{name}：{each['say']}" for name, stage, each in loose if stage == "M2"]}
 
 
-def open_(item: dict, results) -> bool:
-    """这条已知缺陷现在还在不在，跑出来看。没有现成例子可跑的，照登记算还在。"""
-    if "needs" not in item:
-        return True
-    case = next((each for each in results if each["name"] == item["case"]), None)
-    if "absent" in item["needs"]:
-        return not case or any(item["needs"]["absent"] in text for _, text in case.get("points", []))
-    return not case or not any(kind == item["needs"]["point"] and item["needs"].get("says", "") in text for kind, text in case.get("points", []))
-
-
-def fooled(spec: dict, facts: dict) -> list[int]:
-    """把关键证据逐样拿掉或弄旧，看还会不会判通过。返回（被骗的次数，试了几次）。"""
-    tries = [{**facts, "cases": facts["cases"][1:]}, {**facts, "tests": {}}, {**facts, "errors": []}, {**facts, "errors": facts["errors"][1:]}, {**facts, "lost": ["某案 缺原件"]},
-             {**facts, "cases": [{**item, "intake": None} if n == 0 else item for n, item in enumerate(facts["cases"])]}, {**facts, "cases": [{**item, "same": False} if n == 0 else item for n, item in enumerate(facts["cases"])]},
-             {**facts, "cases": [{**item, "traced": [0, 1]} if n == 0 else item for n, item in enumerate(facts["cases"])]}, {**facts, "cases": []},
-             {**facts, "cases": [{**item, "stages": {**item["stages"], "M1": ["故意写错"]}} if n == 0 else item for n, item in enumerate(facts["cases"])]}]
+def fooled(spec: dict, facts: dict, evidence: Path | None) -> list[int]:
+    """假定其余都齐，把必要的证据逐件拿掉或换掉，真的再清点一遍，看还会不会判通过，或者误判成程序出错。返回（被骗的次数，试了几次）。"""
+    waiting = {item["case"] for item in facts["lost"] if item["pending"]}
+    whole = {**spec, "duties": [{**duty, "cases": [name for name in duty["cases"] if name not in waiting]} for duty in spec["duties"]]}
+    sound = {**facts, "lost": [item for item in facts["lost"] if item["case"] not in waiting], "fooled": [0, 1], "board": ("pass", "")}
+    if judge(whole, sound)["A"] != "pass":
+        return [0, 0]  # 本来就不通过，拿掉什么都看不出差别，这一项说明不了问题。
+    cases = facts["cases"]
+    trials = [{**sound, "cases": cases[:n] + cases[n + 1:]} for n in range(len(cases))] + [{**sound, "tests": {}}, {**sound, "errors": facts["errors"][1:]}, {**sound, "errors": []}, {**sound, "traps": []}, {**sound, "cases": []},
+        {**sound, "errors": [{**facts["errors"][0], "verdict": "没有跑"}, *facts["errors"][1:]]}]
     if not facts["public"]:
-        tries += [{**facts, "cases": [item for item in facts["cases"] if item["kind"] != "真实原返回放"]}, {**facts, "cases": [{**item, "stale": "旧"} if item["kind"] == "真实原返回放" else item for item in facts["cases"]]},
-                  {**facts, "board": ("lack", "没有")}, {**facts, "board": ("fail", "对不上")}]
-    return [sum(judge(spec, {**item, "fooled": [0, 1]})["A"] == "pass" for item in tries), len(tries)]
+        trials += [{**sound, "board": ("lack", "没有")}, *({**sound, "cases": [{**item, "stale": "旧"} if n == at else item for n, item in enumerate(cases)]} for at, each in enumerate(cases) if each["kind"] == "真实原返回放")]
+        index, names = read(evidence / "cases.json"), [name for duty in whole["duties"] if duty["id"].startswith("P") for name in duty["cases"]]
+        at = lambda path: Path(os.path.normpath(path))
+        swaps = [{at(evidence / SEAL): None}, {at(evidence / "cases.json"): None}, {at(evidence / "cases.json"): json.dumps({**index, "cases": []}).encode()}]
+        for case in (case for case in index["cases"] if case["name"] in names):
+            swaps.append({at(evidence / "cases.json"): json.dumps({**index, "cases": [each for each in index["cases"] if each != case]}).encode()})
+            spots = [at(path) for path in parts(evidence, case).values()]
+            if case.get("real"):
+                home = evidence / case["real"]["home"]
+                spots += [at(home / "harness.sqlite3"), *(at(home / "originals" / ref) for row in rows(home, case["real"]["run"]) for ref in row[1:3])]
+            swaps += [{path: value} for path in dict.fromkeys(spots) for value in ((None,) if path.suffix == ".sqlite3" else (None, path.read_bytes() + b"\n"))]
+        for swap in swaps:
+            left = stock(evidence, whole, swap)
+            ready = {case["name"] for case in left["cases"]} | {case["name"] for case in spec["cases"]}
+            trials.append({**sound, "lost": left["lost"], "cases": [item for item in cases if item["name"] in ready]})
+    return [sum(judge(whole, trial)["A"] != "lack" for trial in trials), len(trials)]
 
 
 def core(result: dict) -> str:
-    """结果的指纹：同样的代码、案例和结论得同一个。时间、耗时和工作台那一项不算，所以重跑或重出页面不会变。"""
-    kept_ = {"basis": result["basis"], "inputs": result["inputs"], "metrics": result["metrics"], "needs": {name: value for name, value in result["needs"].items() if not name.startswith("P8")},
-             "known": result["known"], "B": result["B"], "C": result["C"], "lines": result["lines"], "cases": [[item["name"], item.get("digest"), item["stages"]] for item in result["cases"]]}
+    """结果的指纹：同样的代码、原件和结论得同一个。时间、耗时和工作台那一项不算，所以重跑或重出页面不会变。"""
+    kept_ = {name: result[name] for name in ("files", "metrics", "known", "B", "C", "lines", "lost", "wordings")} | {
+        "needs": {name: value for name, value in result["needs"].items() if not name.startswith("P8")}, "cases": [[item["name"], item.get("digest"), item["stages"], item["crash"]] for item in result["cases"]], "errors": [[item["id"], item["verdict"], item["located"]] for item in (*result["errors"], *result["traps"])]}
     return sha(json.dumps(kept_, ensure_ascii=False, sort_keys=True).encode())[:12]
 
 
-def boarded(evidence: Path | None, mark: str | None) -> tuple[str, str]:
-    """本机工作台上写的，是不是就是这一次的结果。"""
+SAME = ("mark", "metrics", "known", "B", "C", "lines", "lost", "spent")
+
+
+def boarded(evidence: Path | None, result: dict) -> tuple[str, str]:
+    """本机工作台上写的，是不是就是这一次的结果。逐栏比，不只比编号。"""
     page = evidence and evidence.parent / "board" / "page" / "index.html"
     if not page or not page.is_file():
         return "lack", "没有找到本机工作台的页面"
-    found = re.search(r'"m1": \{"mark": "(\w+)"', page.read_text(encoding="utf-8"))
-    if not found:
+    text = page.read_text(encoding="utf-8")
+    if (at := text.find('"m1": {"mark": "')) < 0:
         return "lack", "工作台还没有收进 M1 验收的结果"
-    return ("pass", f"{page}#unit-M1 与这次的结果一致") if found[1] == mark else ("lack", f"工作台上是另一次的结果（{found[1]}），要先收进这一次的再重出页面")
+    shown = json.JSONDecoder().raw_decode(text.replace("<\\/", "</"), text.replace("<\\/", "</").find('"m1": {"mark": "') + 6)[0]
+    if shown["mark"] != result["mark"]:
+        return "lack", f"工作台上是另一次的结果（{shown['mark']}），要先收进这一次的再重出页面"
+    plain = json.loads(json.dumps({name: result[name] for name in SAME}, ensure_ascii=False))
+    if odd := [name for name in SAME if shown.get(name) != plain[name]]:
+        return "fail", f"工作台上的 {'、'.join(odd)} 和这次的结果不一样"
+    if not shown["fresh"]:
+        return "fail", "依据没有变，工作台却写成失效"
+    return "pass", f"{page}#unit-M1 与这次的结果逐栏一致"
+
+
+def wordings(read_: dict[str, dict]) -> list[dict]:
+    """改写同一条要求的说明，看核对脚本判不判得对。常见的说法要判得准。少见的允许说不准，但意思变了的不能当成对，没变的不能当成错。"""
+    done = []
+    for group in read(CASES / "wordings.json")["groups"]:
+        want, got = read(CASES / f"{group['case']}.expected.json"), read_.get(group["case"])
+        base = {told(item) for item in check(want, got)} if got else set()
+        for bad, rare, text in ((kind.endswith("bad"), kind.startswith("rare"), text) for kind in ("good", "bad", "rare_good", "rare_bad") for text in group.get(kind, ())):
+            if not got:
+                done.append({"text": text, "name": group["name"], "bad": bad, "rare": rare, "right": False, "sure": False, "said": "这一案没有跑成"})
+                continue
+            made = json.loads(json.dumps(got, ensure_ascii=False))
+            next(item for item in made["requirements"] if item["text"] == group["text"])["text"] = text
+            fresh = [item for item in check(want, made) if told(item) not in base]
+            hit = next((item for item in fresh if item["sure"]), None)
+            right = (bool(fresh) if rare else bool(hit)) and (hit or fresh[0])["object"] == group["name"] if bad else not hit if rare else not fresh
+            done.append({"text": text, "name": group["name"], "bad": bad, "rare": rare, "right": right, "sure": bool(hit), "said": (hit or (fresh or [{"say": "没有不符"}])[0])["say"]})
+    return done
 
 
 def accept(evidence: Path | None, public: bool) -> dict:
-    spec, (open_plan, private, lost) = read(CASES / "acceptance.json"), plans(None if public else evidence)
-    if not public and not evidence:
-        lost = ["没有给私有证据目录，真实委托、商品原件和真实原返都没有看"]
+    spec = read(CASES / "acceptance.json")
+    plan, held = public_plan(spec), stock(None if public else evidence, spec)
+    lost = [] if public else held["lost"]
     with ThreadPoolExecutor(max_workers=min(8, (os.cpu_count() or 4))) as pool:
-        whole, tests, called = pool.submit(run_probe, ROOT / "src", [*open_plan, *private]), pool.submit(units), pool.submit(entry)
-        errors = list(pool.map(lambda item: spoiled(item, open_plan), spec["errors"]))
-        cases, tests, called = whole.result(), tests.result(), called.result()
-    source = (CASES / "check.py").read_text(encoding="utf-8")
-    names = {alias.name.split(".")[0] for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names} | {(node.module or "").split(".")[0] for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)}
-    unquoted = []
-    for case in (*open_plan, *private):
+        whole, tests, called = [pool.submit(run_probe, ROOT / "src", part) for part in (plan, held["cases"]) if part], pool.submit(units), pool.submit(entry)
+        by = {item["id"]: item for item in spec["errors"]}
+        bad = [*spec["errors"], *({**by[item["of"]], **item} for item in spec["traps"])]
+        broken = list(pool.map(lambda item: spoiled(item, plan), bad))
+        cases, tests, called = [item for part in whole for item in part.result()], tests.result(), called.result()
+    base = {item["name"]: item for item in cases}
+    judged = [{**{name: item.get(name) for name in ("id", "kind", "text", "at", "cases", "target", "expect")}, **seen_through(item, base, results)} for item, results in zip(bad, broken)]
+    source = ast.parse((CASES / "check.py").read_text(encoding="utf-8"))
+    names = {alias.name.split(".")[0] for node in ast.walk(source) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names} | {(node.module or "").split(".")[0] for node in ast.walk(source) if isinstance(node, ast.ImportFrom)}
+    dependent = [f"核对脚本引用了被测的 {name}" for name in sorted(names & {"contracts", "cie", "harness", "studio"})]
+    for case in (*plan, *held["cases"]):
         want, commission = read(Path(case["expected"])), read(Path(case["commission"]))
-        unquoted += [f"{case['name']} 的预期引了原文没有的“{item['in']}”" for item in want["requirements"] if item["in"] not in commission["text"]]
+        dependent += [f"{case['name']} 的预期引了原文没有的“{item['in']}”" for item in want["requirements"] if item["in"] not in commission["text"]]
+        rules = prefilled(commission)
+        dependent += [f"{case['name']} 的预期把预填的“{text}”当成了商品事实" for texts in want["facts"].values() for text in texts if text in rules]
     facts = {
-        "public": public, "cases": cases, "errors": errors, "tests": tests, "entry": called, "lost": lost, "dependent": [f"核对脚本引用了被测的 {name}" for name in sorted(names & {"contracts", "cie", "harness", "studio"})],
-        "unquoted": unquoted, "wired": "m1.accept(" in (ROOT / "tools" / "check.py").read_text(encoding="utf-8"), "board": ("lack", "")}
-    # 验证者自己也要验：假定其余都好，逐样拿掉证据，看它会不会照样说通过。
-    facts["fooled"] = fooled(spec, {**facts, "board": ("pass", "")})
+        "public": public, "cases": cases, "errors": judged[:len(spec["errors"])], "traps": judged[len(spec["errors"]):], "tests": tests, "entry": called, "lost": lost, "dependent": dependent, "wordings": wordings({item["name"]: item.get("intake") for item in cases}),
+        "wired": "m1.accept(None, True)" in (ROOT / "tools" / "check.py").read_text(encoding="utf-8"), "board": ("lack", "")}
+    # 验证者自己也要验：假定其余都好，逐件拿掉证据，看它会不会照样说通过。
+    facts["fooled"] = fooled(spec, facts, evidence)
 
     def git(*words: str) -> str:
         return subprocess.run(["git", *words], cwd=ROOT, capture_output=True, text=True).stdout.strip()
-    files = basis()
+    files = basis() | ({} if public else held["files"])
+    short = lambda path: sha(Path(path).read_bytes())[:12]
     result = {
-        "schema": "m1/1", "at": time.time(), "public": public, "commit": git("rev-parse", "HEAD"), "changed": git("status", "--porcelain", "--untracked-files=no").splitlines(), "basis": sha(json.dumps(files, sort_keys=True).encode())[:12], "files": files,
-        "inputs": {case["name"]: {"kind": case["kind"], "path": case["path"], "commission": sha(Path(case["commission"]).read_bytes())[:12], "expected": sha(Path(case["expected"]).read_bytes())[:12],
-                                  "material": f"{case.get('material_name', '编造的样例手册')} {sha(Path(case['material']).read_bytes())[:12]}", "declared": case.get("declared") and sha(Path(case["declared"]).read_bytes())[:12]} for case in (*open_plan, *private)},
-        "cases": cases, "errors": [{name: item[name] for name in ("id", "kind", "text", "at", "found", "said")} for item in errors], "tests": tests, "lost": lost, **judge(spec, facts), "about": spec["about"], "contract": spec["contract"], "work": spec["work"],
-        "requirements": [{name: item[name] for name in ("id", "text", "lines", "tests", "errors")} for item in spec["requirements"]]}
+        "schema": "m1/2", "at": time.time(), "public": public, "commit": git("rev-parse", "HEAD"), "changed": git("status", "--porcelain", "--untracked-files=no").splitlines(), "python": sys.version.split()[0], "files": files, "evidence": None if public else str(evidence),
+        "basis": sha(json.dumps(files, sort_keys=True).encode())[:12], "inputs": {case["name"]: {
+            "kind": case["kind"], "path": case["path"], "plain": case["plain"], "commission": short(case["commission"]), "expected": short(case["expected"]), "material": f"{case.get('material_name', '编造的样例手册')} {case.get('material_version', '')} {short(case['material'])}", "declared": short(case["declared"])} for case in (*plan, *held["cases"])},
+        "cases": cases, "tests": tests, "lost": lost, "spent": held["spent"] if not public else {}, "wordings": facts["wordings"], "duties": spec["duties"], "about": spec["about"], "contract": spec["contract"], "work": spec["work"], "errors": facts["errors"], "traps": facts["traps"],
+        "requirements": [{name: item[name] for name in ("id", "text", "lines", "tests", "errors")} for item in spec["requirements"]], **judge(spec, facts)}
     result["mark"] = core(result)
-    return {**result, **judge(spec, {**facts, "board": boarded(evidence, result["mark"])})}
+    result |= judge(spec, {**facts, "board": boarded(evidence, result)} if not public else facts)
+    for item in result["cases"]:
+        item.pop("seen", None)  # 只供比对，太长，不存。
+    return result
 
 
-def save(result: dict, out: Path | None = None) -> None:
-    for path in filter(None, (ROOT / "build" / "m1.json", out and out / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(result['at']))}-{result['commit'][:7]}.json")):
+def save(result: dict, out: Path | None = None) -> Path:
+    """公开组和完整组各存各的，互不覆盖。"""
+    main_ = PUBLIC if result["public"] else FULL
+    for path in filter(None, (main_, out and out / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(result['at']))}-{result['commit'][:7]}{'-公开' if result['public'] else ''}.json")):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    return main_
 
 
 def reasons(result: dict) -> list[str]:
     """没有通过的是哪几样，给统一检查列出来。"""
     return [] if result["A"] == "pass" else [
         *(f"{name}：{WORD[item['state']]}，{item['why']}" for name, item in result["needs"].items() if item["state"] == "fail"), *(f"{name}：{item['top']}/{item['all']}" for name, item in result["metrics"].items() if item["state"] != "pass"),
-        *(f"{item['name']} 错在 {stage}：{line}" for item in result["cases"] for stage in STAGES for line in item["stages"][stage]), *(f"{item['id']} 应在 {item['at']}，认出在 {item['found']}：{item['said']}" for item in result["errors"] if item["found"] != item["at"])]
+        *(line for key in ("B", "C") for line in result[key]["why"] if line.startswith("没有登记过")), *(f"{item['name']}：{item['crash']}" for item in result["cases"] if item["crash"]),
+        *(f"{item['id']} {item['verdict']}，应在 {item['at']} 的 {item['target']['field']}：{item['said']}" for item in result["errors"] if not item["located"]), *(f"{item['id']} 应判{item['expect']}，判成了{item['verdict']}" for item in result["traps"] if item["verdict"] != item["expect"]),
+        *(f"改写“{item['text']}”判错：{item['said']}" for item in result["wordings"] if not item["right"])]
 
 
-def show(result: dict, evidence: Path | None) -> None:
+def show(result: dict, evidence: Path | None, path: Path) -> None:
     print(f"M1 前置准备验收{'（只看公开案例）' if result['public'] else ''}　结果 {result['mark']}")
-    print(f"代码 {result['commit'][:7]}{'，另有没提交的改动' if result['changed'] else ''}　依据文件 {result['basis']}")
+    print(f"代码 {result['commit'][:7]}{'，另有没提交的改动' if result['changed'] else ''}　Python {result['python']}　依据 {result['basis']}，共 {len(result['files'])} 件")
     for name, item in result["inputs"].items():
-        print(f"  输入 {name}　路径 {item['path']}　{item['kind']}　委托 {item['commission']}　资料 {item['material']}　声明 {item['declared'] or '无'}")
+        print(f"  输入 {name}　路径 {item['path']}　{item['kind']}{'' if item['plain'] else '，带预填'}　委托 {item['commission']}　预期 {item['expected']}　资料 {item['material']}　声明 {item['declared']}")
     print("\n八项必要交付")
     for name, item in result["needs"].items():
         print(f"  {WORD[item['state']]}　{name}　{item['why']}")
     print("\n九项指标")
     for name, item in result["metrics"].items():
         print(f"  {WORD[item['state']]}　{name}　{item['top']}/{item['all']} {item['unit']}")
-    missed = [item for item in result["errors"] if item["found"] != item["at"]]
-    print("\n反例" + ("都认得出，先错在哪一段也对" if not missed else "有没认出或说错地方的"))
+    print("\n反例：改坏源码的副本，要真的改坏、在指定的栏和对象上看出来才算")
     for item in result["errors"]:
-        print(f"  {item['id']} {item['kind']}：{item['text']}　应在 {item['at']}，认出在 {item['found'] or '没有认出'}")
+        print(f"  {item['id']} {item['kind']}：{item['text']}　{'检出，首偏对' if item['located'] else '检出，首偏不对' if item['verdict'] == 'hit' else item['verdict']}　{item['found'] or ''} {item['target']['field']}　{item['said']}")
+    for item in result["traps"]:
+        print(f"  {item['id']} 陷阱：{item['text']}　应判{item['expect']}，判成{item['verdict']}")
     print("\n各案的首次偏差")
     for item in result["cases"]:
         where = next((stage for stage in STAGES if item["stages"][stage]), None)
-        print(f"  {item['name']}　{item['kind']}　{item.get('stale') or (f'先错在 {where}：' + item['stages'][where][0] if where else '各段都对')}　{item.get('seconds', 0)} 秒，提问 {item.get('asked', 0)} 次 {item.get('characters', 0)} 字")
+        again = item.get("replayed", {"times": 0, "characters": 0})
+        print(f"  {item['name']}　{item['kind']}　{item.get('stale') or item['crash'] or (f'先在 {where}：' + item['stages'][where][0]['say'] if where else '各段都对')}　{item.get('seconds', 0)} 秒，本次重放 {again['times']} 次 {again['characters']} 字，不是新请求")
+    if result["spent"]:
+        print("\n真实实发，从历史账本逐次算，这次没有发新请求")
+        for name, item in result["spent"].items():
+            print(f"  {name}　{item['times']} 次 {item['characters']} 字，去重 {item['distinct']} 字　可证实收 {item['received']} 次　Token {item['tokens'] if item['tokens'] is not None else '未知'}")
+        every = list(result["spent"].values())
+        print(f"  合计 {sum(item['times'] for item in every)} 次 {sum(item['characters'] for item in every)} 字，去重 {sum(item['distinct'] for item in every)} 字　费用未知，没有计价依据")
     print("\n结论，各自成立，不互相代签")
     print(f"  A 前置准备：{WORD[result['A']]}")
     for key, name in (("B", "M1 业务实现"), ("C", "M1 到 M2 的交接")):
         print(f"  {key} {name}：{ {'pass': '所验范围内正确', 'fail': '有已确认的缺陷', 'lack': '证据不足'}[result[key]['state']]}")
         for line in result[key]["why"]:
             print(f"      {line}")
-    print("  D 六条主线，只算 M1 范围：" + "，".join(f"{name} {item['top']}/{item['all']}" for name, item in result["lines"].items()))
+    print("  D 六条主线，数的是要求有没有验到，不是效果")
+    for name, item in result["lines"].items():
+        print(f"      {name} {item['top']}/{item['all']}　{item['limit']}")
     for line in result["beyond"]:
         print(f"  留给 M2 的：{line}")
     print("\n没有验证的：真实模型每次都读得对（回放只证存下的那几次），专业上是否合适，创意有没有增益")
-    for line in result["lost"]:
-        print(f"缺：{line}")
-    print(f"原件 {evidence or '没有给'}　逐条结果 {ROOT / 'build' / 'm1.json'}" + (f"　工作台 {evidence.parent / 'board' / 'page' / 'index.html'}#unit-M1" if evidence else ""))
-    print("具备进入 M1 正式施工和验收的条件" if result["A"] == "pass" and not result["public"] else "公开案例通过。前置准备是否完整要连私有证据一起看" if result["A"] == "pass" else "还不具备进入 M1 正式施工和验收的条件")
+    for item in result["lost"]:
+        print(f"{'待取证' if item['pending'] else '缺'}：{item['case']} 的{item['part']}，{item['why']}")
+    print(f"原件 {evidence or '没有给'}　逐条结果 {path}" + (f"　工作台 {evidence.parent / 'board' / 'page' / 'index.html'}#unit-M1" if evidence else ""))
+    print("具备进入 M1 正式施工和验收的验证条件，开不开工由用户定" if result["A"] == "pass" and not result["public"] else "公开案例通过。前置准备是否完整要连私有证据一起看" if result["A"] == "pass" else "还不具备进入 M1 正式施工和验收的验证条件")
 
 
 class Parser(argparse.ArgumentParser):
@@ -490,15 +847,22 @@ def main() -> int:
     parser.add_argument("--evidence", type=Path, default=os.environ.get("DIYU_M1_EVIDENCE"), help="私有证据目录，里面有 cases.json。也可以写进环境变量 DIYU_M1_EVIDENCE")
     parser.add_argument("--public", action="store_true", help="只判公开案例，供 CI 用")
     parser.add_argument("--out", type=Path, help="另存一份结果，例如工作台的证据目录")
+    parser.add_argument("--seal", action="store_true", help="只重新封存私有原件，写出要填进验收定义的摘要，不验收")
     parser.add_argument("--probe", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.probe:
         print(json.dumps(probe(options.probe, json.load(sys.stdin)), ensure_ascii=False))
         return 0
     evidence = Path(options.evidence).expanduser().resolve() if options.evidence and not options.public else None
-    result = accept(evidence, options.public)
-    save(result, options.out)
-    show(result, evidence)
+    if options.seal:
+        print(seal(evidence) if evidence else parser.error("封存要写 --evidence"))
+        return 0
+    try:
+        result = accept(evidence, options.public)
+    except Exception:  # 验收程序自己断了，不是哪一项没有通过，也没有结论，不能和 1 混在一起。
+        traceback.print_exc()
+        return 70
+    show(result, evidence, save(result, options.out))
     return {"pass": 0, "fail": 1, "lack": 2}[result["A"]]
 
 

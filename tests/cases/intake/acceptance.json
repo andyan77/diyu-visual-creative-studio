@@ -1,6 +1,133 @@
 {
-  "schema": "m1-acceptance/1",
-  "about": "M1 前置准备的必要验收集合。先照实施方案 3.5 节 M1、节点 01 和 2026-12-29 的两份裁决定下，再跑结果。old 是真实源码里的一句，换成 new 就是故意改坏，at 是应该在哪一段先看出来。",
+  "schema": "m1-acceptance/2",
+  "about": "M1 前置准备的必要验收集合。照 2026-12-29 的两份裁决、实施方案 3.5 节 M1 和节点 01 定，与实际登记、实际跑到的逐项对账，少了就是缺证，不从剩下的重定分母。errors 的 old 是真实源码里的一句，换成 new 就是故意改坏：effect 写明改坏以后交出的东西哪里会变，target 写明应当在哪一栏、哪个对象上看出来，at 是哪一段。",
+  "duties": [
+    {
+      "id": "N1",
+      "path": "A",
+      "text": "只有原话和商品事实，没有预填业务结论。核程序怎样整理读到的内容",
+      "by": "预设原返",
+      "plain": true,
+      "cases": [
+        "raw",
+        "twice",
+        "short"
+      ]
+    },
+    {
+      "id": "N2",
+      "path": "B",
+      "text": "完整写成字段，不经过模型",
+      "by": "结构化输入",
+      "plain": true,
+      "cases": [
+        "full"
+      ]
+    },
+    {
+      "id": "N3",
+      "path": "C",
+      "text": "说不清、自相矛盾、带条件和例外的原话",
+      "by": "预设原返",
+      "plain": true,
+      "cases": [
+        "vague",
+        "linked"
+      ]
+    },
+    {
+      "id": "N4",
+      "path": "D",
+      "text": "改版、撤回、加限定、再解除限定",
+      "by": "预设原返",
+      "plain": true,
+      "cases": [
+        "revised",
+        "released"
+      ]
+    },
+    {
+      "id": "N5",
+      "path": "D",
+      "text": "事实里夹着上一版的开放说明，与这一版原话相反",
+      "by": "预设原返",
+      "plain": false,
+      "cases": [
+        "noted"
+      ]
+    },
+    {
+      "id": "P1",
+      "path": "C",
+      "text": "真实模型读一份没有预填的原话，带条件、上限、例外和同意",
+      "by": "真实原返回放",
+      "plain": true,
+      "cases": [
+        "linked-real"
+      ]
+    },
+    {
+      "id": "P2",
+      "path": "B",
+      "text": "真实商品和专业资料，要求写成字段",
+      "by": "结构化输入",
+      "plain": false,
+      "cases": [
+        "coat-full"
+      ]
+    },
+    {
+      "id": "P3",
+      "path": "A",
+      "text": "对照：大衣原话，另带一条预填的开放说明。只证带着它时读得怎样",
+      "by": "真实原返回放",
+      "plain": false,
+      "cases": [
+        "coat-raw"
+      ]
+    },
+    {
+      "id": "P4",
+      "path": "C",
+      "text": "对照：说不清的大衣原话，另带预填的开放说明",
+      "by": "真实原返回放",
+      "plain": false,
+      "cases": [
+        "coat-vague"
+      ]
+    },
+    {
+      "id": "P5",
+      "path": "D",
+      "text": "对照：大衣改版，下身已限定，仍夹着旧的开放说明",
+      "by": "真实原返回放",
+      "plain": false,
+      "cases": [
+        "coat-revised"
+      ]
+    },
+    {
+      "id": "P6",
+      "path": "A",
+      "text": "大衣原话去掉预填，开放范围只能从原话读出",
+      "by": "真实原返回放",
+      "plain": true,
+      "cases": [
+        "coat-plain"
+      ]
+    },
+    {
+      "id": "P7",
+      "path": "D",
+      "text": "大衣改版去掉预填，下身限定和其余开放只能从原话读出",
+      "by": "真实原返回放",
+      "plain": true,
+      "cases": [
+        "coat-plain-revised"
+      ]
+    }
+  ],
+  "seal": "1aa7200345501ce1db1d2752c4c4ea0fd134d266943d0cf3f74d52f740aa8322",
   "cases": [
     {
       "name": "raw",
@@ -20,7 +147,8 @@
             "why": "没有对应的关系"
           }
         ]
-      ]
+      ],
+      "undeclared": true
     },
     {
       "name": "twice",
@@ -57,12 +185,59 @@
     {
       "name": "linked",
       "path": "C",
-      "fates": []
+      "fates": [],
+      "undeclared": true
     },
     {
       "name": "revised",
       "path": "D",
       "before": "twice",
+      "fates": [
+        [
+          "颜色",
+          {
+            "minor": [
+              "R2"
+            ]
+          }
+        ],
+        [
+          "朝向",
+          {
+            "why": "没有对应的关系"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "released",
+      "path": "D",
+      "before": "revised",
+      "fates": [
+        [
+          "颜色",
+          {
+            "minor": [
+              "R2"
+            ]
+          }
+        ],
+        [
+          "朝向",
+          {
+            "why": "没有对应的关系"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "short",
+      "path": "A",
+      "fates": []
+    },
+    {
+      "name": "noted",
+      "path": "D",
       "fates": [
         [
           "颜色",
@@ -106,7 +281,8 @@
       ],
       "errors": [
         "E04",
-        "E09"
+        "E09",
+        "E32"
       ]
     },
     {
@@ -121,7 +297,8 @@
       ],
       "errors": [
         "E03",
-        "E12"
+        "E12",
+        "E30"
       ]
     },
     {
@@ -138,7 +315,13 @@
       "errors": [
         "E07",
         "E13",
-        "E18"
+        "E18",
+        "E24",
+        "E25",
+        "E26",
+        "E27",
+        "E28",
+        "E29"
       ]
     },
     {
@@ -156,7 +339,12 @@
       "errors": [
         "E05",
         "E06",
-        "E08"
+        "E08",
+        "E20",
+        "E21",
+        "E22",
+        "E23",
+        "E31"
       ]
     },
     {
@@ -287,7 +475,8 @@
       ],
       "errors": [
         "E14",
-        "E15"
+        "E15",
+        "E31"
       ]
     }
   ],
@@ -299,7 +488,17 @@
       "file": "src/studio/accept.py",
       "old": "        requirements = table.merged(commission, one, two)\n",
       "new": "        requirements = table.merged(commission, one, two)[:-1]\n",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement",
+        "object": "每套一张正面图"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E02",
@@ -308,7 +507,17 @@
       "file": "src/studio/accept.py",
       "old": "        requirements = table.merged(commission, one, two)\n",
       "new": "        requirements = table.merged(commission, one, two) + (Requirement('R99', commission.text[:4], '只给上班的人用', force='must', each=True),)\n",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.extra",
+        "object": "这是一只"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E03",
@@ -317,7 +526,19 @@
       "file": "src/studio/table.py",
       "old": "force=item.force if other and other.force == item.force else None",
       "new": "force=('must' if item.force == 'reference' else item.force) if other and other.force == item.force else None",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.force",
+        "object": "木桌照片只作参考"
+      },
+      "effect": {
+        "path": "requirements",
+        "was": "reference",
+        "now": "must"
+      }
     },
     {
       "id": "E04",
@@ -326,7 +547,19 @@
       "file": "src/studio/table.py",
       "old": "force=item.force if other and other.force == item.force else None",
       "new": "force=('must' if item.force == 'open' else item.force) if other and other.force == item.force else None",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.force",
+        "object": "旁边放什么留给创作者"
+      },
+      "effect": {
+        "path": "requirements",
+        "was": "open",
+        "now": "must"
+      }
     },
     {
       "id": "E05",
@@ -335,7 +568,19 @@
       "file": "src/studio/table.py",
       "old": "return Count(None if rule == \"most\" else number, Goal(number, rule, quote)), None",
       "new": "return Count(None if rule == \"most\" else number, Goal(number + 1, rule, quote)), None",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "goal.count",
+        "object": "要几套"
+      },
+      "effect": {
+        "path": "goal.count",
+        "was": 3,
+        "now": 4
+      }
     },
     {
       "id": "E06",
@@ -344,7 +589,19 @@
       "file": "src/studio/table.py",
       "old": "each=item.each if other and other.each == item.each else None",
       "new": "each=True",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.each",
+        "object": "最好有一套适合窗边"
+      },
+      "effect": {
+        "path": "requirements",
+        "was": false,
+        "now": true
+      }
     },
     {
       "id": "E07",
@@ -353,7 +610,17 @@
       "file": "src/studio/accept.py",
       "old": "        requirements = table.merged(commission, one, two)\n",
       "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=requirements[n - 1].text) for n, item in enumerate(requirements))\n",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement",
+        "object": "核心商品只有陶瓶"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E08",
@@ -362,7 +629,19 @@
       "file": "src/studio/accept.py",
       "old": "agreed = said if said and again and said.apart == again.apart else None",
       "new": "agreed = Said(said.quote, not said.apart) if said and again and said.apart == again.apart else None",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "separate",
+        "object": "能不能分开交"
+      },
+      "effect": {
+        "path": "separate.apart",
+        "was": true,
+        "now": false
+      }
     },
     {
       "id": "E09",
@@ -371,7 +650,17 @@
       "file": "src/studio/accept.py",
       "old": "    return found\n\n\ndef _split",
       "new": "    return []\n\n\ndef _split",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "full"
+      ],
+      "target": {
+        "field": "points.loose",
+        "object": "没有归入要求的原话"
+      },
+      "effect": {
+        "path": "points"
+      }
     },
     {
       "id": "E10",
@@ -380,16 +669,38 @@
       "file": "src/studio/accept.py",
       "old": "\"intake/1\", run, digest(commission), commission,",
       "new": "\"intake/1\", run, digest(commission), __import__('contracts.codec', fromlist=['parse']).parse(Commission, old['commission']) if old else commission,",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "commission.text",
+        "object": "委托原文"
+      },
+      "effect": {
+        "path": "commission.text"
+      }
     },
     {
       "id": "E11",
       "kind": "历史污染",
       "text": "沿用了前一份委托的列举",
       "file": "src/studio/accept.py",
-      "old": "(one, said), (two, again) = first, second",
-      "new": "(one, said), (two, again) = globals().setdefault('_KEPT', (first, second))",
-      "at": "M1"
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements += tuple(__import__('dataclasses').replace(item, id=item.id + 'x') for item in globals().setdefault('_KEPT', requirements) if item.quote not in commission.text and not item.distinct)\n",
+      "at": "M1",
+      "cases": [
+        "raw",
+        "vague"
+      ],
+      "target": {
+        "field": "requirement.extra",
+        "object": "核心商品只有它"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E12",
@@ -397,8 +708,19 @@
       "text": "上一版撤掉的要求还留着",
       "file": "src/studio/accept.py",
       "old": "        requirements = table.merged(commission, one, two)\n",
-      "new": "        requirements = table.merged(commission, one, two)\n        requirements += tuple(__import__('contracts.codec', fromlist=['parse']).parse(Requirement, item) for item in (earlier(before)['requirements'] if before else ()) if item['quote'] not in commission.text)\n",
-      "at": "M1"
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements += tuple(__import__('contracts.codec', fromlist=['parse']).parse(Requirement, {**item, 'id': item['id'] + 'x'}) for item in (earlier(before)['requirements'] if before else ()) if item['quote'] not in commission.text and not item.get('distinct'))\n",
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "requirement.extra",
+        "object": "瓶身不能贴东西"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E13",
@@ -407,7 +729,17 @@
       "file": "src/studio/declared.py",
       "old": "return f\"要求“{item.text}”\" if item.text == item.quote else f\"要求“{item.text}”（原话“{item.quote}”）\"",
       "new": "return f\"要求“{item.quote}”\"",
-      "at": "交接"
+      "at": "交接",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "asked",
+        "object": "只换朝向不算不同"
+      },
+      "effect": {
+        "path": "asked"
+      }
     },
     {
       "id": "E14",
@@ -416,7 +748,17 @@
       "file": "src/studio/table.py",
       "old": "distinct=count.distinct, goal=count.goal,",
       "new": "distinct=count.distinct, goal=None,",
-      "at": "交接"
+      "at": "交接",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "m4.goal",
+        "object": "要几套"
+      },
+      "effect": {
+        "path": "effective.goal"
+      }
     },
     {
       "id": "E15",
@@ -425,7 +767,19 @@
       "file": "src/studio/table.py",
       "old": "separate=commission.separate if commission.separate is not None or not separate else separate.apart,",
       "new": "separate=commission.separate,",
-      "at": "交接"
+      "at": "交接",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "m4.separate",
+        "object": "能不能分开交"
+      },
+      "effect": {
+        "path": "effective.separate",
+        "was": true,
+        "now": null
+      }
     },
     {
       "id": "E16",
@@ -434,7 +788,17 @@
       "file": "src/studio/declared.py",
       "old": "    return Fate(item.id, open=item.text if item.force == \"open\"",
       "new": "    return Fate(item.id, True) if item.force == \"reference\" else Fate(item.id, open=item.text if item.force == \"open\"",
-      "at": "M2"
+      "at": "M2",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "placed.fixed",
+        "object": "木桌照片只作参考"
+      },
+      "effect": {
+        "path": "effective.fixed"
+      }
     },
     {
       "id": "E17",
@@ -443,7 +807,17 @@
       "file": "src/studio/declared.py",
       "old": "return Fate(item.id, True) if item.each and not item.distinct else None",
       "new": "return Fate(item.id, True) if not item.distinct else None",
-      "at": "M2"
+      "at": "M2",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "placed.fixed",
+        "object": "至少 2 套能单手端走"
+      },
+      "effect": {
+        "path": "effective.fixed"
+      }
     },
     {
       "id": "E18",
@@ -452,7 +826,17 @@
       "file": "src/studio/table.py",
       "old": "        return 2 * both.total() / (len(a.text) + len(b.text)) + (0.01 if same else 0) or 0.001\n",
       "new": "        return 1 + alike if same else alike\n",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "twice"
+      ],
+      "target": {
+        "field": "requirement",
+        "object": "旁边放什么留给创作者"
+      },
+      "effect": {
+        "path": "requirements"
+      }
     },
     {
       "id": "E19",
@@ -461,7 +845,305 @@
       "file": "src/studio/accept.py",
       "old": "            mine.pop(name, None)\n",
       "new": "            pass\n",
-      "at": "M1"
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "changes",
+        "object": "要求“旁边放什么、给谁用”·留给创作者定"
+      },
+      "effect": {
+        "path": "changes"
+      }
+    },
+    {
+      "id": "E20",
+      "kind": "数量方向反转",
+      "text": "最多贴一张写成至少贴一张",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('最多贴', '至少贴')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.count",
+        "object": "桌上的标签最多一张"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E21",
+      "kind": "数量方向反转",
+      "text": "至少 2 套写成最多 2 套",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('至少 2 套', '最多 2 套')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.count",
+        "object": "至少 2 套能单手端走"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E22",
+      "kind": "数量单位错误",
+      "text": "一张图写成一套图",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('一张正面图', '一套正面图')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.count",
+        "object": "每套一张正面图"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E23",
+      "kind": "数量方向反转",
+      "text": "恰好 5 套读成至少 5 套",
+      "file": "src/studio/table.py",
+      "old": "return Count(None if rule == \"most\" else number, Goal(number, rule, quote)), None",
+      "new": "return Count(None if rule == \"most\" else number, Goal(number, \"least\", quote)), None",
+      "at": "M1",
+      "cases": [
+        "revised"
+      ],
+      "target": {
+        "field": "goal.rule",
+        "object": "这个数怎么算"
+      },
+      "effect": {
+        "path": "goal.rule",
+        "was": "exact",
+        "now": "least"
+      }
+    },
+    {
+      "id": "E24",
+      "kind": "否定反转",
+      "text": "只换颜色不算不同，写成也算不同",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('只更换颜色不能算作', '只更换颜色也能算作')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "只换颜色不算不同"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E25",
+      "kind": "授权条件反转",
+      "text": "没有同意不能加，写成同意了也不能加",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('没有委托人同意，不能加', '经委托人同意，也不能加')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "没有委托人同意不许加商品"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E26",
+      "kind": "例外反转",
+      "text": "木桌以外都可以用，写成都不可以用",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('以外的台面都可以用', '以外的台面都不可以用')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "木桌以外的台面都可以用"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E27",
+      "kind": "条件反转",
+      "text": "放在窗边时不许贴，写成不放在窗边时不许贴",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('放在窗边时，瓶身', '不放在窗边时，瓶身')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "放在窗边时瓶身不许贴"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E28",
+      "kind": "相反要求并存",
+      "text": "对的那条还在，另外多出一条相反的",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements += tuple(__import__('dataclasses').replace(item, id=item.id + 'x', text=item.text.replace('最多贴', '至少贴')) for item in requirements if '最多贴' in item.text)\n",
+      "at": "M1",
+      "cases": [
+        "linked"
+      ],
+      "target": {
+        "field": "requirement.extra",
+        "object": "桌上的标签最多一张"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E29",
+      "kind": "相反要求并存",
+      "text": "同一条里先说不许贴，又说可以贴",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('瓶身不能贴任何东西', '瓶身不能贴任何东西，瓶身可以贴东西')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "瓶身不许贴"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E30",
+      "kind": "限定反转",
+      "text": "只能放在木桌上，写成可以放在木桌上",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('只能放在', '可以放在')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "twice",
+        "revised"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "只能放在那张木桌上"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    },
+    {
+      "id": "E31",
+      "kind": "分交授权误读",
+      "text": "可以先交被当成准许缺额，履约不再报欠",
+      "file": "src/studio/review.py",
+      "old": "    if commission.kinds and (gap := apart.lacking(",
+      "new": "    if not commission.separate and commission.kinds and (gap := apart.lacking(",
+      "at": "交接",
+      "cases": [
+        "short"
+      ],
+      "target": {
+        "field": "m9.short",
+        "object": "还差几套"
+      },
+      "effect": {
+        "path": "m9"
+      }
+    },
+    {
+      "id": "E32",
+      "kind": "决定权反转",
+      "text": "留给创作者定，写成由委托人定",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(item, text=item.text.replace('由创作者决定', '由委托人决定')) for item in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.relation",
+        "object": "旁边放什么留给创作者"
+      },
+      "effect": {
+        "path": "requirements"
+      }
+    }
+  ],
+  "traps": [
+    {
+      "id": "T1",
+      "of": "E05",
+      "text": "换上意思不变的写法，没有真的改坏",
+      "new": "return Count(None if rule == \"most\" else number, Goal(0 + number, rule, quote)), None",
+      "expect": "没有改坏"
+    },
+    {
+      "id": "T2",
+      "of": "E05",
+      "text": "同一处直接抛出无关异常",
+      "new": "raise RuntimeError('无关异常')",
+      "expect": "其他异常"
+    },
+    {
+      "id": "T3",
+      "of": "E05",
+      "text": "同一处改坏的是怎么算，套数没有错",
+      "new": "return Count(None if rule == \"most\" else number, Goal(number, \"most\", quote)), None",
+      "expect": "不是指定的错误"
+    },
+    {
+      "id": "T4",
+      "of": "E05",
+      "text": "套数丢了，不是多算一套",
+      "new": "return Count(None if rule == \"most\" else number, None), None",
+      "expect": "不是指定的错误"
+    },
+    {
+      "id": "T5",
+      "of": "E14",
+      "text": "委托接收是对的，到交接才抛出无关异常",
+      "new": "raise RuntimeError('无关异常')",
+      "expect": "其他异常"
     }
   ],
   "known": [
@@ -469,64 +1151,138 @@
       "id": "B01",
       "where": "M1",
       "text": "同一份委托里自相矛盾的两条（可以垫木托、木头都不要）都留着，但没有提示它们有冲突",
-      "case": "vague",
-      "needs": {
-        "point": "clash",
-        "says": "木"
-      },
-      "next": "列举时请模型标出互相矛盾的两条，两次一致才提示，请用户定"
+      "next": "列举时请模型标出互相矛盾的两条，两次一致才提示，请用户定",
+      "finding": {
+        "case": "vague",
+        "field": "points.clash",
+        "object": "木"
+      }
     },
     {
       "id": "B02",
       "where": "M1",
       "text": "“两三套”这样说不死的数目，没有提示数目待澄清",
-      "case": "vague",
-      "needs": {
-        "point": "count"
+      "next": "原话里有数目范围、又没有读成一个数的，列为待澄清",
+      "finding": {
+        "case": "vague",
+        "field": "points.count",
+        "object": "count"
       },
-      "next": "原话里有数目范围、又没有读成一个数的，列为待澄清"
+      "also": [
+        "coat-vague"
+      ]
     },
     {
       "id": "B03",
       "where": "M1",
       "text": "“不够也算完成”这种准许缺额的约定没有字段。现在只能作为一条文字要求留着，履约仍照原套数报欠",
-      "next": "先请用户定准许缺额时怎样算完成，再决定加不加字段"
+      "next": "先请用户定准许缺额时怎样算完成，再决定加不加字段",
+      "finding": {
+        "case": "short",
+        "field": "m9.shortfall",
+        "object": "不够 3 套也算完成"
+      }
     },
     {
       "id": "B04",
       "where": "M1",
       "text": "接续和锁定从 extend、lock 进入，不经过委托接收，没有同样的一份输出",
-      "next": "正式施工时让接续也写出一份，锁定和获准补做的写进去"
+      "next": "正式施工时让接续也写出一份，锁定和获准补做的写进去",
+      "why": "要跑接续和锁定才能复现，那是下游业务，本轮不跑"
     },
     {
       "id": "B05",
       "where": "M1",
       "text": "原话里说到的参考商品、限定商品只成为文字要求，没有成为 things 里的一件东西",
-      "next": "由字段给出，或从原话读出后请用户确认"
+      "next": "由字段给出，或从原话读出后请用户确认",
+      "finding": {
+        "case": "revised",
+        "field": "things",
+        "object": "木桌"
+      },
+      "also": [
+        "raw",
+        "twice",
+        "released",
+        "noted",
+        {
+          "case": "coat-revised",
+          "object": "西裤"
+        },
+        {
+          "case": "coat-plain-revised",
+          "object": "西裤"
+        }
+      ]
     },
     {
       "id": "B06",
       "where": "M1",
       "text": "委托和专业资料要在同一条命令里给，不能先接委托、后绑资料",
-      "next": "看实际用法再定，不急着做"
+      "next": "看实际用法再定，不急着做",
+      "finding": {
+        "case": "entry",
+        "field": "material",
+        "object": "专业资料"
+      }
     },
     {
       "id": "B07",
       "where": "交接",
       "text": "没有专业声明、整张表由模型起草的那条路，没有把要求的强度写给起草的一方",
-      "next": "M2 施工时一并处理，改了提问文字要重新实测"
+      "next": "M2 施工时一并处理，改了提问文字要重新实测",
+      "finding": {
+        "case": "raw",
+        "field": "undeclared.force",
+        "object": "要求清单"
+      },
+      "also": [
+        "linked",
+        "coat-raw",
+        "linked-real"
+      ]
     },
     {
       "id": "B08",
       "where": "M1",
       "text": "一句话的几样东西被分开引，剩下的“都由你们决定”单独报成没有归入，是多余的提示",
-      "case": "twice",
-      "needs": {
-        "absent": "都由你们决定"
+      "next": "和 B02 一起改提示的取舍，不能因此漏掉真没归入的",
+      "finding": {
+        "case": "twice",
+        "field": "points.loose",
+        "object": "没有归入要求的原话"
       },
-      "next": "和 B02 一起改提示的取舍，不能因此漏掉真没归入的"
+      "also": [
+        "coat-raw",
+        "coat-plain"
+      ]
+    },
+    {
+      "id": "B09",
+      "where": "M1",
+      "text": "事实里夹着的开放说明，与这一版原话相反时没有提示，两样都照原样交给专业适配",
+      "finding": {
+        "case": "noted",
+        "field": "points.clash",
+        "object": "放在哪里"
+      },
+      "also": [
+        {
+          "case": "coat-revised",
+          "object": "下面"
+        }
+      ],
+      "next": "写进事实的约定与原话逐条对照，相反的列为有冲突，请用户定以哪一条为准"
     }
   ],
+  "limits": {
+    "1": "只核原义、事实和版本保住没有，不判专业上合不合适",
+    "2": "只核入口没有无据收窄。大衣的开放范围能不能只从原话读出，还没有真实证据",
+    "3": "核委托接收和交接两处的实发与原返。别的角色收到什么，留给以后各单元",
+    "4": "只核用户说明了的条件。还没有产生的创意决定不判",
+    "5": "核要求有去向，和履约读到的数目。真正交齐没有，留给 M9",
+    "6": "核重复、改版和同版重放，记实发和用量。真实负载下的性能没有验"
+  },
   "work": [
     [
       "程序定",
@@ -594,7 +1350,7 @@
     [
       "separate",
       "能不能分开交，和说这话的原句。只管先交做好的，不等于准许缺额",
-      "M4、M9"
+      "M4。M9 不读它，缺额照报"
     ],
     [
       "origins",
