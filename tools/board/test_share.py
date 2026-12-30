@@ -7,6 +7,8 @@
 import json
 import os
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -52,6 +54,16 @@ class SummaryTest(BoardCase):
         self.assertIn("矩阵边界", (self.out / "待发.html").read_text(encoding="utf-8"))
         self.assertNotIn("矩阵边界", json.dumps(shown(self.out), ensure_ascii=False))
         self.assertLessEqual(share.paths(shown(self.out)["now"]), share.FIELDS)
+
+    def test_the_units_travel_with_the_page_and_add_no_field(self):
+        """单元和阻断的说明只随模板走。获准的字段名单和用户同意时的指纹一样，一个都没有多。"""
+        self.assertEqual(share.contract(), "8de281be0e")
+        self.risks = {"unit": REAL["unit"], "block": REAL["block"]}
+        self.produced()
+        text, page = (self.out / "summary.json").read_text(encoding="utf-8"), (self.out / "待发.html").read_text(encoding="utf-8")
+        for unit in REAL["unit"]:
+            self.assertNotIn(unit["give"], text)
+            self.assertIn(unit["give"], page)
 
     def test_both_ends_show_the_same_thing(self):
         """同一次计算的每项状态、理由和数目，待发页与本机逐项相同；预期另由样例的事实推出，不取自程序。"""
@@ -290,7 +302,139 @@ class PrivateRunTest(RunTest):
             self.assertEqual(item["have"], [True] * 12, "交出的方案，从委托到同版 CEA 每一步都有原件")
 
 
+class LedgerTest(RunTest):
+    """同一提交、同一运行，账本走到不同的地方。用真的可控运行，旧账本是中途抄下来的一份。"""
+    for _name in [name for name in dir(RunTest) if name.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def setUp(self):
+        super().setUp()
+        self.out, self.consent = self.kept / "share", {"fields": share.contract(), "quote": "同意"}
+        self.git = lambda *words: board.git(ROOT, *words).strip()
+        self.early = self.copy()
+        self.now.deliver("r1", policy={"total": 1}, stand_in=True)
+        self.settle()
+
+    def copy(self):
+        """把现在的运行数据另抄一份，之后各走各的。"""
+        kept = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, kept)
+        return shutil.copytree(self.home, kept / "home")
+
+    def produced(self, home=None, **more):
+        """拿某一份账本重建一次。重建得越晚，时刻越大。"""
+        head = {"commit": self.git("rev-parse", "HEAD"), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        content = board.build(self.read(home=str(home or self.home), **more), REAL, head)
+        return share.produce(content, self.out, self.consent)
+
+    def sent_now(self, home=None):
+        self.assertEqual(self.produced(home)["action"], "send")
+        share.Outlet(self.out).sent(json.loads((self.out / "summary.json").read_text(encoding="utf-8")), "https://claude.ai/artifact/x")
+        self.assertEqual(share.Outlet(self.out).confirm((self.out / "待发.html").read_text(encoding="utf-8")), "confirmed")
+
+    def test_an_older_ledger_of_the_same_run_cannot_take_the_page_back(self):
+        """提交相同、运行相同，旧账本晚些重建：拦下，说清各到第几步。反过来，从旧的走到新的照常能发。"""
+        self.sent_now(self.early)
+        self.sent_now()
+        found = self.produced(self.early)
+        self.assertEqual(found["action"], "stale", found["why"])
+        self.assertRegex(found["why"], r"账本只到第 \d+ 步，已发布的到第 \d+ 步")
+        self.assertEqual(share.main(["--share", str(self.out), "next"]), 1, "命令行说的一样")
+        self.assertEqual(self.produced()["action"], "same", "换回来就是已发布的那一份")
+
+    def test_more_progress_or_a_new_failure_goes_ahead(self):
+        """同一版里账本接着往后走，能发。账本没有动、图坏了，是新证实的失败，也能发。"""
+        self.sent_now()
+        self.now.deliver("r1", policy={"total": 2}, stand_in=True)
+        self.settle()
+        self.sent_now()
+        run, = self.read().runs
+        self.alter(next(iter(run["case"]["candidates"][run["case"]["delivery"]["list"][0]]["listed"][-1]["images"].values())))
+        found = self.produced()
+        self.assertEqual(found["action"], "send", found["why"])
+        self.assertIn("12-3", found["pending"])
+
+    def test_two_ledgers_that_parted_leave_the_page_alone(self):
+        """两份从同一处分开、各自往后走：分不出先后，留着已发布的。"""
+        self.sent_now()
+        with sqlite3.connect(self.early / "harness.sqlite3") as db:
+            for number in range(200):
+                db.execute("INSERT INTO events (run_id, request_id, kind, body, at) VALUES ('r1', NULL, 'recorded', ?, 1.0)", (json.dumps({"n": number}),))
+        db.close()
+        found = self.produced(self.early)
+        self.assertEqual((found["action"], "分开走" in found["why"]), ("stale", True), found["why"])
+
+    def test_progress_that_changes_nothing_shown_is_still_remembered(self):
+        """账本往后走了、摘要一个字没变：是同一个快照，但记下走到的地方，之后夹在中间的旧账本盖不回来。"""
+        self.sent_now()
+        first = self.kept_ledger()
+        with sqlite3.connect(self.home / "harness.sqlite3") as db:
+            db.execute("INSERT INTO events (run_id, request_id, kind, body, at) VALUES ('r1', NULL, 'looked', '{}', 1.0)")
+        db.close()
+        self.assertEqual(self.produced()["action"], "same")
+        self.assertNotEqual(self.kept_ledger(), first)
+        now = self.kept_ledger()
+        self.produced(self.early)
+        self.assertEqual(self.kept_ledger(), now)
+
+    def kept_ledger(self):
+        outlet = share.Outlet(self.out)
+        done = next(item for item in outlet.held["snapshots"] if item["id"] == outlet.confirmed()["id"])
+        return [item for item in done["evidence"] if item.startswith("运行 ")]
+
+    def test_after_an_interruption_it_goes_on_from_the_last_confirmed_one(self):
+        """发到一半断了，账本又往后走：先核对上一次，核对过以后从那一份接着算差异。进度只在台账里，不进摘要。"""
+        self.produced(self.early)
+        page = (self.out / "待发.html").read_text(encoding="utf-8")
+        share.Outlet(self.out).sent(json.loads((self.out / "summary.json").read_text(encoding="utf-8")), "https://claude.ai/artifact/x")
+        self.assertEqual(self.produced()["action"], "verify")
+        self.assertEqual(share.Outlet(self.out).confirm(page), "confirmed")
+        found = self.produced()
+        self.assertEqual((found["action"], found["done"]["id"]), ("send", shown_id(page)))
+        self.assertLessEqual(share.paths(shown(self.out)["now"]), share.FIELDS)
+        self.assertNotIn("第 ", json.dumps(shown(self.out)["now"]["runs"], ensure_ascii=False))
+
+    def test_a_page_sent_before_progress_was_kept(self):
+        """以前发布的只记了运行的名字：先拿线上回读到的那一页再核对一次，补上当时有多少，再比。补不上就留着。"""
+        self.sent_now()
+        path, page = self.out / "outlet.json", (self.out / "待发.html").read_text(encoding="utf-8")
+        held = json.loads(path.read_text(encoding="utf-8"))
+        held.pop("ledgers")
+        for item in held["snapshots"]:
+            item.pop("amounts", None)
+            item["evidence"] = [name.partition("#")[0] for name in item["evidence"]]
+        path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
+        self.now.deliver("r1", policy={"total": 2}, stand_in=True)
+        self.settle()
+        found = self.produced()
+        self.assertEqual((found["action"], "再核对一次" in found["why"]), ("stale", True), found["why"])
+        self.assertEqual(share.Outlet(self.out).confirm(page), "confirmed")
+        self.assertEqual(self.produced()["action"], "send")
+        short = self.copy()
+        with sqlite3.connect(short / "harness.sqlite3") as db:
+            db.execute("DELETE FROM requests WHERE request_id = (SELECT request_id FROM requests WHERE run_id = 'r1' ORDER BY rowid DESC LIMIT 1)")
+        db.close()
+        self.assertEqual(self.produced(short)["action"], "stale", "请求比已发布的少")
+
+
+def shown_id(page: str) -> str:
+    return json.loads(re.search(r'id="data">(.*?)</script>', page, re.S).group(1))["now"]["snapshot"]
+
+
 CHROME = os.environ.get("BOARD_BROWSER")
+
+
+def look(case, page: Path, profile: str, script: str, route: str, width=1280, spoil=""):
+    """用真浏览器打开一页，跑一段脚本，取回它的返回值。"""
+    probe, text = page.parent / "probe.html", page.read_text(encoding="utf-8")
+    probe.write_text(text.replace("<title>", "<script>window.wrong=[];addEventListener('error',e=>wrong.push(e.message+' '+((e.error||{}).stack||'')));" + spoil + "</script><title>", 1).replace("</body>", "<script>addEventListener('load',async()=>{const wait=()=>new Promise(r=>setTimeout(r,60)),Q=s=>document.querySelector(s),T=()=>document.body.innerText;let r;try{r=await(async()=>{" + script + "})()}catch(e){r='出错 '+e}if(wrong.length)r='出错 '+wrong.join('；');document.documentElement.setAttribute('data-got',JSON.stringify(r))})</script></body>"), encoding="utf-8")
+    done = subprocess.run([CHROME, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={profile}", f"--window-size={width},900", "--virtual-time-budget=4000", "--dump-dom", f"{probe.as_uri()}#{route}"], capture_output=True, text=True, timeout=60)
+    got = re.search(r'data-got="([^"]*)"', done.stdout)
+    case.assertTrue(got, done.stderr[-500:])
+    told = json.loads(got.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+    case.assertFalse(isinstance(told, str) and told.startswith("出错"), told)
+    return told
 
 
 @unittest.skipUnless(CHROME, "没有指明浏览器（BOARD_BROWSER），页面上的点击没有验过")
@@ -307,15 +451,7 @@ class BrowserTest(SummaryTest):
 
     def see(self, script: str, route="now", width=1280, spoil=""):
         """打开页面，跑一段脚本，取回它的返回值。同一个 profile，相当于同一台设备。"""
-        page = (self.out / "预览.html").read_text(encoding="utf-8")
-        probe = self.out / "probe.html"
-        probe.write_text(page.replace("<title>", f"<script>{spoil}</script><title>", 1).replace("</body></html>", "<script>addEventListener('load',async()=>{const wait=()=>new Promise(r=>setTimeout(r,60)),Q=s=>document.querySelector(s),T=()=>document.body.innerText;let r;try{r=await(async()=>{" + script + "})()}catch(e){r='出错 '+e}document.documentElement.setAttribute('data-got',JSON.stringify(r))})</script></body></html>"), encoding="utf-8")
-        done = subprocess.run([CHROME, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={self.profile.name}", f"--window-size={width},900", "--virtual-time-budget=4000", "--dump-dom", f"{probe.as_uri()}#{route}"], capture_output=True, text=True, timeout=60)
-        got = re.search(r'data-got="([^"]*)"', done.stdout)
-        self.assertTrue(got, done.stderr[-500:])
-        told = json.loads(got.group(1).replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
-        self.assertFalse(isinstance(told, str) and told.startswith("出错"), told)
-        return told
+        return look(self, self.out / "预览.html", self.profile.name, script, route, width, spoil)
 
     def test_change_since_the_last_look(self):
         """首次说没有记录；点了“看过了”才记；切历史、刷新都不清掉；新快照里的失败标成自上次查看的新增失败。"""
@@ -378,11 +514,11 @@ class BrowserTest(SummaryTest):
         self.assertIn("这些是历史记录，不是现在的故障", after)
 
     def test_the_four_sides_from_the_first_page_to_one_indicator(self):
-        """首页看得到五个各自的分母和十三个环节的表；点环节、点指标，四个维度各写各的理由。"""
+        """全景看得到五个各自的分母和十三个环节的表；点环节、点指标，四个维度各写各的理由。"""
         self.reached = {"src/a.py", "src/b.py"}
         self.checked(b="fail")
         self.produced()
-        told = self.see("""const tops=[...document.querySelectorAll('.tops b')].map(x=>x.innerText.replace(/\\s/g,'')),row=[...document.querySelectorAll('.faces tbody tr')][0].innerText;
+        told = self.see("""location.hash='map';await wait();const tops=[...document.querySelectorAll('.tops b')].map(x=>x.innerText.replace(/\\s/g,'')),row=[...document.querySelectorAll('.faces tbody tr')][0].innerText;
             Q('.faces a').click();await wait();const node=T();Q('.faces a').click();await wait();return [tops,row,node,[...document.querySelectorAll('.fours>div')].map(x=>x.innerText)]""")
         self.assertEqual(told[0], ["2/5", "2/5", "0/4", "0/1", "0/5"])
         self.assertIn("待验证", told[1])
@@ -402,11 +538,58 @@ class BrowserTest(SummaryTest):
         self.assertNotIn("未通过", told[0].split("这项的历史")[0])
         self.assertIn("未通过", told[1].split("这项的历史")[0])
 
+    def test_the_first_page_is_the_ten_units(self):
+        """打开就是十行，13 单列。点开原位展开四组；筛选只收起行，清掉回到原来的位置；窄屏每行仍写全。"""
+        self.risks = {"unit": REAL["unit"]}
+        self.checked(b="fail")
+        self.produced()
+        told = self.see("""const ids=()=>[...document.querySelectorAll('.unit')].map(x=>x.dataset.unit),pick=async(k,v)=>{const e=Q(`[data-u=${k}]`);e.value=v;e.dispatchEvent(new Event('change',{bubbles:true}));await wait()};
+            const all=ids();Q('#unit-M2').open=true;await wait();const heads=[...document.querySelectorAll('#unit-M2 .in h3')].map(x=>x.innerText);
+            const row=Q('#unit-M2>summary').innerText;scrollTo({top:300,behavior:'instant'});await pick('node','02');const some=ids(),same=Q('#unit-M2 .five').innerText;Q('[data-clear=units]').click();await wait();return [all,heads,row,some,row.includes(same.trim().split('\\n')[1]),ids().length,scrollY]""")
+        self.assertEqual(told[0], [*(f"M{n}" for n in range(1, 11)), "13"])
+        self.assertEqual(told[1], ["一　输入与运行", "二　指标与验证", "三　测试与验收", "四　证据与处置"])
+        for word in ("要交", "主指标目标", "有据实测", "工程实现", "测试验证", "独立审查", "专业效力", "最终验收", "差在哪里", "下一步", "未通过"):
+            self.assertIn(word, told[2])
+        self.assertEqual(told[3:], [["M2"], True, 11, 300])
+        self.assertEqual(self.see("return [Q('#unit-M7').open,document.documentElement.scrollWidth<=innerWidth,innerWidth]", route="unit-M7", width=390), [True, True, 390])
+
     def test_no_sideways_scroll_on_a_phone(self):
         self.checked(b="fail")
         self.produced()
-        wide = self.see("const l=[];for(const h of ['now','map','runs','worth','asks','history','risks','i-a','i-b']){location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)l.push([h,document.documentElement.scrollWidth])}return l", width=500)
+        wide = self.see("const l=[];for(const h of ['now','map','runs','worth','asks','history','risks','i-a','i-b','unit-M1']){location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)l.push([h,document.documentElement.scrollWidth])}return l", width=390)
         self.assertEqual(wide, [])
+
+
+@unittest.skipUnless(CHROME, "没有指明浏览器（BOARD_BROWSER），本机页上的查看入口没有验过")
+class LocalPageTest(RunTest):
+    """真的走一遍可控运行，用真的指标定义出本机页，在真浏览器里打开。"""
+    for _name in [name for name in dir(RunTest) if name.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
+    def test_one_case_through_the_three_views(self):
+        """首页十行；探索矩阵的行和计划一样多，每行八步；专业空间和决定与履约都打得开；没有记的写未知；宽窄两种屏都不横着滚。"""
+        evidence = self.read()
+        head = {"commit": board.git(ROOT, "rev-parse", "HEAD").strip(), "committed": 0.0, "changed": False, "at": time.time(), "files": board.working_files(ROOT), "known": board.symbols(ROOT)}
+        content = board.build(evidence, board.definitions(), head)
+        content["share"] = share.produce(content, self.kept / "share", None)
+        page, case = board.write(self.kept / "page", content, evidence), content["cases"][0]
+        profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(profile.cleanup)
+        script = """const out={},wide=[],go=async h=>{location.hash=h;await wait();if(document.documentElement.scrollWidth>innerWidth)wide.push([h,document.documentElement.scrollWidth]);return T()},K=encodeURIComponent('样例');
+            await go('/');out.units=[...document.querySelectorAll('.unit')].map(x=>x.dataset.unit);await go('/unit/M4');out.open=Q('#unit-M4').open;
+            out.sheet=await go('/sheet/'+K);if(!Q('[data-row]'))return out.sheet;out.rows=[...document.querySelectorAll('[data-row]')].map(x=>x.dataset.row);out.steps=Q('[data-row]').querySelectorAll('[data-step]').length;
+            out.space=await go('/space/'+K);out.deliver=await go('/deliver/'+K);out.schemes=document.querySelectorAll('[data-scheme]').length;
+            for(const h of ['/case/'+K,'/node','/node/06','/line','/risk','/log','/i/05-3'])await go(h);out.wide=wide;out.width=innerWidth;return out"""
+        for width in (1280, 390):
+            told = look(self, Path(page), profile.name, script, "/", width)
+            self.assertIsInstance(told, dict, told)
+            self.assertEqual((told["units"], told["open"], told["width"]), ([*(f"M{n}" for n in range(1, 11)), "13"], True, width))
+            self.assertEqual(told["rows"], [f"{row['batch']}/{row['opportunity']}" for row in case["plan"]["rows"]])
+            self.assertEqual((told["steps"], told["schemes"], told["wide"]), (8, len(case["candidates"]), []))
+            self.assertIn("没有登记这份矩阵出自哪次适配", told["space"])
+            self.assertIn("归并掉的、入池前截断的\n账本没有记，未知", told["space"])
+            self.assertIn("交出了几份", told["deliver"])
 
 
 del RunTest, BoardCase

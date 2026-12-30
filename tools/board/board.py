@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 
+import cases  # noqa: E402
 import ledger  # noqa: E402
 import share  # noqa: E402
 
@@ -89,6 +90,7 @@ class Evidence:
         self.sources = tomllib.loads((folder / "sources.toml").read_text(encoding="utf-8")) if (folder / "sources.toml").exists() else {}
         self.checks = sorted(self._checks(), key=lambda item: item["at"])
         self.records = sorted(self._records(), key=lambda item: item["at"])
+        self.unread = []
         self.runs = list(self._runs())
 
     def _miss(self, what: str, why) -> None:
@@ -133,15 +135,22 @@ class Evidence:
         for number, item in enumerate(self.sources.get("run", []), 1):
             item = {**item, "no": f"R{number}"}
             try:
-                case = ledger.read(Path(item["home"]).expanduser(), item["run"], item["operator"])
+                home = Path(item["home"]).expanduser()
+                case = cases.extended(ledger.read(home, item["run"], item["operator"]), home, item["operator"], item.get("prepared"))
                 files = committed_files(self.root, item["commit"]) if item.get("commit") else {}
                 yield {**item, "files": files, "case": case, "facts": ledger.facts(case), "key": f"{item['name']}"}
             except (OSError, ValueError, KeyError, Unreadable, ledger.Denied) as error:
                 self._miss(f"运行 {item.get('name', item.get('run'))}", error)
+                self.unread.append(item)
 
 
 def _stamp(value) -> float:
     return value.timestamp() if hasattr(value, "timestamp") else float(value)
+
+
+def _since(item: dict) -> float:
+    """这条要求从什么时候起才有。原来就有的是 0。"""
+    return _stamp(item["since"]) if item.get("since") else 0.0
 
 
 def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[dict], runs: list[dict], active: set, known: set[str], reached: set[str] | None = None, seen: dict | None = None) -> dict:
@@ -196,6 +205,10 @@ def judge(item: dict, files: dict[str, str], checks: list[dict], records: list[d
             **({"past": True} if any(other["title"] == record["title"] and other["at"] > record["at"] for other in told) else {})})
     if item.get("layer") == "value":
         proof = [{**entry, "result": "handled", "why": "只说明处理得对，不说明专业效果"} if entry["kind"] not in {*WORTH, LANDED} and entry["result"] == "pass" else entry for entry in proof]
+    if since := _since(item):
+        # 要求是后来才定的：更早的通过和审查都不抵它。更早查实的不符照留。
+        proof = [{**entry, "result": "stale", "why": "这条要求是之后才定的，更早的结果不抵它"} if entry["result"] in ("pass", "handled") and entry["kind"] != LANDED and (entry.get("at") or 0) < since else entry for entry in proof]
+        records = [record for record in records if record["at"] >= since or record["result"] == "fail"]
     review = _review(item, now, records)
     return {**_weigh(item, proof, review, active), "proof": proof, "review": review}
 
@@ -210,9 +223,11 @@ def _landed(item: dict, now: dict, reached: set[str]) -> dict:
 
 def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
     """从真实运行账本里逐项核出来的结果。旧版本的真实运行照列，但不替现在的版本作证。"""
-    found = []
+    found, empty, gone = [], [], [{
+        "what": f"登记过的运行 {run.get('name', run.get('run'))}", "kind": run.get("nature", "真实"), "result": "none", "why": "账本读不出来，最近一次的结果说不准，不拿更早的顶替", "version": run.get("commit"), "source": f"{run.get('home')}#{run.get('run')}", "no": run["no"]}
+        for run in runs if "facts" not in run]
     for run in runs:
-        fact = run["facts"].get(item["fact"])
+        fact = run.get("facts", {}).get(item["fact"])
         if fact is None:
             continue
         same = bool(now) and concerning(run["files"], item.get("code", [])) == now
@@ -222,11 +237,12 @@ def _real(item: dict, now: dict, runs: list[dict]) -> list[dict]:
         found.append({
             "what": f"{run['name']}：{fact['expect']}", "kind": run["nature"], "result": result, "why": fact["actual"] + ("。那是更早的程序，之后代码改过，要在现在的版本上再跑" if result == "stale" else ""), "at": run["case"]["opened"],
             "version": run.get("commit"), "source": f"{run['home']}#{run['run']}", "no": run["no"], "case": run["key"], "detail": "\n".join(fact.get("detail", []))})
+        empty.append(bool(fact.get("empty")))
     if not found:
-        return [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
-    # 每一项只看最近一次能判的运行。更早的照列，不参与判断。
-    latest = max(range(len(found)), key=lambda i: (found[i]["result"] != "none", found[i]["at"]))
-    return [entry if i == latest else {**entry, "past": True} for i, entry in enumerate(found)]
+        return gone or [{"what": item["fact"], "kind": "真实", "result": "none", "why": "没有核过这一项的真实运行"}]
+    # 每一项只看最近一次有东西可核的运行。核了却说不清的照样算数，不退回更早那次。更早的照列，不参与判断。
+    latest = max(range(len(found)), key=lambda i: (not empty[i], found[i]["at"]))
+    return [*gone, *(entry if i == latest else {**entry, "past": True} for i, entry in enumerate(found))]
 
 
 def _review(item: dict, now: dict, records: list[dict]) -> dict:
@@ -280,6 +296,8 @@ def _weigh(item: dict, proof: list[dict], review: dict, active: set) -> dict:
         return {"state": "part", "why": f"{len(good)}/{len(live)} 条有效，其余{'原证失效' if old else '缺证'}"}
     if old:
         return {"state": "none", "why": f"原证失效：{old[0]['why']}"}
+    if item.get("since") and not live:
+        return {"state": "none", "why": "新增要求，待验证：现在的版本还没有用例或真实证据"}
     if active & set(item.get("works", ())):
         return {"state": "work", "why": "正在施工，还没有可用的结果"}
     return {"state": "none", "why": live[0]["why"] if live else "还没有证据"}
@@ -288,6 +306,19 @@ def _weigh(item: dict, proof: list[dict], review: dict, active: set) -> dict:
 def gather(states) -> str:
     found = list(states)
     return next((state for state in ORDER if state in found), "none")
+
+
+def stray(plan: dict, checks: list[dict]) -> list[str]:
+    """最近一次统一检查里不符、却没有哪项指标认领的用例。"""
+    wanted = [name for item in plan["indicator"] for name in item.get("tests", [])]
+    return sorted(name for name, (result, _) in (checks[-1]["tests"] if checks else {}).items() if result in ("fail", "error") and not any(fnmatch.fnmatchcase(name, each) for each in wanted))
+
+
+def told(record: dict, plan: dict, files: dict[str, str]) -> dict:
+    """给网页看的一条记录。说的是工作台自己那几条阻断的，另写明登记之后工作台有没有再改过。"""
+    shown = {key: value for key, value in record.items() if key != "files"}
+    own = any(f"阻断{block['mark']}" in record.get("title", "") for block in plan.get("block", []) if not block["items"])
+    return {**shown, "moved": concerning(record["files"], ["tools/board/"]) != concerning(files, ["tools/board/"])} if own and record.get("commit") else shown
 
 
 def build(evidence: Evidence, plan: dict, head: dict) -> dict:
@@ -301,8 +332,9 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
     for stop in [*stops, now]:
         checks = [check for check in evidence.checks if check["at"] <= stop["upto"]]
         records = [record for record in evidence.records if record["at"] <= stop["upto"]]
-        runs = [run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]]
-        found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"], head.get("reached"), {"version": stop["commit"], "at": stop["at"]}) for item in plan["indicator"]}
+        # 读不出来的运行不知道是什么时候的，只在现在这一版里拦着，不去改以前各版的样子。
+        runs = [*(run for run in evidence.runs if run["case"]["opened"] <= stop["upto"]), *(evidence.unread if stop is now else ())]
+        found = {item["id"]: judge(item, stop["files"], checks, records, runs, active if stop is now else set(), head["known"], head.get("reached"), {"version": stop["commit"], "at": stop["at"]}) for item in plan["indicator"] if stop is now or _since(item) <= stop["upto"]}
         for key, result in found.items():
             trail = past.setdefault(key, [])
             if not trail or trail[-1]["state"] != result["state"]:
@@ -311,10 +343,10 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
             "id": stop["id"], "label": stop["label"], "at": stop["at"], "commit": stop["commit"],
             "found": found if stop is now else {key: {"state": result["state"], "why": result["why"], "review": {"result": result.get("review", {}).get("result", "na")}, "rows": _brief(result["proof"])} for key, result in found.items()}})
     return {
-        "made": head["at"], "committed": head["committed"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
+        "made": head["at"], "stages": [list(item) for item in ledger.STAGES], "committed": head["committed"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
         "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "tracks": evidence.sources.get("track", []),
-        "about": evidence.sources.get("about", {}), "records": [{key: value for key, value in record.items() if key != "files"} for record in evidence.records],
-        "cases": [{"key": run["key"], "no": run["no"], "stages": ledger.stages(run["case"]), "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], **run["case"]} for run in evidence.runs],
+        "about": evidence.sources.get("about", {}), "records": [told(record, plan, head["files"]) for record in evidence.records], "stray": stray(plan, evidence.checks),
+        "cases": [{"key": run["key"], "no": run["no"], "stages": ledger.stages(run["case"]), "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], "funnel": share.funnel(run["case"]), **run["case"]} for run in evidence.runs],
         "checks": [{
             "id": check["id"], "at": check["at"], "commit": check["commit"], "changed": check["changed"], "steps": check["steps"], "tests": len(check["tests"]),
             "bad": sum(result in ("fail", "error") for result, _ in check["tests"].values())} for check in evidence.checks]}
@@ -392,6 +424,13 @@ def write(out: Path, content: dict, evidence: Evidence) -> Path:
     return out / "index.html"
 
 
+def definitions() -> dict:
+    """指标、单元和阻断的定义。时间换成秒，好写进网页。"""
+    plan = tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8"))
+    plan["indicator"] = [{**item, **({"since": _since(item)} if item.get("since") else {})} for item in plan["indicator"]]
+    return plan
+
+
 def main(words=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True, help="证据目录，内有 sources.toml 和 checks/，须在代码仓库外")
@@ -409,7 +448,7 @@ def main(words=None) -> int:
     head = {
         "commit": git(ROOT, "rev-parse", "HEAD").strip(), "committed": float(git(ROOT, "show", "-s", "--format=%ct", "HEAD")), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT), "reached": reach(ROOT)}
-    content = build(evidence, tomllib.loads((HERE / "indicators.toml").read_text(encoding="utf-8")), head)
+    content = build(evidence, definitions(), head)
     # 摘要页出不出得来，都不影响本机这一页。
     content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"), ROOT)
     page = write(out, content, evidence)
