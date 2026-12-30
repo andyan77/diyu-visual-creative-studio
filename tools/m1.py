@@ -995,14 +995,14 @@ def browser() -> str | None:
     return next((path for path in found if path and Path(path).is_file()), None)
 
 
-def opened(page: Path, tool: str) -> str:
-    """照终端给的地址真的打开这一页，取用户在 M1 那一块看得到的字。数据在页面里、却没有画出来或折着没展开的，取不到。"""
-    look = """<script>addEventListener('load',()=>setTimeout(()=>{const e=document.getElementById('m1'),r=e&&e.getBoundingClientRect(),p=document.createElement('pre');
-      p.id='seen-by-user';p.textContent=e&&r.height>0&&r.width>0?e.innerText:'';document.body.replaceChildren(p)},600))</script>"""
+def opened(page: Path, tool: str, block: str = "#m1", spot: str = SPOT) -> str:
+    """照给的地址真的打开这一页，取用户在那一块看得到的字，不写就是 M1 详情。数据在页面里、却没有画出来或折着没展开的，取不到。"""
+    look = """<script>addEventListener('load',()=>setTimeout(()=>{const e=document.querySelector('BLOCK'),r=e&&e.getBoundingClientRect(),p=document.createElement('pre');
+      p.id='seen-by-user';p.textContent=e&&r.height>0&&r.width>0?e.innerText:'';document.body.replaceChildren(p)},600))</script>""".replace("BLOCK", block)
     with tempfile.TemporaryDirectory() as folder:
         shown = Path(folder) / "index.html"
         shown.write_text(page.read_text(encoding="utf-8").replace("<head>", f'<head><base href="{page.parent.as_uri()}/">', 1) + look, encoding="utf-8")
-        done = subprocess.run([tool, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={folder}/profile", "--window-size=1300,900", "--virtual-time-budget=6000", "--dump-dom", f"{shown.as_uri()}{SPOT}"], capture_output=True, text=True, timeout=90)
+        done = subprocess.run([tool, "--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={folder}/profile", "--window-size=1300,900", "--virtual-time-budget=6000", "--dump-dom", f"{shown.as_uri()}{spot}"], capture_output=True, text=True, timeout=90)
     found = re.search(r'<pre id="seen-by-user">(.*?)</pre>', done.stdout, re.S)
     return html.unescape(found[1]) if found else ""
 
@@ -1046,7 +1046,12 @@ def boarded(evidence: Path | None, result: dict) -> tuple[str, str]:
         return "lack", "脱敏摘要还没有出，或读不出来"
     if standing(result, []) not in summary["goal"]:
         return "fail", "脱敏摘要写的 M1 状态不是这一次的"
-    return "pass", f"浏览器打开 {page}{SPOT}，应当看到的 {len(due_on_page(plain))} 样都看得到，与这次的结果逐栏一致。脱敏摘要写的也是这一次的状态"
+    preview = evidence.parent / "board" / "share" / "预览.html"
+    if not preview.is_file():
+        return "lack", "脱敏预览还没有出"
+    if squeeze(standing(result, [])) not in squeeze(opened(preview, tool, "main", "")):
+        return "fail", "脱敏摘要的数据里有 M1 的状态，打开预览却看不到"
+    return "pass", f"浏览器打开 {page}{SPOT}，应当看到的 {len(due_on_page(plain))} 样都看得到，与这次的结果逐栏一致。脱敏预览打开也看得到这一次的状态"
 
 
 def standing(result: dict, changed: list[str]) -> str:

@@ -567,6 +567,14 @@ class BrowserTest(SummaryTest):
         self.assertEqual(told[3:], [["M2"], True, 11, 300])
         self.assertEqual(self.see("return [Q('#unit-M7').open,document.documentElement.scrollWidth<=innerWidth,innerWidth]", route="unit-M7", width=390), [True, True, 390])
 
+    def test_the_headline_is_on_the_first_page(self):
+        """首页要看得到那一句当前状态，只在数据里不算。"""
+        made = self.content
+        self.content = lambda *given, **more: {**made(*given, **more), "about": {"share": True, "goal": "某一项 证据不足"}}
+        self.checked(b="fail")
+        self.produced()
+        self.assertTrue(self.see("return Q('main').innerText.includes('某一项 证据不足')"))
+
     def test_no_sideways_scroll_on_a_phone(self):
         self.checked(b="fail")
         self.produced()
