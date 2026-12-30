@@ -19,7 +19,7 @@ const Accepted=(m,{esc,when,wrap})=>{
     ${miss.length?`<h4>还缺的证据</h4>${list(miss)}`:''}
     <h4>八项必要交付</h4>${table(['交付','判定','依据'],Object.entries(m.needs).map(([k,v])=>k.startsWith('P8')?[esc(k),'看终端','这一页就是被核的对象，由验收命令读这一页来判']:[esc(k),mark(v.state),esc(v.why)]))}
     <h4>九项指标</h4>${table(['指标','实测','判定'],Object.entries(m.metrics).map(([k,v])=>[esc(k),`${v.top}/${v.all} <small>${esc(v.unit)}</small>`,mark(v.state)]))}
-    <h4>已确认的缺陷和下一步</h4>${table(['编号','在哪一段','缺陷','这次','下一步'],m.known.filter(k=>k.open).map(k=>[k.id,esc(k.where),esc(k.text),esc(k.status),esc(k.next)]))}
+    <h4>已确认的缺陷和下一步</h4>${table(['编号','在哪一段','缺陷','这次','下一步'],m.known.filter(k=>k.open).map(k=>[`<span style="white-space:nowrap">${k.id}</span>`,esc(k.where),esc(k.text),esc(k.status),esc(k.next)]))}
     <h4>逐案：原话、生效字段、首次偏差和原件</h4>${m.cases.map(one).join('')}
     <h4>真实实发</h4>${table(['案例','次数','逐次累计','去重以后','可证实收','Token'],[...spent.map(([k,v])=>[esc(k),v.times,`${v.characters} 字`,`${v.distinct} 字`,v.received,v.tokens==null?'未知':v.tokens]),['合计',sum('times'),`${sum('characters')} 字`,`${sum('distinct')} 字`,sum('received'),spent.some(([,v])=>v.tokens==null)?'未知':sum('tokens')]])}<p><small>从历史账本逐次算。验收只回放，没有发新请求。费用没有计价依据，未知。</small></p>
     <h4>怎样处理</h4>${table(['谁来做','做什么'],m.work.map(([a,b])=>[esc(a),esc(b)]))}
