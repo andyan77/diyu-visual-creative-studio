@@ -35,15 +35,33 @@ class Frozen(unittest.TestCase):
 class Compare(unittest.TestCase):
     def test_each_field_of_each_requirement_is_compared(self):
         want = next(case for case in SPEC["cases"] if case["id"] == "改版")["want"]["requirements"]
-        self.assertEqual(m1.listed("M1 输出", "", want, want), [])
+        real = [{name: value for name, value in item.items() if name != "lands"} for item in want]
+        self.assertEqual(m1.listed("M1 输出", "", want, real), [])
         for n, item in enumerate(want):
             for field in m1.ROW:
                 if item.get(field) is None:
                     continue
-                got = copy.deepcopy(want)
+                got = copy.deepcopy(real)
                 got[n][field] = "别的"
                 with self.subTest(id=item["id"], field=field):
                     self.assertEqual([(one["object"], one["field"], one["due"], one["got"]) for one in m1.listed("M1 输出", "", want, got)], [(item["text"], field, item[field], "别的")])
+
+
+class BothWays(unittest.TestCase):
+    """没有写的多出来，要在它最早出现的那一处报，不能放过，也不能推给后一处。"""
+
+    def test_a_number_nobody_asked_for_is_told_where_it_first_appears(self):
+        case = SPEC["cases"][0]
+        seen = m1.look(ROOT / "src", case)
+        clean = m1.compare(case, SPEC["prefix"], seen)
+        for at, spot in (("原始输入", ("input", "commission")), ("M1 输出", ("intake", "commission")), ("M2 读取", ("m2", "effective"))):
+            for name in ("opportunities", "opportunity_limit", "max_outputs", "max_candidates", "discovery"):
+                got = copy.deepcopy(seen)
+                got[spot[0]][spot[1]][name] = 4
+                fresh = [item for item in m1.compare(case, SPEC["prefix"], got) if item not in clean]
+                with self.subTest(at=at, name=name):
+                    first = fresh[0]
+                    self.assertEqual((first["at"], first["object"].split()[-1], first["due"], first["got"]), (at, name, None, 4))
 
 
 class Command(unittest.TestCase):
