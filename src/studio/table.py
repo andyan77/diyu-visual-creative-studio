@@ -16,7 +16,7 @@ import cie
 from cie.matrix import PARAMETERS
 from contracts.codec import ContractError, added, digest, parse, text_digest
 from contracts.search import (
-    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Goal, Judgment, Material, Matrix, OperatorUse, Prepared,
+    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Force, Goal, Judgment, Material, Matrix, OperatorUse, Prepared,
     Relation, RequiredTask, Requirement, Rule, SharedDefault, State, View, Want,
 )
 from studio import experts
@@ -228,12 +228,14 @@ def classed(table: Table, texts: tuple[str, ...]) -> list[str]:
 
 @dataclass(frozen=True)
 class Asked:
-    """一次列举里的一条要求。quote 是委托里的原话。distinct 是原话里写明一共要交几个方案，rule 是这个数怎么算。"""
+    """一次列举里的一条要求。quote 是委托里的原话。distinct 是原话里写明一共要交几个方案，rule 是这个数怎么算。force 和 each 见 Requirement。"""
 
     quote: str
     text: str
     distinct: int | None = None
     rule: Rule | None = None
+    force: Force | None = None
+    each: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -249,7 +251,7 @@ UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10_000}
 DIGITS = {**{name: n for n, name in enumerate("零一二三四五六七八九")}, "两": 2}
 
 
-def _numbers(text: str) -> set[int]:
+def numbers(text: str) -> set[int]:
     """一句话里写出来的数目，认阿拉伯数字（可以带千位逗号、后面跟百千万）和中文数字。读不成一个数的不猜。"""
     found = set()
     for digits, unit, word in NUMBER.findall(text):
@@ -286,7 +288,7 @@ def _spoken(word: str) -> int | None:
 def miscounted(items: tuple[Asked, ...]) -> list[str]:
     """要交几个，只能照抄原话里的数目。"""
     return [f"“{item.quote}”里没有写要 {item.distinct} 个。distinct 只照抄原话里两个以上的数目，没有写就不写这一项"
-            for item in items if item.distinct is not None and (item.distinct < 2 or item.distinct not in _numbers(item.quote))]
+            for item in items if item.distinct is not None and (item.distinct < 2 or item.distinct not in numbers(item.quote))]
 
 
 @dataclass(frozen=True)
@@ -361,7 +363,8 @@ def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked
         Requirement(
             f"R{number}", item.quote, item.text if not other or other.text == item.text else f"{item.text.rstrip('。')}（另一次列成：{other.text}）", other is None,
             distinct=item.distinct if other and other.distinct == item.distinct else None,
-            rule=item.rule if other and (other.distinct, other.rule) == (item.distinct, item.rule) else None)
+            rule=item.rule if other and (other.distinct, other.rule) == (item.distinct, item.rule) else None,
+            force=item.force if other and other.force == item.force else None, each=item.each if other and other.each == item.each else None)
         for number, (item, other) in enumerate(found, 1))
 
 

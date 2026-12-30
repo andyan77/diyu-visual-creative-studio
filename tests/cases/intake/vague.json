@@ -1,0 +1,18 @@
+{
+  "schema": "commission/1",
+  "id": "vague",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "围绕这只陶瓶做几套摆法，两三套就行。可以垫木托，木头的东西都不要。",
+  "facts": [
+    {
+      "id": "vase",
+      "text": "陶瓶高 30 厘米，口窄，底平"
+    },
+    {
+      "id": "vase",
+      "text": "陶瓶高 40 厘米"
+    }
+  ]
+}

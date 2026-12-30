@@ -1,0 +1,63 @@
+{
+  "text": "围绕这只陶瓶做几套摆法，两三套就行。可以垫木托，木头的东西都不要。",
+  "version": "1",
+  "structured": false,
+  "goal": null,
+  "separate": null,
+  "requirements": [
+    {
+      "in": "可以垫木托",
+      "says": [
+        "木托"
+      ],
+      "force": "open"
+    },
+    {
+      "in": "木头的东西都不要",
+      "says": [
+        "木头"
+      ],
+      "force": "forbid"
+    },
+    {
+      "in": "两三套就行",
+      "says": [
+        "两三套"
+      ],
+      "force": "must",
+      "each": false
+    }
+  ],
+  "absent": [
+    "客厅",
+    "花",
+    "职业",
+    "上班",
+    "风格",
+    "不贵"
+  ],
+  "untold": [
+    "goal",
+    "distinct",
+    "separate",
+    "opportunities",
+    "opportunity_limit",
+    "max_outputs",
+    "max_candidates",
+    "discovery"
+  ],
+  "facts": {
+    "vase": [
+      "陶瓶高 30 厘米，口窄，底平",
+      "陶瓶高 40 厘米"
+    ]
+  },
+  "loose": [
+    "围绕这只陶瓶做几套摆法"
+  ],
+  "points": [
+    "clash",
+    "loose"
+  ],
+  "changes": []
+}

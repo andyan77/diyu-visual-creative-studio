@@ -323,7 +323,7 @@ class CheckedTest(PackingCase):
         self.assertIn("试排的结果：", again)
         Scribe.script["usage"] = [many]
         done = self.adapt(run_id="a2")
-        self.assertEqual((done["status"], done["complete"], set(done["files"])), ("GAP", False, {"usage", "commission", "matrix", "inventory"}))
+        self.assertEqual((done["status"], done["complete"], set(done["files"])), ("GAP", False, {"intake", "usage", "commission", "matrix", "inventory"}))
         self.assertEqual(self.go(done)["status"], "GAP")
 
     def test_what_the_lead_must_settle_first_is_listed_with_a_trial_plan(self):

@@ -76,6 +76,7 @@ class Want:
 
 
 Rule = Literal["about", "exact", "least", "most"]
+Force = Literal["must", "forbid", "prefer", "reference", "open", "differ"]
 
 
 @dataclass(frozen=True)
@@ -115,6 +116,9 @@ class Requirement:
     rule: Rule | None = added(None)
     # 这句说的是几份之间怎样才算不同：只在这几项关系上不同的不算。只说要明显不同、没有说怎样才算的为空列表。不是这类要求的为空。
     minor: tuple[str, ...] | None = added(None)
+    # 委托说这件事的强度，取值与 Ask.force 相同。each 是每一份都要守，还是整批里有就行。读不准的不填。
+    force: Force | None = added(None)
+    each: bool | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -184,7 +188,7 @@ class Ask:
     id: str
     quote: str
     text: str
-    force: Literal["must", "forbid", "prefer", "reference", "open", "differ"]
+    force: Force
     states: tuple[Chosen, ...] = ()
     need: str | None = None
     required: tuple[RequiredTask, ...] = ()

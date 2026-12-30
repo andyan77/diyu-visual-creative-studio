@@ -14,7 +14,7 @@ from typing import Literal
 
 from contracts.codec import digest, dump
 from contracts.search import (
-    Chosen, Commission, Confirmed, Conflict, DeliveryDirection, Material, Part, Relation, Requirement, SharedDefault, State, View,
+    Ask, Chosen, Commission, Confirmed, Conflict, DeliveryDirection, Material, Part, Relation, Requirement, SharedDefault, State, View,
 )
 from studio.table import Fate, Inventory, Item, Kind, Opened, Table, Use, Way
 
@@ -365,7 +365,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         if ask.force == "forbid" and groups:
             conflicts.append(Conflict(tuple(item for items in groups.values() for item in items), f"委托不许（“{ask.quote}”）"))
         if ask.need and ask.need not in needs:
-            made.unresolved.append({"id": ask.id, "kind": "ask", "text": f"要求“{ask.quote}”说的事 {ask.need} 不在专业声明里，只按文字送达", "blocks": []})
+            made.unresolved.append({"id": ask.id, "kind": "ask", "text": f"{worded(ask)}说的事 {ask.need} 不在专业声明里，只按文字送达", "blocks": []})
     asked = {ask.need: ask for ask in asks.values() if ask.need in needs and ask.force in ("must", "prefer")}
 
     # 专业约束。
@@ -434,7 +434,7 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
             ways.append(replace(item, operators=tuple(uses), serves=tuple(dict.fromkeys(serves.get(item.id, ()))), explore=item.explore or "专业声明列出的方向，委托没有限定"))
         else:
             made.left_out.append(f"方向 {item.id}：这次没有可做的操作")
-    made.unresolved += [{"id": ask.id, "kind": "ask", "text": f"要求“{ask.quote}”牵涉的几处，没有一个操作能一起变，只按文字送达", "blocks": []}
+    made.unresolved += [{"id": ask.id, "kind": "ask", "text": f"{worded(ask)}牵涉的几处，没有一个操作能一起变，只按文字送达", "blocks": []}
                         for ask in asked.values() if not any(ask.id in found for found in serves.values())]
 
     # 条目去向。创作者看得到的，是有操作要改的那几项关系里的变量。
@@ -478,15 +478,27 @@ def fated(requirements: tuple[Requirement, ...], asks: dict, fates: dict[str, Fa
     for item in requirements:
         ask = asks.get(item.id)
         if not ask:
-            fate = (fates or {}).get(item.id)
+            fate = _plain(item) or (fates or {}).get(item.id)
             if not fate and not item.distinct:
-                made.unresolved.append({"id": item.id, "kind": "ask", "text": f"要求“{item.quote}”没有写成字段，不知道落到哪里", "blocks": []})
+                made.unresolved.append({"id": item.id, "kind": "ask", "text": f"{worded(item)}没有写成字段，不知道落到哪里", "blocks": []})
             told.append(fate or Fate(item.id, why="还没有可靠的落点，等补成字段或由主责定"))
             continue
         told.append(Fate(
             item.id, ask.force in ("must", "forbid"), ask.required, ask.wanted, between=ask.between, minor=ask.minor if ask.minor is not None or ask.force != "differ" or ask.between else (),
             open=ask.text if ask.force == "open" else f"{FORCES[ask.force]}：{ask.text}" if ask.force in FORCES else None))
     return tuple(told)
+
+
+def _plain(item: Requirement) -> Fate | None:
+    """委托说清了强度、又不牵涉专业关系的，照它落实。说几份之间的、只对整批说的和强度没有定的，留给后面。"""
+    if item.force in ("must", "forbid"):
+        return Fate(item.id, True) if item.each and not item.distinct else None
+    return Fate(item.id, open=item.text if item.force == "open" else f"{FORCES[item.force]}：{item.text}") if item.force == "open" or item.force in FORCES else None
+
+
+def worded(item: Requirement | Ask) -> str:
+    """一条要求对外怎样称呼。几条要求可以引同一句原话，只写原话就分不清是哪一条。"""
+    return f"要求“{item.text}”" if item.text == item.quote else f"要求“{item.text}”（原话“{item.quote}”）"
 
 
 def dump_(item: Chosen) -> str:

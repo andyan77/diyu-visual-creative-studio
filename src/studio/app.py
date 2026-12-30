@@ -243,13 +243,14 @@ class Studio:
 
     def prepare(
         self, run_id: str, commission, material: dict, grant, expert: str, inventory=None, adjust=(), before=None, paths=None,
-        confirm: str | None = None, stand_in: bool = False, declared=None,
+        confirm: str | None = None, stand_in: bool = False, declared=None, intake: bool = False,
     ) -> dict:
         """读委托和专业资料，写出使用表、生效委托和矩阵，放在返回的 files 里，后两样直接交给 run。用法见 adapt。
 
         material 写明 name、version 和 text。重复执行相同的命令只取回，不重发。
         confirm 是用户或主责看过清单和委托原文之后的一句确认，演练时须写明 stand_in。
         declared 是这版资料的专业声明。写了就由程序逐案求值，只有声明里没有的才请模型看，见 declared.py。
+        intake 为真时只做委托接收，写出 intake 就停，见 accept.py。之后不带它再执行一次，接着往下做。
         """
         def work():
             with self.harness.lead(run_id, parse(Grant, grant).request_timeout_s):
@@ -259,7 +260,8 @@ class Studio:
                 if confirm is not None:
                     adapt.confirm(self.harness, run_id, self.harness.operator, confirm, stand_in)
                 try:
-                    return {"run_id": run_id, **adapt.Adapter(self.harness, run_id).run()}
+                    one = adapt.Adapter(self.harness, run_id)
+                    return {"run_id": run_id, **(one.accept() if intake else one.run())}
                 except adapt.Waiting as reason:
                     return {"status": "OK", "run_id": run_id, "complete": False, "next": [str(reason)], "files": {}}
         return self._guard(run_id, work)

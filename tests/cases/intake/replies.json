@@ -1,0 +1,26 @@
+{
+  "做好一套可以先交一套": [
+    {
+      "requirements": "[{\"quote\": \"核心商品只有它\", \"text\": \"陶瓶是唯一的核心商品\", \"force\": \"must\", \"each\": true}, {\"quote\": \"只换颜色或只换朝向不算不同\", \"text\": \"只更换颜色不能算作不同的摆法\", \"force\": \"differ\", \"each\": false}, {\"quote\": \"只换颜色或只换朝向不算不同\", \"text\": \"只更换朝向不能算作不同的摆法\", \"force\": \"differ\", \"each\": false}, {\"quote\": \"旁边放什么、给谁用，都由你们决定\", \"text\": \"旁边放什么和给谁用由创作者决定\", \"force\": \"open\", \"each\": true}, {\"quote\": \"最好有一套适合窗边\", \"text\": \"最好有一套摆法适合窗边\", \"force\": \"prefer\", \"each\": false}, {\"quote\": \"每套配一张正面图\", \"text\": \"每套摆法配一张正面图\", \"force\": \"must\", \"each\": true}, {\"quote\": \"给我 3 套明显不同的摆法\", \"text\": \"要 3 套明显不同的摆法\", \"force\": \"differ\", \"each\": false, \"distinct\": 3, \"rule\": \"about\"}, {\"quote\": \"瓶身不能贴东西\", \"text\": \"瓶身不能贴任何东西\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"旁边那张木桌照片只作参考\", \"text\": \"木桌照片只作参考\", \"force\": \"reference\", \"each\": true}]",
+      "separate": "{\"quote\": \"做好一套可以先交一套\", \"apart\": true}"
+    }
+  ],
+  "两三套就行": [
+    {
+      "requirements": "[{\"quote\": \"可以垫木托\", \"text\": \"可以在下面垫木托\", \"force\": \"open\", \"each\": true}, {\"quote\": \"木头的东西都不要\", \"text\": \"不能用木头的东西\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"两三套就行\", \"text\": \"要两三套\", \"force\": \"must\", \"each\": false}]",
+      "separate": "无"
+    }
+  ],
+  "5 套要一起交": [
+    {
+      "requirements": "[{\"quote\": \"核心商品只有它\", \"text\": \"陶瓶是唯一的核心商品\", \"force\": \"must\", \"each\": true}, {\"quote\": \"只换颜色或只换朝向不算不同\", \"text\": \"只更换颜色不能算作不同的摆法\", \"force\": \"differ\", \"each\": false}, {\"quote\": \"只换颜色或只换朝向不算不同\", \"text\": \"只更换朝向不能算作不同的摆法\", \"force\": \"differ\", \"each\": false}, {\"quote\": \"旁边放什么、给谁用，都由你们决定\", \"text\": \"旁边放什么和给谁用由创作者决定\", \"force\": \"open\", \"each\": true}, {\"quote\": \"最好有一套适合窗边\", \"text\": \"最好有一套摆法适合窗边\", \"force\": \"prefer\", \"each\": false}, {\"quote\": \"每套配一张正面图\", \"text\": \"每套摆法配一张正面图\", \"force\": \"must\", \"each\": true}, {\"quote\": \"给我恰好 5 套明显不同的摆法\", \"text\": \"恰好要 5 套明显不同的摆法\", \"force\": \"differ\", \"each\": false, \"distinct\": 5, \"rule\": \"exact\"}, {\"quote\": \"只能放在照片里那张木桌上\", \"text\": \"只能放在照片里的那张木桌上\", \"force\": \"must\", \"each\": true}]",
+      "separate": "{\"quote\": \"5 套要一起交\", \"apart\": false}"
+    }
+  ],
+  "放在窗边时，瓶身不能贴东西": [
+    {
+      "requirements": "[{\"quote\": \"放在窗边时，瓶身不能贴东西\", \"text\": \"放在窗边时，瓶身不能贴任何东西\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"放在桌上时可以贴标签\", \"text\": \"放在桌上时可以贴标签\", \"force\": \"open\", \"each\": true}, {\"quote\": \"放在桌上时可以贴标签，最多贴一张\", \"text\": \"放在桌上时，标签最多贴一张\", \"force\": \"must\", \"each\": true}, {\"quote\": \"除了木桌，别的台面都可以用\", \"text\": \"不能用木桌当台面\", \"force\": \"forbid\", \"each\": true}, {\"quote\": \"除了木桌，别的台面都可以用\", \"text\": \"木桌以外的台面都可以用\", \"force\": \"open\", \"each\": true}, {\"quote\": \"至少 2 套要能让一个人单手端走\", \"text\": \"至少 2 套摆法能让一个人单手端走\", \"force\": \"must\", \"each\": false}, {\"quote\": \"没有我同意，不要加别的商品\", \"text\": \"没有委托人同意，不能加别的商品\", \"force\": \"forbid\", \"each\": true}]",
+      "separate": "无"
+    }
+  ]
+}

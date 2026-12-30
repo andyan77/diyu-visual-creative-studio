@@ -1,0 +1,115 @@
+{
+  "text": "给这只陶瓶做几套摆法。放在窗边时，瓶身不能贴东西；放在桌上时可以贴标签，最多贴一张。除了木桌，别的台面都可以用。至少 2 套要能让一个人单手端走。没有我同意，不要加别的商品。",
+  "version": "1",
+  "structured": false,
+  "goal": null,
+  "separate": null,
+  "requirements": [
+    {
+      "in": "放在窗边时，瓶身不能贴东西",
+      "says": [
+        "窗边",
+        "瓶身",
+        "贴"
+      ],
+      "not": [
+        "桌上"
+      ],
+      "force": "forbid",
+      "each": true
+    },
+    {
+      "in": "放在桌上时可以贴标签，最多贴一张",
+      "says": [
+        "桌上",
+        "可以",
+        "标签"
+      ],
+      "not": [
+        "窗边"
+      ],
+      "force": "open"
+    },
+    {
+      "in": "放在桌上时可以贴标签，最多贴一张",
+      "says": [
+        "桌上",
+        "一张"
+      ],
+      "not": [
+        "窗边"
+      ],
+      "force": "must",
+      "each": true
+    },
+    {
+      "in": "除了木桌，别的台面都可以用",
+      "says": [
+        "木桌"
+      ],
+      "not": [
+        "以外",
+        "除了",
+        "其他",
+        "别的"
+      ],
+      "force": "forbid"
+    },
+    {
+      "in": "除了木桌，别的台面都可以用",
+      "says": [
+        "台面",
+        "可以"
+      ],
+      "force": "open"
+    },
+    {
+      "in": "至少 2 套要能让一个人单手端走",
+      "says": [
+        "至少",
+        "2",
+        "单手"
+      ],
+      "force": "must",
+      "each": false
+    },
+    {
+      "in": "没有我同意，不要加别的商品",
+      "says": [
+        "同意",
+        "商品"
+      ],
+      "force": "forbid"
+    }
+  ],
+  "absent": [
+    "客厅",
+    "花",
+    "职业",
+    "上班",
+    "风格",
+    "不贵"
+  ],
+  "untold": [
+    "goal",
+    "distinct",
+    "separate",
+    "opportunities",
+    "opportunity_limit",
+    "max_outputs",
+    "max_candidates",
+    "discovery"
+  ],
+  "facts": {
+    "vase": [
+      "陶瓶高 30 厘米，口窄，底平"
+    ]
+  },
+  "loose": [
+    "给这只陶瓶做几套摆法"
+  ],
+  "points": [
+    "loose"
+  ],
+  "changes": []
+}

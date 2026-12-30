@@ -1,0 +1,113 @@
+{
+  "text": "这是一只白色陶瓶，核心商品只有它。请围绕它给我 3 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。瓶身不能贴东西。最好有一套适合窗边。旁边那张木桌照片只作参考。每套配一张正面图。做好一套可以先交一套。",
+  "version": "1",
+  "structured": false,
+  "goal": {
+    "count": 3,
+    "rule": "about"
+  },
+  "separate": true,
+  "requirements": [
+    {
+      "in": "核心商品只有它",
+      "says": [
+        "唯一",
+        "陶瓶"
+      ],
+      "force": "must"
+    },
+    {
+      "in": "只换颜色或只换朝向不算不同",
+      "says": [
+        "颜色"
+      ],
+      "force": "differ"
+    },
+    {
+      "in": "只换颜色或只换朝向不算不同",
+      "says": [
+        "朝向"
+      ],
+      "force": "differ"
+    },
+    {
+      "in": "旁边放什么、给谁用，都由你们决定",
+      "says": [
+        "旁边"
+      ],
+      "force": "open"
+    },
+    {
+      "in": "旁边放什么、给谁用，都由你们决定",
+      "says": [
+        "给谁"
+      ],
+      "force": "open"
+    },
+    {
+      "in": "最好有一套适合窗边",
+      "says": [
+        "窗边"
+      ],
+      "force": "prefer",
+      "each": false
+    },
+    {
+      "in": "每套配一张正面图",
+      "says": [
+        "正面图"
+      ],
+      "force": "must",
+      "each": true
+    },
+    {
+      "in": "明显不同",
+      "says": [
+        "不同"
+      ],
+      "force": "differ"
+    },
+    {
+      "in": "瓶身不能贴东西",
+      "says": [
+        "贴"
+      ],
+      "force": "forbid",
+      "each": true
+    },
+    {
+      "in": "旁边那张木桌照片只作参考",
+      "says": [
+        "参考"
+      ],
+      "force": "reference"
+    }
+  ],
+  "absent": [
+    "客厅",
+    "花",
+    "职业",
+    "上班",
+    "风格",
+    "不贵"
+  ],
+  "untold": [
+    "opportunities",
+    "opportunity_limit",
+    "max_outputs",
+    "max_candidates",
+    "discovery"
+  ],
+  "facts": {
+    "vase": [
+      "陶瓶高 30 厘米，口窄，底平"
+    ]
+  },
+  "loose": [
+    "这是一只白色陶瓶"
+  ],
+  "points": [
+    "loose"
+  ],
+  "changes": []
+}

@@ -34,11 +34,13 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
     if spec.open and brief:
         commission.append(f"开放项：{'、'.join(spec.open)}")
     commission += [f"随附第 {n} 张图：{image.source}，{ROLES[image.role]}" for n, image in enumerate(spec.images, 1)]
-    return {
-        "commission": commission,
-        **{f"fact:{item.id}": [f"事实：{item.text}"] for item in spec.facts},
-        **{f"fixed:{item.id}": [f"必须保持：{item.text}"] for item in spec.fixed},
-    }
+    told = {"commission": commission}
+    for name, items in ((("fact", "事实"), spec.facts), (("fixed", "必须保持"), spec.fixed)):
+        for item in items:
+            # 同一个编号写了两条不同的，两条都带上，不让后一条盖掉前一条。
+            lines = told.setdefault(f"{name[0]}:{item.id}", [])
+            lines += [line for line in (f"{name[1]}：{item.text}",) if line not in lines]
+    return told
 
 
 def norm(matrix: Matrix) -> dict[str, list[str]]:

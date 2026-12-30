@@ -1,0 +1,89 @@
+{
+  "schema": "commission/1",
+  "id": "vase",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "这是一只白色陶瓶，核心商品只有它。请围绕它给我 3 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。瓶身不能贴东西。最好有一套适合窗边。旁边那张木桌照片只作参考。每套配一张正面图。做好一套可以先交一套。",
+  "facts": [
+    {
+      "id": "vase",
+      "text": "陶瓶高 30 厘米，口窄，底平"
+    }
+  ],
+  "goal": {
+    "count": 3,
+    "rule": "about",
+    "quote": "给我 3 套明显不同的摆法"
+  },
+  "separate": true,
+  "asks": [
+    {
+      "id": "R1",
+      "quote": "核心商品只有它",
+      "text": "每套都以这只陶瓶为唯一的核心商品",
+      "force": "must"
+    },
+    {
+      "id": "R2",
+      "quote": "给我 3 套明显不同的摆法",
+      "text": "几套之间要明显不同",
+      "force": "differ",
+      "minor": []
+    },
+    {
+      "id": "R3",
+      "quote": "只换颜色或只换朝向不算不同",
+      "text": "只换颜色，不算另一套",
+      "force": "differ",
+      "minor": [
+        "R2"
+      ]
+    },
+    {
+      "id": "R4",
+      "quote": "只换颜色或只换朝向不算不同",
+      "text": "只换朝向，不算另一套",
+      "force": "differ",
+      "minor": []
+    },
+    {
+      "id": "R5",
+      "quote": "旁边放什么、给谁用，都由你们决定",
+      "text": "旁边放什么、给谁用由创作者定",
+      "force": "open"
+    },
+    {
+      "id": "R6",
+      "quote": "瓶身不能贴东西",
+      "text": "瓶身不能贴东西",
+      "force": "forbid"
+    },
+    {
+      "id": "R7",
+      "quote": "最好有一套适合窗边",
+      "text": "最好有一套适合窗边",
+      "force": "prefer"
+    },
+    {
+      "id": "R8",
+      "quote": "旁边那张木桌照片只作参考",
+      "text": "木桌照片只作参考",
+      "force": "reference"
+    },
+    {
+      "id": "R9",
+      "quote": "每套配一张正面图",
+      "text": "每套配一张正面图",
+      "force": "must"
+    }
+  ],
+  "things": [
+    {
+      "id": "vase",
+      "text": "白色陶瓶",
+      "role": "core",
+      "source": "委托事实 vase"
+    }
+  ]
+}

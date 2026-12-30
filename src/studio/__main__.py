@@ -67,7 +67,8 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--declared-sha256", help="获准那一份专业声明文件的校验值。写了就先核对，不是那一份就不用。原文和摘要一起换过的，只有这样认得出")
     command.add_argument("--declared", type=Path, help="这版资料的专业声明，由专业方确认。写了就由程序逐案求值，只有声明里没有的才请模型看")
     command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
-    command.add_argument("--before", type=Path, help="旧的 usage.json。写了就列出换资料之后哪些条目和方向变了")
+    command.add_argument("--before", type=Path, help="上一次的 usage.json 或 intake.json。写了就列出委托和资料各变了什么")
+    command.add_argument("--intake", action="store_true", help="只做委托接收：列出每条要求和依据、数目、分交、还没有澄清的，写出 intake.json 就停。之后去掉它再执行一次，接着往下做，问过的不再问")
     command.add_argument("--confirm", metavar="依据", help="看过要求清单和委托原文，确认要求列全了，写一句依据")
     command.add_argument("--rehearse", action="store_true", help="这句确认是演练，不算用户的决定")
     command = commands.add_parser("extend", help="从一次已有的运行接续：开新运行，带来指定的方案和决定，只补获准的缺项")
@@ -155,9 +156,9 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
     out = options.out.expanduser().resolve()
     if in_repository(out):
         raise Refused("INVALID_INPUT", "结果目录在代码仓库内，请用 --out 指定仓库外的目录")
-    usage = out / "usage.json"
-    if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory")) and (
-            not usage.exists() or load(usage).get("run") != options.run):
+    mark = next((out / f"{name}.json" for name in ("usage", "intake") if (out / f"{name}.json").exists()), None)
+    if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory", "intake")) and (
+            not mark or load(mark).get("run") != options.run):
         raise Refused("CONFLICT", f"{out} 里已有别的运行写的文件，请换一个目录")
     if options.declared_sha256 and (not options.declared or hashlib.sha256(options.declared.read_bytes()).hexdigest() != options.declared_sha256.lower()):
         raise Refused("INVALID_INPUT", "专业声明不是获准的那一份：文件的校验值对不上")
@@ -167,13 +168,14 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
             "name": options.material_name or options.material.stem, "version": options.material_version, "text": options.material.read_text(encoding="utf-8")},
         load(options.grant), options.expert, *(load(path) if path else default for path, default in (
             (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse,
-        declared=load(options.declared) if options.declared else None)
+        declared=load(options.declared) if options.declared else None, intake=options.intake)
     files = result.pop("files", {})
     if files:
         # 图片仍只写本机路径，相对结果目录，所以这份委托可以直接交给 run。
-        files["commission"]["images"] = [
-            {**{name: image[name] for name in ("source", "version", "role")}, "path": os.path.relpath(paths[image["source"]].resolve(), out)}
-            for image in files["commission"].get("images", ())]
+        if "commission" in files:
+            files["commission"]["images"] = [
+                {**{name: image[name] for name in ("source", "version", "role")}, "path": os.path.relpath(paths[image["source"]].resolve(), out)}
+                for image in files["commission"].get("images", ())]
         out.mkdir(parents=True, exist_ok=True)
         for name, content in files.items():
             (out / f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

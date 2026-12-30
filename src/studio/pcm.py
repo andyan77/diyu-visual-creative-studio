@@ -19,7 +19,7 @@ from contracts.search import (
     Aim, Basis, Chosen, Commission, Conflict, DeliveryDirection, Effect, Material, OperatorUse, Relation, Requirement, State,
 )
 from studio import experts
-from studio.declared import Worked, fated
+from studio.declared import Worked, fated, worded
 from studio.table import Fate, Inventory, Opened, Table, Use, Way
 
 SCHEMA = "pcm-declarations/1-draft"
@@ -393,7 +393,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     needed = dict.fromkeys(ask.need for ask in asks.values() if ask.need in items and ask.force in ("must", "prefer"))
     for ask in asks.values():
         if ask.need and ask.need not in items:
-            out.unresolved.append({"id": ask.id, "kind": "fact", "text": f"要求“{ask.quote}”说的事 {ask.need} 不在专业声明里，只按文字送达", "blocks": []})
+            out.unresolved.append({"id": ask.id, "kind": "fact", "text": f"{worded(ask)}说的事 {ask.need} 不在专业声明里，只按文字送达", "blocks": []})
     # 委托说到的专业条目自己也是入口，连同以它为依据的机会列出的那几处。
     called = [*needed, *(name for item in items.values() if item.kind == "opportunity" and item.id in rules and {*rules[item.id].basis} & {*needed} for name in item.opens)]
     entries = [items[name].sameAs or name for name in (*called, *(entries or [name for name, item in items.items() if item.kind == "perspective"])) if name in items]

@@ -19,9 +19,9 @@ from typing import Literal
 
 from contracts.codec import ContractError, digest, dump, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ReturnContract
-from contracts.search import Adjustment, Commission, Confirmed, Material, Part, Requirement
+from contracts.search import Adjustment, Commission, Confirmed, Material, Part
 from harness import Harness, Refused
-from studio import declared, experts, pcm, table
+from studio import accept, declared, experts, pcm, table
 from studio.express import given, segments
 from studio.intake import chances
 from studio.review import UNCONFIRMED, untold
@@ -116,7 +116,8 @@ INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐�
 
 REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条一条核对有没有落实。只看这份委托，不补充它没有说的，也不评价。
 一条只写一件能单独判断做没做到的事。一句话里有两件事就列成两条，例如“要甲和乙”是甲一条、乙一条。
-要什么、给谁、要几样、用什么、不能怎样、交成什么样，都算要求。背景介绍和商品事实不算。已经写在“必须保持”里的不用再列。
+要什么、给谁、要几样、用什么、不能怎样、交成什么样，都算要求。明说留给创作者定的、只是偏好的、只作参考的，也各列一条，强度照原话写，不加重也不放宽。
+背景介绍和商品事实不算。已经写在“必须保持”里的不用再列。
 另外看委托有没有说各项能不能分开交，例如“做好一样先交一样”或“要一起交”。只认委托明说的，没有说就写无，不要推断。"""
 
 USAGE = """你是这份委托的专业主责。逐条判断专业资料里的条目这一次怎么用，把真正有选择余地的展开成变量，排出搜索方向。
@@ -238,19 +239,16 @@ class Adapter:
         self._ok(self.harness.resume(self.run_id, resend=False))
         if self.declared:
             return self._computed()
-        with ThreadPoolExecutor(max_workers=max(min(self.grant.concurrency, 3), 1)) as pool:
-            steps = [pool.submit(self._inventory), pool.submit(self._listed, 1), pool.submit(self._listed, 2)]
-        inventory, first, second = _all(steps)
-        if wrong := [*inventory[1], *first[1], *second[1]]:
-            return self._stopped("条目清单或要求没有列好", wrong)
-        inventory, (one, said), (two, again) = inventory[0], first[0], second[0]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            listing, taking = pool.submit(self._inventory), pool.submit(self._accepted)
+        (inventory, wrong), (heard, stopped) = _all([listing, taking])
+        if stopped:
+            return stopped
+        if wrong:
+            return self._stopped("条目清单没有列好", wrong)
         if wrong := table.adjusted(inventory, self.material.adjustments):
             return self._stopped("临时调整写得不对", wrong)
-        requirements = table.merged(self.commission, one, two)
-        # 两次读到的一样才算委托说了。只有一次读到、或读法相反的，请用户说清楚。
-        agreed = said if said and again and said.apart == again.apart else None
-        unsure = (said or again) if not agreed and self.commission.separate is None else None
-        count, vague = table.counted(self.commission, requirements, (*one, *two))
+        requirements, agreed, count = heard.requirements, heard.separate, heard.count
         wanted = self._materials(inventory, requirements, count)
 
         def read(answer: dict):
@@ -290,14 +288,14 @@ class Adapter:
             doubts = [{"id": name, **dump(item), "answer": next((item.why for item in replies if item.doubt == name), None),
                        "open": next((item.why for item in left if item.doubt == name), None)} for name, item in named.items()]
         usage = {
-            "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "material": dump(self.material),
+            "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "intake": dump(heard), "material": dump(self.material),
             "table": dump(made), "doubts": doubts, "inventory": dump(inventory), "matrix": digest(checked.matrix)}
         self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
-        return self._finished(made, checked, inventory, usage, unsure, [*([vague] if vague else []), *unread])
+        return self._finished(made, checked, inventory, usage, heard, unread)
 
     def _computed(self) -> dict:
         """有专业声明的：条目、适用、约束和可选范围都由程序算。要求已经写成字段的，整条路一次模型也不用。"""
-        made, asks = self.declared, self.commission.asks
+        made = self.declared
         listed_ = isinstance(made, declared.Declared)
         kit = declared if listed_ else pcm
         if made.material != self.material.ref:
@@ -305,21 +303,10 @@ class Adapter:
         inventory, wrong = self._inventory()
         if wrong := wrong or [*kit.misfit(made, inventory), *table.adjusted(inventory, self.material.adjustments)]:
             return self._stopped("条目清单、专业声明或临时调整没有对上", wrong)
-        said = unsure = None
-        if asks is None:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                first, second = _all([pool.submit(self._listed, 1), pool.submit(self._listed, 2)])
-            if wrong := [*first[1], *second[1]]:
-                return self._stopped("要求没有列好", wrong)
-            (one, said), (two, again) = first[0], second[0]
-            requirements, listed = table.merged(self.commission, one, two), (*one, *two)
-            if not (said and again and said.apart == again.apart):
-                said, unsure = None, (said or again) if self.commission.separate is None else None
-        else:
-            if wrong := [*table.misquoted(self.commission, asks), *(f"要求 {name} 写了不止一次" for name in sorted({item.id for item in asks if [each.id for each in asks].count(item.id) > 1}))]:
-                return self._stopped("委托里写成字段的要求对不上原文", wrong)
-            requirements, listed = tuple(Requirement(item.id, item.quote, item.text) for item in asks), ()
-        count, vague = table.counted(self.commission, requirements, listed)
+        got, stopped = self._accepted()
+        if stopped:
+            return stopped
+        requirements, said, count = got.requirements, got.separate, got.count
 
         def worked(source, **helps):
             found = kit.work(source, self.commission, requirements, inventory, self.material, **({} if listed_ else {"expert": self.expert}), **helps)
@@ -348,17 +335,37 @@ class Adapter:
         if wrong:
             return self._stopped("专业声明里的可比分类没有依据", wrong, requirements)
         usage = {
-            "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "material": dump(self.material),
+            "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "intake": dump(got), "material": dump(self.material),
             "table": dump(found.table), "doubts": [], "inventory": dump(inventory), "matrix": digest(checked.matrix), "declared": {
-                "ref": kit.ref(made), "schema": made.schema, "confirmed": made.standing, "inputs": found.inputs, "structured": asks is not None, "entries": found.entries, "laws": found.laws,
+                "ref": kit.ref(made), "schema": made.schema, "confirmed": made.standing, "inputs": found.inputs, "structured": got.structured, "entries": found.entries, "laws": found.laws,
                 "things": found.things, "unresolved": found.unresolved, "left_out": list(dict.fromkeys(found.left_out)), "assist": helped}}
         self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
-        return self._finished(found.table, checked, inventory, usage, unsure, [
-            *([vague] if vague else []), *(["专业声明是工程用的合成声明，不是正式专业资料，不能据此说正式资料已经接入"] if made.standing["stand_in"] else []),
+        return self._finished(found.table, checked, inventory, usage, got, [
+            *(["专业声明是工程用的合成声明，不是正式专业资料，不能据此说正式资料已经接入"] if made.standing["stand_in"] else []),
             *([f"专业声明是候选稿（{made.schema}，{made.version} 版），用户只授权联调，没有正式采用"] if made.standing.get("draft") else []),
             *([helped["note"]] if helped["note"] else []), *(f"没有采用的解读：{line}" for line in helped["refused"]),
             *(f"只记下、等专业方确认的限制：{item['text']}（“{item['quote']}”）" for item in helped["proposed"]),
             *(f"待证：{item['text']}" for item in found.unresolved)])
+
+    def _accepted(self) -> tuple[accept.Intake | None, dict | None]:
+        """委托接收，两条路都只走这一处。返回（收下的，停下的结果）。收下的存进运行，随时能重新读出来。"""
+        if wrong := accept.misfit(self.commission):
+            return None, self._stopped("委托写成字段的内容对不上", wrong)
+        first = second = None
+        if self.commission.asks is None or not self.declared:
+            with ThreadPoolExecutor(max_workers=max(min(self.grant.concurrency, 2), 1)) as pool:
+                (first, bad), (second, worse) = _all([pool.submit(self._listed, 1), pool.submit(self._listed, 2)])
+            if wrong := [*bad, *worse]:
+                return None, self._stopped("要求没有列好", wrong)
+        got = accept.accepted(self.run_id, self.commission, self.material, self.grant, first, second, self.before)
+        self.harness.record(self.run_id, "intake", "intake", got, revise=True)
+        return got, None
+
+    def accept(self) -> dict:
+        """只做委托接收就停，不读专业资料的内容。同一个运行之后照常适配，已经问过的不再问。"""
+        self._ok(self.harness.resume(self.run_id, resend=False))
+        got, stopped = self._accepted()
+        return stopped or {"status": "OK", "complete": True, "requirements": dump(got.requirements), "notices": got.notices, "files": {"intake": dump(got)}}
 
     def _doubtful(self, found, doubts, inventory: Inventory) -> dict[str, list[str]]:
         """只给有疑问的几条的原文、它们挡住的约束，和已经定了的变量，不给整份资料。"""
@@ -490,7 +497,7 @@ class Adapter:
                 said = _one(Said, said, "separate", wrong)
             return (found, said), [*wrong, *table.misquoted(self.commission, (*found, *([said] if said else ()))), *table.miscounted(found)], []
         return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目、没有说死',
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目、没有说死。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
             "separate": '委托明说各项可以分开交，或须一起交的，写 {"quote":"原话，逐字照抄","apart":true 或 false}，true 是可以分开。没有说就写 无'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:
@@ -627,7 +634,7 @@ class Adapter:
             "status": "GAP", "complete": False, "reasons": [f"{what}，没有写出委托和矩阵。要重新来，请改好委托、资料或调整，换一个运行 ID", *wrong],
             **({"requirements": dump(requirements)} if requirements else {}), "files": {}}
 
-    def _finished(self, made: Table, checked: Checked, inventory: Inventory, usage: dict, unsure: Said | None, unread: list[str]) -> dict:
+    def _finished(self, made: Table, checked: Checked, inventory: Inventory, usage: dict, got: accept.Intake, unread: list[str]) -> dict:
         commission = checked.commission
         if saved := self.harness.recorded(self.run_id, "confirmed").get("requirements"):
             commission = replace(commission, prepared=replace(commission.prepared, confirmed=parse(Confirmed, saved)))
@@ -639,9 +646,8 @@ class Adapter:
             *([f"这份委托按只出文字处理，不出图，所以{self.expert}的展示规范这次用不上。要图请在委托里写明"] if self.norm and not checked.matrix.views else []),
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
-            *(f"要求 {item.id}“{item.text}”只有一次列举列出它，请看一眼" for item in prepared.requirements if item.alone),
+            *got.notices,
             *(f"要求 {item.id}“{item.text}”{untold(item)}" for item in prepared.requirements if item.why),
-            *([f"委托里“{unsure.quote}”是不是说各项{'可以分开交' if unsure.apart else '须一起交'}，两次读法不一致，没有采用。请在委托写明 separate"] if unsure else []),
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
             *([told] if (told := table.few(checked)) else []),
@@ -663,9 +669,10 @@ class Adapter:
             **({"reasons": list(checked.short)} if checked.short else {}), **({"estimate": checked.estimate} if checked.estimate else {}),
             **({"needs": [{"question_id": item.id, "kind": item.kind, "text": item.text, "answer_by": item.answer_by} for item in checked.needs]} if checked.needs else {}),
             **({"conflicts": [item.reason for item in made.conflicts]} if made.conflicts else {}),
-            **({"changes": table.changes(self.before, made, inventory, self.material)} if self.before else {})}
+            **({"changes": table.changes(self.before, made, inventory, self.material)} if self.before and "table" in self.before else {}),
+            **({"commission_changes": dump(got.changes)} if got.changes else {})}
         return {**result, "files": {
-            "usage": usage, "commission": dump(commission), "matrix": dump(checked.matrix), "inventory": {**dump(inventory), "unassigned": rest}}}
+            "intake": dump(got), "usage": usage, "commission": dump(commission), "matrix": dump(checked.matrix), "inventory": {**dump(inventory), "unassigned": rest}}}
 
 
 def start(harness: Harness, run_id: str, commission, material: dict, grant, expert: str, inventory=None, adjust=(), before=None, admit=None, claims=None) -> None:
