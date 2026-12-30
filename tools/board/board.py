@@ -26,10 +26,11 @@ except ModuleNotFoundError:
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import cases  # noqa: E402
 import ledger  # noqa: E402
+import m1  # noqa: E402
 import share  # noqa: E402
 
 STATES = {
@@ -403,6 +404,21 @@ def collect(root: Path, folder: Path) -> str | None:
     return target.name
 
 
+def accepted(root: Path, folder: Path) -> dict | None:
+    """M1 验收命令写下的结果，原样给网页看，这里不另判。只收连私有证据一起判过的。代码或案例变过的标成旧的。"""
+    made = root / "build" / "m1.json"
+    if made.exists() and not (found := json.loads(made.read_bytes()))["public"]:
+        target = folder / "m1" / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(found['at']))}-{found['commit'][:7]}.json"
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(made.read_bytes())
+    kept = sorted((folder / "m1").glob("*.json"))
+    if not kept:
+        return None
+    last = json.loads(kept[-1].read_text(encoding="utf-8"))
+    return {"mark": last["mark"], "fresh": last["files"] == m1.basis(), "path": str(kept[-1]), "times": len(kept), **{name: value for name, value in last.items() if name not in ("mark", "files", "tests")}, "tests": len(last["tests"])}
+
+
 def inside_repository(place: Path) -> bool:
     return any((folder / ".git").is_file() or (folder / ".git" / "HEAD").is_file() for folder in (place, *place.parents))
 
@@ -450,6 +466,7 @@ def main(words=None) -> int:
         "commit": git(ROOT, "rev-parse", "HEAD").strip(), "committed": float(git(ROOT, "show", "-s", "--format=%ct", "HEAD")), "changed": bool(git(ROOT, "diff", "--name-only", "HEAD", "--", "src", "tests", "tools").strip()),
         "at": time.time(), "files": working_files(ROOT), "known": symbols(ROOT), "reached": reach(ROOT)}
     content = build(evidence, definitions(), head)
+    content["m1"] = accepted(ROOT, folder)
     # 摘要页出不出得来，都不影响本机这一页。
     content["share"] = share.produce(content, folder.parent / "share", evidence.sources.get("upload"), ROOT)
     page = write(out, content, evidence)
@@ -458,6 +475,8 @@ def main(words=None) -> int:
         counted[result["state"]] = counted.get(result["state"], 0) + 1
     print(f"已写出 {page}\n检查记录 {taken or '没有新的'}，指标 " + "，".join(f"{STATES[state][0]} {counted[state]}" for state in STATES if state in counted))
     print(f"可上传的摘要：{content['share']['why']}" + (f"，快照 {content['share']['snapshot']}，{content['share']['bytes'] // 1024} KB" if "snapshot" in content["share"] else ""))
+    if content["m1"]:
+        print(f"M1 验收 {content['m1']['mark']}{'' if content['m1']['fresh'] else '，之后代码或案例改过，要重跑'}")
     for item in content["broken"]:
         print(f"读不出：{item['what']}，{item['why']}")
     return code

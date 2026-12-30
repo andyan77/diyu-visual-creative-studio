@@ -114,3 +114,9 @@ BOARD_BROWSER=<chrome 路径> uv run --no-cache --offline --no-project --python 
 ```bash
 uv run --no-cache --offline --no-project --python 3.12 tools/board/test_board.py
 ```
+
+## M1 验收的结果
+
+`tools/m1.py --evidence 私有证据目录` 写出 `build/m1.json`，重出工作台时原样收进证据目录的 `m1/`，在 M1 那一行展开看。网页不另判，代码、案例或规则改过就标明结论不再算数。只看公开案例的那种结果不收。
+
+先跑一次验收（这时工作台一项是证据不足），重出工作台，再跑一次就核得到。结果的编号不含时间和工作台那一项，所以两次相同。私有页不带这份结果，只带指标的状态，字段名单不变。

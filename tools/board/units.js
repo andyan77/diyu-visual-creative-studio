@@ -104,13 +104,13 @@ const Units=(UNITS,BLOCKS,FRESH,seen)=>{
     return `<section><h3>四　证据与处置</h3>${on.map(x=>`<p>${chip(tone(x),`阻断${x.b.mark}${x.mark}`)} ${esc(x.b.name)}。原来：${esc(x.was.why)}。现在：${esc(x.now.why)}。独立审查：${esc(x.review.why)}</p>`).join('')}${bad.map(i=>`<h4>${a(to.item(i.id),`${i.id} ${i.title}`)}</h4>${spots(i)}`).join('')||'<p>现在没有实测不符的指标。</p>'}
       ${past.length?`<details><summary>以前查明、现在不再复现的 ${past.length} 处</summary>${past.map(i=>`<h4>${esc(i.id)}</h4>${spots(i)}`).join('')}</details>`:''}<p>没有过的几项影响到：${down.map(d=>a(to.unit(d.id),d.id==='13'?d.name:`${d.id} ${d.name}`)).join('、')||'没有'}</p><p>证据编号：${nos.map(no=>to.record(no)?a(to.record(no),no):`<code>${esc(no)}</code>`).join('　')||'还没有'}</p></section>`;
   };
-  const body=u=>{const all=own(u),l=all.filter(hit);return `<div class="in">${active()?`<p>筛选后看其中 ${l.length} 项，本单元共 ${all.length} 项。</p>`:''}${running(u)}${metrics(l)}${tests(l)}${evidence(u,l)}</div>`};
+  const body=u=>{const all=own(u),l=all.filter(hit);return `<div class="in">${u.id==='M1'&&seen.m1?seen.m1():''}${active()?`<p>筛选后看其中 ${l.length} 项，本单元共 ${all.length} 项。</p>`:''}${running(u)}${metrics(l)}${tests(l)}${evidence(u,l)}</div>`};
 
   // ---- 首页的十行 ----
   const row=u=>{
     const l=own(u),k=l.filter(hit).length,f=focus(u);
     if(active()&&!k)return '';
-    return `<details class="unit" id="unit-${u.id}" data-unit="${u.id}" ${open.has(u.id)?'open':''}><summary><div class="who"><b>${esc(`${u.id} ${u.name}`)}</b><p>要交：${esc(u.give)}</p>${active()?`<p><small>命中 ${k} 项，本单元 ${l.length} 项</small></p>`:''}</div>
+    return `<details class="unit" id="unit-${u.id}" data-unit="${u.id}" ${open.has(u.id)?'open':''}><summary><div class="who"><b>${esc(`${u.id} ${u.name}`)}</b>${u.now?`<p><span class="fresh">${esc(u.now)}</span></p>`:''}<p>要交：${esc(u.give)}</p>${active()?`<p><small>命中 ${k} 项，本单元 ${l.length} 项</small></p>`:''}</div>
       <div><p><small>主指标目标</small><br>${esc(u.goal)}</p><p><small>有据实测</small><br>${reading(u)}</p><p><small>还缺：${esc(u.lack)}</small></p></div>
       <div class="five">${FACES.map(([id,t])=>`<span><small>${t}</small>${four.show(four.cell(l,id))}</span>`).join('')}</div>
       <div><p><small>差在哪里</small><br>${f.say.map(esc).join('<br>')||'没有'}</p><p><small>下一步</small><br>${esc(f.next)}</p></div></summary>${open.has(u.id)?body(u):''}</details>`;

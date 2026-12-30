@@ -1260,8 +1260,36 @@ title = "参考、限定和撤回各照原话生效"
 expect = "参考不变成必选，限定解除后恢复开放，锁定和替换同一件先解冲突，新要求另立版本"
 clause = "M1 持续探索验收，续验 B、D、F"
 since = 2026-12-29T17:04:27-08:00
-tests = []
-code = ["src/studio/adapt.py", "src/studio/table.py"]
+tests = ["studio.test_intake.VersionTest.*"]
+code = ["src/studio/accept.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["02", "05", "11"]
+
+[[indicator]]
+id = "01-6"
+node = "01"
+layer = "eng"
+lines = [1, 2, 5]
+works = [1]
+title = "原话里说的每一条都读得对，说不清的都列着"
+expect = "只给一件商品不添限制。没说、明说开放、未知和不许不混。一句话里的几条各归各。漏的、矛盾的、两次读法不同的都提示"
+clause = "M1 前置准备裁决第五节 1 至 6、9"
+since = 2026-12-29T20:30:00-08:00
+tests = ["studio.test_intake.ReadTest.*", "studio.test_intake.DoubtTest.*"]
+code = ["src/studio/accept.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["02", "05", "11"]
+
+[[indicator]]
+id = "01-7"
+node = "01"
+layer = "eng"
+lines = [3, 5, 6]
+works = [1, 2]
+title = "专业适配读的就是委托接收交出的那一份"
+expect = "要求、强度、套数和分交一条不少，发去解读时分得清是哪一条。发给模型的只有它需要的，不沿用别的委托"
+clause = "M1 前置准备裁决第四、六、七节"
+since = 2026-12-29T20:30:00-08:00
+tests = ["studio.test_intake.HandedOnTest.*", "studio.test_intake.ContextTest.*"]
+code = ["src/studio/accept.py", "src/studio/adapt.py", "src/studio/declared.py", "src/studio/pcm.py", "src/studio/express.py"]
 down = ["02", "05", "11"]
 
 [[indicator]]
@@ -1772,7 +1800,8 @@ user = "适配、试排、履约"
 kind = "计算"
 goal = "数量和范围每项都有原话可依，越权和冲突为 0，没有澄清的都列着"
 seen = ["own.要求去向"]
-lack = "套数怎样影响整程，要一次只给套数的同版运行"
+lack = "自相矛盾的两条和说不死的数目还不会提示。接续和锁定没有经过委托接收。真实读原话只有几次"
+now = "当前施工"
 
 [[unit]]
 id = "M2"

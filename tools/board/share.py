@@ -275,7 +275,7 @@ def framed(name: str, plan: dict) -> str:
         "LATER": {item["id"]: item["later"] for item in plan.get("indicator", []) if item.get("later")}, "FRESH": {item["id"]: True for item in plan.get("indicator", []) if item.get("since")}}
     read = lambda part: (HERE / part).read_text(encoding="utf-8")
     script = "\n".join([*(f"const {key}={text(value)};" for key, value in fixed.items()), *map(read, ("risks.js", "facets.js", "units.js"))])
-    return read(name).replace("/*UNITS*/", read("units.css")).replace("/*RISKS*/", script).replace("/*CASES*/", read("cases.js"))
+    return read(name).replace("/*UNITS*/", read("units.css")).replace("/*RISKS*/", script).replace("/*CASES*/", read("cases.js") + read("m1.js"))
 
 
 class Outlet:

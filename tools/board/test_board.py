@@ -551,6 +551,36 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("board", (ROOT / "tools" / "check.py").read_text(encoding="utf-8").replace("tools/board/README.md", ""))
 
 
+class AcceptedTest(unittest.TestCase):
+    """M1 验收的结果原样收进来。旧的、只看公开案例的和没有的，都不会被当成现在通过。"""
+
+    def setUp(self):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.root, self.folder = Path(place.name) / "code", Path(place.name) / "evidence"
+        (self.root / "build").mkdir(parents=True)
+
+    def put(self, at=1.0, **more):
+        made = {"schema": "m1/1", "at": at, "public": False, "commit": "abcdef1", "mark": "m", "files": board.m1.basis(), "tests": {}, "A": "pass", **more}
+        (self.root / "build" / "m1.json").write_text(json.dumps(made), encoding="utf-8")
+        return board.accepted(self.root, self.folder)
+
+    def test_nothing_run_is_nothing_passed(self):
+        self.assertIsNone(board.accepted(self.root, self.folder))
+
+    def test_public_cases_alone_are_not_taken(self):
+        self.assertIsNone(self.put(public=True))
+
+    def test_what_was_run_on_other_code_is_marked_old(self):
+        self.assertTrue(self.put()["fresh"])
+        self.assertFalse(self.put(at=2.0, files={"src/studio/accept.py": "旧"})["fresh"])
+
+    def test_the_latest_is_shown_and_a_failure_stays_a_failure(self):
+        self.put()
+        found = self.put(at=90000.0, A="fail", mark="n")
+        self.assertEqual((found["A"], found["mark"], found["times"]), ("fail", "n", 2))
+
+
 if __name__ == "__main__":
     os.chdir(ROOT)
     unittest.main()

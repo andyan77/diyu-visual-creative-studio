@@ -132,6 +132,8 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
                 out["asked"], out["downstream"] = len(asked), len([name for name in asked if not name.startswith("requirements-")])
                 again = json.loads(json.dumps(go(studio("two"))["files"].get("intake"), ensure_ascii=False))
                 out["same"], out["digest"] = again == got, sha(json.dumps(got, ensure_ascii=False, sort_keys=True).encode())
+                out["trail"] = trail(one, case["name"])
+                out["stages"]["M1"] += [f"交出的结果少了 {name}" for name, *_ in read(CASES / "acceptance.json")["contract"] if name not in got]
                 out["traced"] = traced(got, commission, one, case["name"], asked)
                 out["characters"] = sum(len(text) for text in set(Reader.asked))
                 out["points"], out["intake"] = [[item["kind"], item["text"]] for item in got["points"]], got
@@ -188,6 +190,12 @@ def kept(real: dict) -> dict[tuple[str, str], list]:
         found[sha(text), place] = body["items"] if isinstance(body, dict) else body
     database.close()
     return found
+
+
+def trail(studio, run: str) -> list[dict]:
+    """每次提问实际发出的全文和收到的原返。"""
+    found = [studio.query(run, item["requests"][-1]["request_id"])["request"] for item in studio.harness.query(run)["positions"]]
+    return [{name: item.get(name) for name in ("position", "sent_text", "raw", "visibility")} for item in found]
 
 
 def traced(got: dict, commission: dict, studio, run: str, asked) -> list[int]:
@@ -382,7 +390,7 @@ def boarded(evidence: Path | None, mark: str | None) -> tuple[str, str]:
     page = evidence and evidence.parent / "board" / "page" / "index.html"
     if not page or not page.is_file():
         return "lack", "没有找到本机工作台的页面"
-    found = re.search(r'"m1":\{"mark":"(\w+)"', page.read_text(encoding="utf-8"))
+    found = re.search(r'"m1": \{"mark": "(\w+)"', page.read_text(encoding="utf-8"))
     if not found:
         return "lack", "工作台还没有收进 M1 验收的结果"
     return ("pass", f"{page}#unit-M1 与这次的结果一致") if found[1] == mark else ("lack", f"工作台上是另一次的结果（{found[1]}），要先收进这一次的再重出页面")
@@ -415,7 +423,7 @@ def accept(evidence: Path | None, public: bool) -> dict:
         "schema": "m1/1", "at": time.time(), "public": public, "commit": git("rev-parse", "HEAD"), "changed": git("status", "--porcelain", "--untracked-files=no").splitlines(), "basis": sha(json.dumps(files, sort_keys=True).encode())[:12], "files": files,
         "inputs": {case["name"]: {"kind": case["kind"], "path": case["path"], "commission": sha(Path(case["commission"]).read_bytes())[:12], "expected": sha(Path(case["expected"]).read_bytes())[:12],
                                   "material": f"{case.get('material_name', '编造的样例手册')} {sha(Path(case['material']).read_bytes())[:12]}", "declared": case.get("declared") and sha(Path(case["declared"]).read_bytes())[:12]} for case in (*open_plan, *private)},
-        "cases": cases, "errors": [{name: item[name] for name in ("id", "kind", "text", "at", "found", "said")} for item in errors], "tests": tests, "lost": lost, **judge(spec, facts), "about": spec["about"],
+        "cases": cases, "errors": [{name: item[name] for name in ("id", "kind", "text", "at", "found", "said")} for item in errors], "tests": tests, "lost": lost, **judge(spec, facts), "about": spec["about"], "contract": spec["contract"], "work": spec["work"],
         "requirements": [{name: item[name] for name in ("id", "text", "lines", "tests", "errors")} for item in spec["requirements"]]}
     result["mark"] = core(result)
     return {**result, **judge(spec, {**facts, "board": boarded(evidence, result["mark"])})}
