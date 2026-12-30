@@ -26,16 +26,19 @@ def check(want: dict, got: dict) -> list[str]:
             wrong.append(f"{what}：应为 {one}，实际 {two}")
     used = set()
     for item in want["requirements"]:
+        forces = item["force"] if isinstance(item["force"], list) else [item["force"]]
         near = [row for row in rows if (row["quote"] in item["in"] or item["in"] in row["quote"]) and all(any(one in row["text"] for one in word.split("|")) for word in item["says"]) and not any(word in row["text"] for word in item.get("not", ()))]
         used |= {row["id"] for row in near}
         name = f"“{item['in']}”里说{'、'.join(item['says'])}的那条"
         if not near:
             wrong.append(f"漏了或错绑了：{name}")
-        elif not any(row.get("force") in (item["force"] if isinstance(item["force"], list) else [item["force"]]) for row in near):
+        elif len(forces) > 1 and any(not row.get("force") and any(each["kind"] == "force" and f"要求 {row['id']}“" in each["text"] for each in got["points"]) for row in near):
+            continue  # 原文有合理歧义，程序没有硬定，列成了待澄清，这样是对的。
+        elif not any(row.get("force") in forces for row in near):
             wrong.append(f"强度不对：{name}应为 {item['force']}，实际 {[row.get('force') for row in near]}")
         elif not got["structured"] and "each" in item and not any(row.get("each") == item["each"] for row in near):
             wrong.append(f"范围不对：{name}应为{'每份都要' if item['each'] else '整批里有就行'}")
-    wrong += [f"多出一条：{row['id']}“{row['text']}”" for row in rows if row["id"] not in used]
+    wrong += [f"多出一条：{row['id']}“{row['text']}”" for row in rows if row["id"] not in used and not any(row["quote"] in item for item in want.get("may", ()))]  # may 是原文里有、列不列都行的
     wrong += [f"引的不是原话：{row['id']}“{row['quote']}”" for row in rows if row["quote"] not in want["text"]]
     told = "".join(row["text"] for row in rows)
     wrong += [f"凭空多出“{word}”" for word in want["absent"] if word in told]

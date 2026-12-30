@@ -23,6 +23,28 @@
       ]
     },
     {
+      "name": "twice",
+      "path": "A",
+      "fates": [
+        [
+          "颜色",
+          {
+            "minor": [
+              "R2"
+            ]
+          }
+        ],
+        [
+          "朝向",
+          {
+            "why": "没有对应的关系"
+          }
+        ]
+      ],
+      "of": "raw",
+      "turns": "twice.json"
+    },
+    {
       "name": "full",
       "path": "B",
       "fates": []
@@ -40,7 +62,7 @@
     {
       "name": "revised",
       "path": "D",
-      "before": "raw",
+      "before": "twice",
       "fates": [
         [
           "颜色",
@@ -115,7 +137,8 @@
       ],
       "errors": [
         "E07",
-        "E13"
+        "E13",
+        "E18"
       ]
     },
     {
@@ -163,7 +186,8 @@
         "test_intake.VersionTest.test_pictures_are_told_apart_by_content_and_order"
       ],
       "errors": [
-        "E12"
+        "E12",
+        "E19"
       ]
     },
     {
@@ -420,6 +444,24 @@
       "old": "return Fate(item.id, True) if item.each and not item.distinct else None",
       "new": "return Fate(item.id, True) if not item.distinct else None",
       "at": "M2"
+    },
+    {
+      "id": "E18",
+      "kind": "语义错绑",
+      "text": "两次列举配对时先看引文位置，“搭配包”配上“搭配配饰”，大衣案例真实读出来的",
+      "file": "src/studio/table.py",
+      "old": "        return 2 * both.total() / (len(a.text) + len(b.text)) + (0.01 if same else 0) or 0.001\n",
+      "new": "        return 1 + alike if same else alike\n",
+      "at": "M1"
+    },
+    {
+      "id": "E19",
+      "kind": "撤回失效",
+      "text": "两版都有的原句，换了引法就报成用户改过",
+      "file": "src/studio/accept.py",
+      "old": "            mine.pop(name, None)\n",
+      "new": "            pass\n",
+      "at": "M1"
     }
   ],
   "known": [
@@ -473,6 +515,16 @@
       "where": "交接",
       "text": "没有专业声明、整张表由模型起草的那条路，没有把要求的强度写给起草的一方",
       "next": "M2 施工时一并处理，改了提问文字要重新实测"
+    },
+    {
+      "id": "B08",
+      "where": "M1",
+      "text": "一句话的几样东西被分开引，剩下的“都由你们决定”单独报成没有归入，是多余的提示",
+      "case": "twice",
+      "needs": {
+        "absent": "都由你们决定"
+      },
+      "next": "和 B02 一起改提示的取舍，不能因此漏掉真没归入的"
     }
   ]
 }

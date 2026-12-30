@@ -67,7 +67,7 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
 
     class Reader(ControlledExecutor):
         """列举取预设的或存下的真实原返。局部求助只凭那一行写的字认是哪一条，分不清就只能取头一个。"""
-        saved, fates, asked, missing = {}, [], [], []
+        saved, fates, asked, missing, home = None, [], [], [], None
 
         def _answer(self, request, text, fault, pictures):
             usual = super()._answer(request, text, None, pictures)
@@ -80,10 +80,13 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
                 return Receipt("completed", json.dumps([{"answers": "[]", "limits": "[]", "requirements": json.dumps(rows, ensure_ascii=False)}], ensure_ascii=False), received_digest=usual.received_digest)
             if self.saved is None:
                 return usual
-            if (kept := self.saved.get(sha(text.encode()))) is None:
+            # 两次列举问的是同一份，按请求号查是哪一次，每次回放都给当时那一次的。
+            with sqlite3.connect(self.home / "harness.sqlite3") as ledger:
+                place, = ledger.execute("SELECT position FROM requests WHERE request_id = ?", (request.request_id,)).fetchone()
+            if (kept := self.saved.get((sha(text.encode()), place)) or self.saved.get(place.partition("/")[0])) is None:
                 self.missing.append(text[:40])
                 return Receipt("failed", "", received_digest=usual.received_digest, note="没有这一份提问的真实原返")
-            return Receipt("completed", json.dumps(kept.pop(0) if len(kept) > 1 else kept[0], ensure_ascii=False), received_digest=usual.received_digest)
+            return Receipt("completed", json.dumps(kept, ensure_ascii=False), received_digest=usual.received_digest)
 
     results, made = [], {}
     for case in plan:
@@ -95,11 +98,12 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
                 commission, paths = attach(source, Path(case["commission"]).parent)
                 grant, material = read(Path(case["grant"])), Path(case["material"]).read_text(encoding="utf-8")
                 claims, listing = (read(Path(case[name])) if case.get(name) else None for name in ("declared", "inventory"))
-                Reader.saved, Reader.fates, Reader.asked, Reader.missing = kept(case["real"]) if case.get("real") else None, case.get("fates", []), [], []
+                Reader.saved = kept(case["real"]) if case.get("real") else {name: [items] for name, items in read(CASES / case["turns"]).items()} if case.get("turns") else None
+                Reader.fates, Reader.asked, Reader.missing = case.get("fates", []), [], []
                 given = {"name": case.get("material_name", "样例手册"), "version": case.get("material_version", "1"), "text": material}
 
                 def studio(name: str):
-                    where = Path(home) / name
+                    where = Reader.home = Path(home) / name
                     return Studio(Harness(where, grant["operator"], grant["project"], Reader(where / "controlled", replies=read(CASES / "replies.json"))))
 
                 def go(one, intake=True):
@@ -174,14 +178,14 @@ def probe(src: str, plan: list[dict]) -> list[dict]:
     return results
 
 
-def kept(real: dict) -> dict[str, list]:
-    """真实运行里每份实发全文的摘要 → 收到的各份原返。只读，不对账，不续跑。"""
+def kept(real: dict) -> dict[tuple[str, str], list]:
+    """真实运行里（实发全文的摘要，哪一次）→ 收到的原返。只读，不对账，不续跑。"""
     home, found = Path(real["home"]), {}
     database = sqlite3.connect(f"file:{home / 'harness.sqlite3'}?mode=ro", uri=True)
-    for sent, raw in database.execute("SELECT sent_ref, raw_ref FROM requests WHERE run_id = ? AND position LIKE 'requirements-%' AND raw_ref IS NOT NULL ORDER BY position", (real["run"],)):
+    for place, sent, raw in database.execute("SELECT position, sent_ref, raw_ref FROM requests WHERE run_id = ? AND position LIKE 'requirements-%' AND raw_ref IS NOT NULL ORDER BY position", (real["run"],)):
         text, answer = ((home / "originals" / name).read_bytes() for name in (sent, raw))
         body = json.loads(answer)
-        found.setdefault(sha(text), []).append(body["items"] if isinstance(body, dict) else body)
+        found[sha(text), place] = body["items"] if isinstance(body, dict) else body
     database.close()
     return found
 
@@ -264,7 +268,7 @@ def plans(evidence: Path | None) -> tuple[list[dict], list[dict], list[str]]:
     """公开的案例、私有的真实案例，和登记了却缺原件的。"""
     spec = read(CASES / "acceptance.json")
     hand = {"material": str(HAND / "material.md"), "inventory": str(HAND / "inventory.json"), "declared": str(HAND / "declarations.json"), "grant": str(HAND / "grant.json")}
-    public = [{**hand, **case, "kind": "结构化输入" if case["path"] == "B" else "预设原返", "commission": str(CASES / f"{case['name']}.json"), "expected": str(CASES / f"{case['name']}.expected.json")} for case in spec["cases"]]
+    public = [{**hand, **case, "kind": "结构化输入" if case["path"] == "B" else "预设原返", "commission": str(CASES / f"{case.get('of', case['name'])}.json"), "expected": str(CASES / f"{case['name']}.expected.json")} for case in spec["cases"]]
     if not evidence or not (evidence / "cases.json").exists():
         return public, [], [] if not evidence else [f"{evidence} 里没有 cases.json"]
     private, lost = [], []
@@ -349,6 +353,8 @@ def open_(item: dict, results) -> bool:
     if "needs" not in item:
         return True
     case = next((each for each in results if each["name"] == item["case"]), None)
+    if "absent" in item["needs"]:
+        return not case or any(item["needs"]["absent"] in text for _, text in case.get("points", []))
     return not case or not any(kind == item["needs"]["point"] and item["needs"].get("says", "") in text for kind, text in case.get("points", []))
 
 

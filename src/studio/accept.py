@@ -185,22 +185,29 @@ def earlier(before: dict) -> dict | None:
 
 
 def changes(old: dict, commission: Commission, requirements, count: table.Count, separate: Said | None) -> tuple[Changed, ...]:
-    """逐处对照两版委托。同一句原话、同样强度的要求算没有变，两次读出来的说法不同不算改动。"""
+    """逐处对照两版委托。要求变没变只看原话：引的那几个字两版都有，就算没有变。读法和引法每次会有出入，那不是用户改的。"""
     was, now = _parts(old["commission"], old["requirements"], old["goal"], old["distinct"], old["separate"]), _parts(
         dump(commission), dump(requirements), dump(count.goal), count.distinct, dump(separate))
+    for mine, rows, other in ((was, old["requirements"], commission.text), (now, dump(requirements), old["commission"]["text"])):
+        for name in {_named(item) for item in rows if item["quote"] in other}:
+            mine.pop(name, None)
     return tuple(
         Changed(name, "added" if name not in was else "removed" if name not in now else "changed", was.get(name), now.get(name))
         for name in dict.fromkeys((*was, *now)) if was.get(name) != now.get(name))
 
 
+def _named(item: dict) -> str:
+    return f"要求“{item['quote']}”·{FORCES.get(item.get('force'), '没有定强度')}"
+
+
 def _parts(commission: dict, requirements, goal, distinct, separate) -> dict[str, str]:
     """一版委托拆成能逐处对照的小件。图片的次序也算内容。"""
     def told(item: dict, *skip: str) -> str:
-        return "；".join(f"{name}={value}" for name, value in item.items() if name not in (*skip, "id") and value not in (None, [], ()))
+        return "；".join(f"{name}={value}" for name, value in sorted(item.items()) if name not in (*skip, "id") and value not in (None, [], ()))
     found = {f"{what} {item['id']}": told(item) for what, name in (("事实", "facts"), ("固定条件", "fixed"), ("东西", "things")) for item in commission.get(name) or ()}
     found |= {f"开放项 {item}": item for item in commission.get("open") or ()}
     found |= {f"图片 {item['source']}": f"第 {n} 张；{told(item, 'source')}" for n, item in enumerate(commission.get("images") or (), 1)}
-    found |= {f"要求“{item['quote']}”·{FORCES.get(item.get('force'), '没有定强度')}": item["quote"] for item in requirements}
+    found |= {_named(item): item["quote"] for item in requirements}
     found |= {name: str(value) for name in NUMBERS[3:] if (value := commission.get(name)) is not None}
     for name, value in (("交付套数", goal and f"{goal['rule']} {goal['count']}"), ("至少几个不同的", distinct), ("能不能分开交", commission.get("separate") if commission.get("separate") is not None else separate and separate["apart"])):
         if value is not None:
