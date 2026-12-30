@@ -385,8 +385,8 @@ class WordsTest(PackingCase):
 
     def test_numbers_are_read_as_people_write_them(self):
         for text, number in (("给我 1,000 套", 1000), ("一千套", 1000), ("一千零五十套", 1050), ("两万套", 20000), ("2 千套", 2000), ("二十三套", 23), ("十二套", 12), ("一百二十套", 120)):
-            self.assertIn(number, table._numbers(text), text)
-        self.assertEqual(table._numbers("一百二"), set(), "说不清是一百二十还是一百零二，不猜")
+            self.assertIn(number, table.numbers(text), text)
+        self.assertEqual(table.numbers("一百二"), set(), "说不清是一百二十还是一百零二，不猜")
 
     def test_a_number_not_in_the_words_is_sent_back(self):
         Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(4), self.listed(3)], [self.placed()]
