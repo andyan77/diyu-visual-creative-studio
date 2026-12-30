@@ -10,7 +10,7 @@ from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
 from cie.novel import NEW, Novel, direction as fresh
-from cie.observing import alike, fits, grounds
+from cie.observing import alike, assess, fits, grounds
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, parse, text_digest
 from contracts.review import (
@@ -163,15 +163,16 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
     links, kinds = {name: {name} for name in eligible}, {}
     for name in eligible:
         # 各项关系的作用有一处不同，就不会是同向成员，不必逐对展开。
-        kinds.setdefault(tuple(sorted((key, trait.effect) for key, trait in features[name].traits.items())), []).append(name)
+        kinds.setdefault(tuple(sorted((key, trait.effect) for key, trait in features[name].traits.items() if key not in spec.minor)), []).append(name)
     order = {name: at for at, name in enumerate(eligible)}
     for a, b in sorted((pair for mine in kinds.values() for pair in combinations(mine, 2)), key=lambda pair: (order[pair[0]], order[pair[1]])):
-        if not alike(features[a], features[b], new := novel.pair(a, b)):
+        if not alike(features[a], features[b], new := novel.pair(a, b), spec.minor):
             continue
+        only = [key for key in spec.minor if key in features[a].traits and assess(features[a], features[b], key).result == "different"]
         # 没有图时双方作用相同，写一方即可。有图或有新关系时，双方的各自成为依据。
-        basis = {name: grounds(features[name]) for name in (a, b) if name == a or new or features[name].evidence}
+        basis = {name: grounds(features[name]) for name in (a, b) if name == a or new or spec.minor or features[name].evidence}
         answer = swaps.get(question("interchange", f"{direction.id}:{a}:{b}", (
-            f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} 作用相同{"，已列关系之外的那一处也都做到了" if new else ""}。用于这份委托时能否互换，"
+            f"在交付方向 {direction.label or direction.id} 上，候选 {a} 与 {b} {f"只在 {'、'.join(only)} 上不同，其余作用相同，委托写明只在这些上不同不算不同" if only else "作用相同"}{"，已列关系之外的那一处也都做到了" if new else ""}。用于这份委托时能否互换，"
             "即条件相容，且都没有独立价值或必须保留的差异？"), spec, _premise(direction, basis), a, b))
         if answer and answer.answer == "confirmed":
             links[a].add(b)

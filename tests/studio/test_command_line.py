@@ -36,6 +36,16 @@ class CommandLineTest(unittest.TestCase):
     def inputs(self, case):
         return [item for name in ("commission", "matrix", "grant") for item in (f"--{name}", str(CASES / case / f"{name}.json"))]
 
+    def test_a_declared_material_goes_through_without_a_question(self):
+        """README 里的最小样例：资料配了专业声明，从 prepare 到 run 都照原样执行，适配一次请求也没有。"""
+        case, out = CASES / "layered", self.home.parent / "out"
+        code, done = self.studio("prepare", "--run", "d1", "--expert", "搭配专家", "--out", str(out), "--material", str(case / "material.md"),
+                                 *(item for name in ("commission", "declared", "grant") for item in (f"--{name}", str(case / f"{name}.json"))))
+        self.assertEqual((code, done["status"]), (0, "OK"), done)
+        self.assertEqual(self.studio("query", "--run", "d1")[1].get("positions", []), [])
+        code, ran = self.studio("run", "--run", "d2", *(item for name in ("commission", "matrix") for item in (f"--{name}", str(out / f"{name}.json"))), "--grant", str(case / "grant.json"))
+        self.assertEqual((code, ran["complete"]), (0, True), ran)
+
     def test_continue_look_back_and_trace(self):
         """I3.4：从只规划过的运行接续，找回没有派发的，查当时的版本。每条命令都是新进程。"""
         case, grant = "four-pick-three", str(CASES / "four-pick-three" / "grant.json")

@@ -70,8 +70,9 @@ def arranged(commission: Commission, matrix: Matrix) -> tuple[int, str]:
     不自动补做：全部做完仍不够的照实报缺，要不要再投由用户定。
     """
     goal, least = commission.goal, min((use.outputs for use in uses(matrix, False)), default=1)
-    enough = -(-goal.count // max(least, 1))
-    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套，每次至少交 {least} 份，要 {enough} 次"
+    kinds = max(goal.count, commission.kinds or 0)
+    enough = -(-kinds // max(least, 1))
+    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套{f'，另约定要有 {kinds} 个实质不同的可选' if kinds > goal.count else ''}，每次至少交 {least} 份，要 {enough} 次"
     if goal.rule == "about" and enough > cie.STAGE:
         enough = -(-enough // cie.STAGE) * cie.STAGE
         told += f"。只说了一个数目，按每批 {cie.STAGE} 次取整批，取达到它又离它最近的一档"
@@ -86,7 +87,8 @@ def arranged(commission: Commission, matrix: Matrix) -> tuple[int, str]:
 
 def chances(commission: Commission) -> str:
     """这份委托最多探索几次，写给起草使用表的一方，免得必保写得比机会还多。"""
-    most = commission.opportunities or (min(commission.goal.count, commission.opportunity_limit or commission.goal.count) if commission.goal else min(
+    kinds = max(commission.goal.count, commission.kinds or 0) if commission.goal else 0
+    most = commission.opportunities or (min(kinds, commission.opportunity_limit or kinds) if commission.goal else min(
         commission.opportunity_limit or OPPORTUNITIES, MOST_OPPORTUNITIES))
     kept = 0 if commission.discovery == 0 else commission.discovery or 1
     return f"这次最多派出 {most} 项任务，每项交给一位创作者" + (f"，有余量时其中 {kept} 项留给开放发现" if kept else "") + f"。必保任务合起来不能超过 {most} 项。"
@@ -99,6 +101,7 @@ def _left(spec: SearchSpec, matrix: Matrix) -> bool:
 
 
 def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, estimate: str | None, max_outputs: int) -> SearchSpec:
+    names = {item.id: item.same_as or item.id for item in matrix.relations}
     return SearchSpec(
         schema="search-spec/1",
         commission_ref=digest(commission),
@@ -124,6 +127,8 @@ def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, e
         estimate=estimate,
         separate=commission.separate,
         goal=commission.goal,
+        pool=commission.kinds if commission.goal and (commission.kinds or 0) > commission.goal.count else None,
+        minor=tuple(sorted({names.get(key, key) for item in (commission.prepared.requirements if commission.prepared else ()) for key in item.minor or ()})),
     )
 
 

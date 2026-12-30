@@ -183,6 +183,15 @@ class GoalTest(StudioCase):
         mixed = self.topped(30, "r4", fill=[{"relation": "more", "effect": "e1"}])
         self.assertEqual(mixed["status"], "INVALID_INPUT")
 
+    def test_more_to_choose_from_than_to_hand_over(self):
+        """只交 6 套，但要有 20 个实质不同的可选：照 20 个安排，不照 6 套。只写 6 套的只做 6 次。"""
+        for distinct, sent in ((20, 20), (None, 6)):
+            with self.subTest(distinct):
+                self.home = self.home / str(sent)
+                self.begin(6, **({"distinct": distinct} if distinct else {}))
+                done = self.deliver(top=30, total=6)
+                self.assertEqual((done["amounts"]["calls"], len(done["list"]), done["fulfilled"]), (sent, 6, True))
+
     def test_another_batch_comes_from_what_was_never_handed_over(self):
         """做出 30 套，先交 20。换一批：先交没有交过的 10 套，一次也不新做，欠 10 套照写。留 16 换 4：四套全从旧件里换。都换过了，再接续补差的。"""
         self.begin(30, distinct=30)

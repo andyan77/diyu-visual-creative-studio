@@ -222,6 +222,46 @@ class DistinctTest(DistinctCase):
         self.assertIn("这次计划全部做完也最多 2 个", next(item["why"] for item in planned["lacking"] if item["kind"] == "distinct"))
 
 
+class MinorTest(DistinctCase):
+    """两份场景相同，只有人物神态不同。委托说了只在哪几项上不同不算，差在那上面的就由主责判断，不凭作用不同直接算两个。"""
+
+    def two(self, minor, answer=None):
+        self.agree(distinct=2, prepared={"commission_ref": "x", "requirements": [{"id": "R1", "quote": "只换神态不算不同", "text": "只换神态不算不同", "minor": minor}]})
+        for use in self.matrix["search_directions"][0]["operators"]:
+            use["links"] = ["cast"]
+        real = self.lead
+
+        def lead(question):
+            given = real(question)
+            if question.kind == "observation":
+                given["effects"]["cast"] = "active" if self.scheme(question.subject) == "street" else "calm"
+            if question.kind == "interchange":
+                self.told = question.text
+            return given
+        self.lead, self.told = lead, ""
+        if answer:
+            self.swaps[frozenset(("home", "street"))] = answer
+        done = self.begin()
+        self.everywhere(done)
+        return done["fulfilled"], done["amounts"]["distinct"]
+
+    def test_a_difference_that_does_not_count_is_put_to_the_lead(self):
+        self.assertEqual(self.two(["cast"], "confirmed"), (False, 1), "能互换，只算一个")
+        self.assertIn("只在 cast 上不同", self.told)
+
+    def test_the_lead_may_still_find_them_different(self):
+        """同属一类也可能是两套不同的做法，不因为分类粗就否掉。"""
+        self.assertEqual(self.two(["cast"], "rejected"), (True, 2))
+
+    def test_not_told_is_not_counted(self):
+        self.assertEqual(self.two(["cast"], "unknown"), (False, None))
+
+    def test_without_such_words_any_difference_counts(self):
+        """只说要不同、没有说怎样才算：作用确证不同就是不同，不再问。"""
+        self.assertEqual(self.two([]), (True, 2))
+        self.assertEqual(self.told, "")
+
+
 class SameEffectTest(DistinctCase):
     """约定同一类作用要两个以上的，也按实质不同的数。"""
 

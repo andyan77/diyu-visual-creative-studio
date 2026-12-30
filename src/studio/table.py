@@ -61,6 +61,8 @@ class Opened:
     basis: tuple[str, ...] = ()
     found: str | None = None
     settled: str | None = None
+    # 只有原句、没有可算的取值：供创作者取材，不拿来变化，也不替它编取值。只由专业声明写。
+    bare: bool = added(False)
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,7 @@ class Fate:
     """一条要求的去向：固定条件、必保任务、约定作用、开放项，或写明这次为什么不安排。
 
     必须试的写 required，派发前核。必须交得出的写 wanted，成果判过之后核。两样都要就都写。几份之间要变的写 between，列出一起变的几项关系。
+    说的是几份之间怎样才算不同的写 minor，列出只在哪几项关系上不同不算数，没有说怎样才算的写空列表。
     """
 
     id: str
@@ -90,6 +93,7 @@ class Fate:
     open: str | None = None
     why: str | None = None
     between: tuple[str, ...] = ()
+    minor: tuple[str, ...] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -306,7 +310,7 @@ def counted(commission: Commission, requirements: tuple[Requirement, ...], liste
     """
     if commission.goal or commission.distinct is not None:
         goal = commission.goal
-        return Count(commission.distinct if commission.distinct is not None or goal.rule == "most" else goal.count, goal), None
+        return Count(commission.kinds, goal), None
     said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {(item.distinct, item.rule, item.quote) for item in requirements if item.distinct}
     if len({number for number, *_ in agreed}) == 1:
         (number, rule, quote), rules = min(agreed, key=str), {rule for _, rule, _ in agreed}
@@ -420,7 +424,7 @@ def settle(
         if fate.open and fate.open not in opened:
             opened.append(fate.open)
         # 写了 why 就是有做不到或不安排的地方，写了别的去向也照留。数目由程序核的那一条不看它。
-        found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, between=fate.between,
+        found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, between=fate.between, minor=fate.minor,
                              why=None if item.distinct and count.said else fate.why))
     return replace(
         commission, fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
@@ -654,6 +658,10 @@ def _variables(table: Table) -> list[str]:
             if item.id in used:
                 wrong.append(f"{where} 已经定下，不能再变化")
             continue
+        if item.bare:
+            if item.id in used:
+                wrong.append(f"{where} 没有可算的取值，不能拿来变化")
+            continue
         if len({state.text for state in item.states if not state.same_as}) < 2:
             wrong.append(f"{where} 的不同状态不到两个，没有选择余地")
         if item.id not in seen:
@@ -687,10 +695,13 @@ def _requirements(table: Table, requirements: tuple[Requirement, ...], count: Co
         fate = fates.get(name)
         if item.distinct and count.said:
             continue
-        if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.between or fate.why):
-            wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用、几份之间的变化或开放项，或说明这次为什么不安排")
+        if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.between or fate.minor is not None or fate.why):
+            wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用、几份之间的变化、怎样才算不同或开放项，或说明这次为什么不安排")
     relations = {item.id: item for item in table.relations}
     for fate in table.requirements:
+        wrong += [f"要求 {fate.id} 的 minor 写了关系 {name}，relations 里没有" for name in fate.minor or () if name not in relations]
+        if fate.minor and not {item.id for item in table.relations if item.effects} - {*fate.minor}:
+            wrong.append(f"要求 {fate.id} 的 minor 把分得出作用的关系全写上了，几份就没有办法再比出不同")
         for name in fate.between:
             if name not in relations:
                 wrong.append(f"要求 {fate.id} 的 between 写了关系 {name}，relations 里没有")
@@ -826,6 +837,8 @@ def downward(checked: Checked, table: Table) -> list[dict]:
             line["wanted"] = [{**told[want.relation, want.effect], "count": want.count} for want in item.wanted]
         if item.between:
             line["between"] = list(item.between)
+        if item.minor is not None:
+            line["counts_as_same"] = list(item.minor)
         lines.append(line)
     return lines
 

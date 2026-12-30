@@ -483,6 +483,21 @@ class CheckedTest(PackingCase):
         Scribe.script["usage"] = [self.lumped(exclusive=[{"relation": "reach", "why": "取法相反"}])]
         self.assertIn("照这样至少要 2 份，这次计划最多做到 1 份，全部做完也交不齐", str(self.adapt()["notices"]))
 
+    def test_what_does_not_count_as_different_is_carried_and_checked(self):
+        """“只换某一样不算不同”写进 minor，原样进生效委托。写错关系，或把分得出作用的关系全写上的退回。"""
+        def minor(*keys):
+            def change(found):
+                found["requirements"][2].update(fixed=False, minor=[item["id"] for item in found["relations"]] if keys == ("all",) else list(keys))
+            return self.changed("usage", change)
+        Scribe.script["usage"] = [minor("nowhere"), minor("layout")]
+        done = self.made()
+        self.assertIn("minor 写了关系 nowhere，relations 里没有", next(text for name, text in Scribe.asked if name == "usage" and "上一次的回答没有通过核对" in text))
+        self.assertEqual((done["files"]["commission"]["prepared"]["requirements"][2]["minor"], done["requirements"][2]["counts_as_same"]), (["layout"], ["layout"]))
+        Scribe.script["usage"], Scribe.asked = [minor("all")], []
+        self.assertIn("没有办法再比出不同", str(self.adapt(run_id="a2")["reasons"]))
+        Scribe.script["usage"] = [minor()]
+        self.assertEqual(self.made(run_id="a3")["requirements"][2]["counts_as_same"], [], "没有说怎样才算，也是一种去向")
+
     def test_what_changes_between_schemes_is_carried_and_checked(self):
         """几份之间要变的写进 between，原样进生效委托，不变成某几类必交的作用。写错关系、分不出两类、没有操作能把它做成另一类的退回。"""
         def comparing(*keys, effects=None, fills=2):

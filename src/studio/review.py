@@ -392,11 +392,11 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
             "next": f"{'先照各位置的 next 把专做它的那一项做完，不够再接续。接续时' * (key in underway)}{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if late := [name for name in state.unplanned if name not in {item.origin for item in resumed if not item.fills}]:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(late)}", "why": "还没有排进计划", "next": "执行 resume"})
-    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, musts, done, commission.goal.rule if commission.goal else "least")):
+    if commission.kinds and (gap := apart.lacking(commission.kinds, matrix, state, counted, found.due, musts, done, commission.goal.rule if commission.goal else "least")):
         lacking.append(gap)
     left, (compared, unlike) = unplaced(commission), between(commission, matrix, state, done, first)
     lacking += unlike
-    if not (left or musts or compared or unlike or commission.distinct or account.get("due") or account.get("promised") or late or plan.unplanned):
+    if not (left or musts or compared or unlike or commission.kinds or account.get("due") or account.get("promised") or late or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     lacking += left
     return {"fulfilled": not lacking, **({"compared": compared} if compared else {}), **({"lacking": lacking} if lacking else {})}
@@ -490,7 +490,7 @@ def _other(matrix, good: dict, near, keys: list[str]) -> list[tuple[str, str]]:
 
 def agreed(commission) -> bool:
     """委托里有没有约定过什么要交的。"""
-    return bool(commission.required or commission.wanted or commission.distinct or (
+    return bool(commission.required or commission.wanted or commission.kinds or (
         commission.prepared and any(item.between for item in commission.prepared.requirements)))
 
 
@@ -504,7 +504,7 @@ def unstarted(commission) -> dict:
 
 def untold(item) -> str:
     """一条要求没有安排的地方。另有去向的，写明只是一部分。"""
-    return f"{'有一部分' if item.fixed or item.required or item.wanted or item.between or item.open else ''}这次没有安排：{item.why}"
+    return f"{'有一部分' if item.fixed or item.required or item.wanted or item.between or item.minor is not None or item.open else ''}这次没有安排：{item.why}"
 
 
 def unplaced(commission) -> list[dict]:

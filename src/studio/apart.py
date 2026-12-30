@@ -24,14 +24,15 @@ class Swaps:
 class Apart:
     """合格的方案里，哪几对已确认可以互换（swap），哪几对说不清（vague），其余都确实不同。都是一对一对的，不传递。
 
+    minor 是委托写明只在这几项关系上不同不算不同的。只差在这上面的几对，主责判定不能互换才算不同。
     features 和 verdicts 是现在的特征与合格判断，novel 是各份在已列关系之外的比较。
     """
 
-    def __init__(self, features, verdicts, swaps: Swaps, novel: cie.Novel | None = None):
+    def __init__(self, features, verdicts, swaps: Swaps, novel: cie.Novel | None = None, minor=()):
         self.names, self.swaps, self.novel = sorted(item.candidate for item in verdicts if item.verdict == "qualified"), swaps, novel
         self.swap: dict[str, set[str]] = {name: set() for name in self.names}
         self.vague: dict[str, set[str]] = {name: set() for name in self.names}
-        sure, fresh = cie.unlike([item for item in features if item.candidate in self.swap]), bool(novel and novel.found)
+        sure, fresh = cie.unlike([item for item in features if item.candidate in self.swap], minor), bool(novel and novel.found)
         for at, a in enumerate(self.names):
             for b in self.names[at + 1:]:
                 if b in sure[a]:

@@ -63,6 +63,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--material-name", help="资料叫什么，不写就用文件名")
     command.add_argument("--material-version", default="未写明", help="资料是哪一版")
     command.add_argument("--inventory", type=Path, help="资料方自己给的条目清单，不写就请模型列一次")
+    command.add_argument("--declared", type=Path, help="这版资料的专业声明，由专业方确认。写了就由程序逐案求值，只有声明里没有的才请模型看")
     command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
     command.add_argument("--before", type=Path, help="旧的 usage.json。写了就列出换资料之后哪些条目和方向变了")
     command.add_argument("--confirm", metavar="依据", help="看过要求清单和委托原文，确认要求列全了，写一句依据")
@@ -161,7 +162,8 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
         options.run, commission, {
             "name": options.material_name or options.material.stem, "version": options.material_version, "text": options.material.read_text(encoding="utf-8")},
         load(options.grant), options.expert, *(load(path) if path else default for path, default in (
-            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse)
+            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse,
+        declared=load(options.declared) if options.declared else None)
     files = result.pop("files", {})
     if files:
         # 图片仍只写本机路径，相对结果目录，所以这份委托可以直接交给 run。

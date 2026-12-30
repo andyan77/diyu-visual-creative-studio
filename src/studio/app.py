@@ -243,18 +243,19 @@ class Studio:
 
     def prepare(
         self, run_id: str, commission, material: dict, grant, expert: str, inventory=None, adjust=(), before=None, paths=None,
-        confirm: str | None = None, stand_in: bool = False,
+        confirm: str | None = None, stand_in: bool = False, declared=None,
     ) -> dict:
         """读委托和专业资料，写出使用表、生效委托和矩阵，放在返回的 files 里，后两样直接交给 run。用法见 adapt。
 
         material 写明 name、version 和 text。重复执行相同的命令只取回，不重发。
         confirm 是用户或主责看过清单和委托原文之后的一句确认，演练时须写明 stand_in。
+        declared 是这版资料的专业声明。写了就由程序逐案求值，只有声明里没有的才请模型看，见 declared.py。
         """
         def work():
             with self.harness.lead(run_id, parse(Grant, grant).request_timeout_s):
                 adapt.start(
                     self.harness, run_id, commission, material, grant, expert, inventory, adjust, before,
-                    lambda images: self._admit(run_id, images, paths or {}))
+                    lambda images: self._admit(run_id, images, paths or {}), declared)
                 if confirm is not None:
                     adapt.confirm(self.harness, run_id, self.harness.operator, confirm, stand_in)
                 try:
@@ -658,9 +659,9 @@ class Studio:
         due, promised = self._owing(matrix, found.due), self._owing(matrix, found.promised)
         account = {"complete": found.complete, **({"due": due} if due else {}), **({"promised": promised} if promised else {})}
         commission, counted, group = agreed(self.harness.recorded(run_id, "input")), None, None
-        if commission and (commission.distinct or any(item["count"] > 1 for item in due)):
+        if commission and (commission.kinds or any(item["count"] > 1 for item in due)):
             counted = self._apart(run_id, matrix, found.state.features, found.state.verdicts)
-            group = apart.recount(due, counted, found.state, bool(commission.distinct))
+            group = apart.recount(due, counted, found.state, bool(commission.kinds))
         clash = self._clashing(run_id, found.state.verdicts)
 
         def first(relation: str, effect: str) -> tuple[str, ...]:
@@ -702,7 +703,7 @@ class Studio:
                 waiting |= {pair} if novel.pending else set()
                 asked |= {} if novel.pending else {pair: (novel.asked,)}
         return apart.Apart(judged, verdicts.values(), apart.Swaps(
-            {pair: tuple(found.values()) for pair, found in answers.items()}, asked, frozenset(waiting - set(answers))), novel)
+            {pair: tuple(found.values()) for pair, found in answers.items()}, asked, frozenset(waiting - set(answers))), novel, spec.minor)
 
     def _agreed(self, run_id: str) -> dict:
         """还没有计划时的两个判断，连同要求有没有确认列全。"""

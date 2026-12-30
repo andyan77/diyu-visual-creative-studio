@@ -16,8 +16,11 @@ Mode = Literal["PREPLAN", "FEEDBACK_REASSIGN"]
 
 @dataclass(frozen=True)
 class Fact:
+    """value 是能直接拿来判断的那个值，供专业声明的适用条件用。没有写就只有文字。"""
+
     id: str
     text: str
+    value: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,8 @@ class Requirement:
     between: tuple[str, ...] = added(())
     # distinct 那个数怎么算，原话里说的。
     rule: Rule | None = added(None)
+    # 这句说的是几份之间怎样才算不同：只在这几项关系上不同的不算。只说要明显不同、没有说怎样才算的为空列表。不是这类要求的为空。
+    minor: tuple[str, ...] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -137,13 +142,63 @@ class Prepared:
 
 
 @dataclass(frozen=True)
+class Part:
+    """一件东西的一个部位能不能做到某件事，例如一条下缘能不能单独收放。
+
+    id 认的是部位本身：同一个部位在几处被引用只算一个。holds 没有依据就写 unknown，不当成能，也不当成不能。
+    """
+
+    id: str
+    can: str
+    holds: Literal["yes", "no", "unknown"] = "yes"
+    basis: str | None = None
+
+
+@dataclass(frozen=True)
+class Thing:
+    """本案的一件东西。core 是核心商品，states 是它已经定下的专业状态。choice 是可以选用的，放进 slots 里的变量，不等于要用。
+
+    reference 只供参考，不进计算，也不是必选。
+    """
+
+    id: str
+    text: str
+    role: Literal["core", "choice", "reference"]
+    slots: tuple[str, ...] = ()
+    states: tuple[Chosen, ...] = ()
+    parts: tuple[Part, ...] = ()
+    source: str | None = None
+
+
+@dataclass(frozen=True)
+class Ask:
+    """委托方自己写成字段的一条要求。quote 是委托里的原话。
+
+    must 必须，forbid 不许，prefer 是偏好、可以不照，reference 只作参考，open 留给创作者定，
+    differ 说的是几份之间怎样才算不同（minor）或哪几项要一起变（between）。
+    states 是说到的专业状态。must 写了同一个变量的几个状态，就是只能从中取。need 是人真要做的那件事，照专业声明里的编号写。
+    """
+
+    id: str
+    quote: str
+    text: str
+    force: Literal["must", "forbid", "prefer", "reference", "open", "differ"]
+    states: tuple[Chosen, ...] = ()
+    need: str | None = None
+    required: tuple[RequiredTask, ...] = ()
+    wanted: tuple[Want, ...] = ()
+    between: tuple[str, ...] = ()
+    minor: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
 class Commission:
     """用户委托。机会等数值留空时由应用入口按架构第 4.1 节补默认值。
 
     反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
     opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
     separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
-    distinct 是至少要几个合格且实质不同的方案，只由应用入口在成果判过之后核。它不是机会数，不会因此多派。
+    distinct 是至少要几个合格且实质不同的方案，由应用入口在成果判过之后核。只写它不会因此多派，与 goal 同写时按两个数里大的安排。
     goal 是要交付几套和这个数怎么算。没有写明 opportunities 时，安排几次由它推算。
     """
 
@@ -173,6 +228,14 @@ class Commission:
     prepared: Prepared | None = added(None)
     distinct: int | None = added(None)
     goal: Goal | None = added(None)
+    # 要求和东西已经写成字段的。asks 写了（空的也算）就是要求都在这里，不再从文字里抽取。
+    asks: tuple[Ask, ...] | None = added(None)
+    things: tuple[Thing, ...] = added(())
+
+    @property
+    def kinds(self) -> int | None:
+        """合格且实质不同的至少要几个。只写了要几套的就是那个数，最多几套不是至少要做到的数。"""
+        return self.distinct if self.distinct is not None or not self.goal or self.goal.rule == "most" else self.goal.count
 
 
 @dataclass(frozen=True)
@@ -271,6 +334,10 @@ class SearchSpec:
     estimate: str | None = added(None)
     separate: bool | None = added(None)
     goal: Goal | None = added(None)
+    # 委托写明只在这几项关系上不同不算不同。
+    minor: tuple[str, ...] = added(())
+    # 可选的要比交付的多时，一共要做到几份。
+    pool: int | None = added(None)
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""

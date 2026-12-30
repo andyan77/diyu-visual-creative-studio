@@ -361,7 +361,19 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-10 --commission PREPARED/commission.json --matrix PREPARED/matrix.json --grant tests/cases/packing/grant.json
 ```
 
-`PREPARED` 换成仓库外的任一目录。授权的 `uses` 须含 `text_task`，一次适配少则 5 次调用，多则 12 次。写出四份文件：
+**资料写成专业声明的，由程序逐案求值，不请模型。** 下面这份样例从头到尾没有一次模型请求：
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio prepare --run demo-11 --commission tests/cases/layered/commission.json --material tests/cases/layered/material.md --declared tests/cases/layered/declared.json --grant tests/cases/layered/grant.json --expert 搭配专家 --out DECLARED
+```
+
+```bash
+PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio run --run demo-12 --commission DECLARED/commission.json --matrix DECLARED/matrix.json --grant tests/cases/layered/grant.json
+```
+
+样例里的资料和声明都是编造的，不是正式专业资料。声明怎样写见下面[专业声明](#专业声明)。
+
+`PREPARED`、`DECLARED` 换成仓库外的任一目录。没有声明的资料，授权的 `uses` 须含 `text_task`，一次适配少则 5 次调用，多则 12 次。写出四份文件：
 
 | 文件 | 内容 |
 |---|---|
@@ -393,7 +405,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **要几个明显不同的方案，写 `distinct`。** 例如 `"distinct": 3`，意思是至少 3 个合格、而且互相不能替代的。已经确认可以互换的只算一个，说不清的不报交齐。约定某类作用要两个以上的，也这样数。它不增加探索次数，次数不够时派发前会写明最多能做到几个。`prepare` 只从委托原话里取这个数目，没有说就不写。
 
-**只说要几套，写 `goal`。** 例如 `"goal": {"count": 50, "rule": "exact", "quote": "50 套"}`。`rule` 是这个数怎么算：`exact` 恰好，`least` 至少，`most` 最多，`about` 只说了一个数目。安排几次、每次几份由程序推算，写在计划的 `estimate`。派发之前连同出图核够不够：恰好、至少做不到的报 `GAP`，写明差几套，一次也不派；委托写了 `"separate": true` 的，能做的先做，差的照写。`prepare` 从委托原话里取，读法不一致就不猜。
+**只说要几套，写 `goal`。** 例如 `"goal": {"count": 50, "rule": "exact", "quote": "50 套"}`。`rule` 是这个数怎么算：`exact` 恰好，`least` 至少，`most` 最多，`about` 只说了一个数目。安排几次、每次几份由程序推算，写在计划的 `estimate`。除了最多几套，都按要两两不同来核。同时写了更大的 `distinct` 的，照它安排，做出来供挑选，交付仍按套数。派发之前连同出图核够不够：恰好、至少做不到的报 `GAP`，写明差几套，一次也不派；委托写了 `"separate": true` 的，能做的先做，差的照写。`prepare` 从委托原话里取，读法不一致就不猜。
 
 - 超过 16 次的计划，每 16 行是一个可以停的位置。`plan.course` 逐处写明停在那里时，各个取值、两两搭配和有依据的关键联合各试过几种。先后次序与重排过的几种比过，没有证明是全部排法里最好的。
 - `deliver` 不写 `--top` 时照套数列。多做出来的不超交，先留抵约定作用的和彼此确实不同的。`amounts.goal` 分开写合格几套、列出几套、交齐几套、还欠几套。
@@ -408,6 +420,28 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 **能由同一份做到的几类，要分成几项关系。** 一份方案在一项关系上只记一类作用。几类约定作用挤在同一项关系上、又准许兼证的，做到了也只认得出一类，会一直报欠交。`prepare` 会退回请写表的一方分开，或写明为什么互相排除。问过仍没有分开的停在 `GAP`，不写出文件：请在委托里写明能不能由同一份做到，换一个运行 ID 再来。
 
 **几份之间要变的，写 `between`。** 委托要“开合一变，腰线也跟着变”，单看一份看不出来。`prepare` 把一起变的几项关系写进那条要求的 `between`，成果判过之后，程序找有没有同一对合格方案在这几项上都确证不同。做到的列在 `compared`，写明是哪一对、各是什么。没有做到的列在 `lacking`，写明差在哪一项。看不清、没有图证、一方不涉及的写待核，不当成变了，也不当成没有变。两对各做到一半的不拼在一起算。结论照全部合格方案算，名额收紧、清单没有列全作证的那一对时，`notices` 写明少了哪一份。确证没有变的，照 `next` 给出的 `extend --fill` 补一份不同的，要补成哪一类会写进创作者收到的正文，不保证一次就成。`prepare` 会要求矩阵在 `fills` 写明哪些操作能把它做成哪几类，手写矩阵要自己写，不写就没有路可补。
+
+### 专业声明
+
+专业含义由专业方定，写进 `declared.json`，跟着一版资料走（`material` 是资料原文的校验值，资料改一个字就要重新确认）。`confirmed` 写明谁、凭什么确认，`stand_in` 为真的是工程用的合成声明，结果里一直标着。程序只解析和求值，不替专业方定规矩。能写的有这些：
+
+| 栏 | 写什么 | 程序怎样算 |
+|---|---|---|
+| `entries` | 每个条目可以怎么用，可兼几样：`calc` 拿来算、`draw` 供取材、`observe` 只看成果、`bound` 是约束 | 没有写的条目记“待判”，不拿来算，也不当成限制 |
+| `variables` | 变量、取值和依据。只有原句、列不出取值的不写 `options`；与另一个是同一件事的写 `same_as` | 只有原句的照送给创作者，不编取值。等义的并成一个，不多得机会 |
+| `laws` | 取了 `on` 就要怎样：`all` 都要有、`any` 任选一组、`able` 要有几个不同部位都能做到某件事，三样都不写就是不能同时取 | 逐种核，编成互斥。确证不行的写“不成立”，没有依据的写“待证”，两样都不放行，分开列 |
+| `laws` 的 `force` | `must` 是硬条件，`usual` 是惯例 | 惯例只告诉人，不排除任何取法 |
+| `needs` | 人真要做的一件事，靠哪几处一起成立 | 委托提了，那几处才一起比。没有提就照旧开放 |
+| `gates` | 某一处什么时候才用得上，对委托事实的 `value` | 委托没有写那条事实，记待证 |
+| `relations`、`directions`、`delivery`、`views`、`kinds`、`defaults` | 与使用表同名的栏一样 | 去掉这次用不上的变量和关系，其余照用 |
+
+委托也可以把要求写成字段：`asks` 逐条写原话和力度（`must`、`forbid`、`prefer`、`reference`、`open`、`differ`），`things` 写本案的东西（`core` 核心商品、`choice` 可以选用、`reference` 只供参考）和它们的部位能做到什么。写了 `asks`，就不再从文字里抽取要求。只有 `must` 和 `forbid` 会限定取法。两条要求对同一个变量说得不一样的，先退回请你解开。
+
+声明里没有的条目、没有依据的部位和没有写成字段的要求，合起来只问模型一次，只给它有疑问的那几条原文。引不出原句的、改动已定内容的不采用。它认为该有的限制只记下来等专业方确认，不排除任何取法。没有问到就照未知处理，已经算定的照样交出来。各条的结果写在 `usage.json` 的 `declared`。
+
+本版还不会算的：连续数值和区间、随先后变化的条件、几份之间的条件。写不成上面这几种的，留原文，不要硬写。
+
+**怎样才算不同，写 `minor`。** 委托说“只换颜色或只换配饰不算不同”，`prepare` 把只在哪几项关系上不同不算数写进那条要求的 `minor`；只说要明显不同、没有说怎样才算的写空列表。两份只差在这几项上时，不凭作用不同就算两个，由主责按图判断能不能互换：能互换的只算一个，不能互换的仍算两个，说不清的不报交齐。没有写的，作用确证不同就是不同。
 
 **程序补的必保，不是用户点名的做法。** 它只保证约定的作用有任务去试，单独记在 `prepared.pinned`。有几种补法的，先取一次能顾到更多约定的，再取优先级高的，与书写次序无关。每补一项都试排一遍，要各占一项任务，同一项不算两次；放不下的换别的补法，都不成的不写。那一类作用由别的方案交出来了，这一项没有做成也不算欠。
 

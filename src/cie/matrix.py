@@ -245,12 +245,12 @@ class CanonicalMatrix:
         return f"{variable.label}——{variable.states[item.state]}"
 
     def left(self, task: TaskSpec) -> tuple[str, ...]:
-        """同一关系里还有哪些变量没有指定、本次也没有定下，留给创作者定。只给问题的，要一起考虑的关系也算。开放发现不照着已列的走。"""
+        """同一关系里还有哪些变量没有指定、本次也没有定下，留给创作者定。只有原句、没有列出取值的也算，原文照送。只给问题的，要一起考虑的关系也算。开放发现不照着已列的走。"""
         if task.direction == OPEN:
             return ()
         taken = {item.dimension for item in task.states} | {name for name, _ in self.rules.settled}
         names = dict.fromkeys(name for key in ([task.relation] if task.states else reach(task)) for name in self.relations[key].dimensions)
-        return tuple(name for name in names if self.variables[name].states and name not in taken)
+        return tuple(name for name in names if (self.variables[name].states or self.variables[name].basis) and name not in taken)
 
     def _sources(self, task: TaskSpec) -> list[str]:
         """指定的变量的专业依据，和留给创作者定的变量的参考资料。同一段原文只附一次，写明是哪几条、用于哪几个变量。

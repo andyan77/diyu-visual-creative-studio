@@ -342,12 +342,12 @@ def compare(features) -> CompareResult:
     ))
 
 
-def unlike(features) -> dict[str, set[str]]:
-    """每一份与哪几份至少在一项关系上确证不同，与逐对的 compare 说法一致。先按作用归类再对，几千份也不逐对展开各项关系。"""
+def unlike(features, minor=()) -> dict[str, set[str]]:
+    """每一份与哪几份至少在一项关系上确证不同，与逐对的 compare 说法一致。minor 是委托写明不同也不算数的几项关系。先按作用归类再对，几千份也不逐对展开各项关系。"""
     kinds: dict[str, dict[str, set[str]]] = {}
     for item in features:
         for relation, trait in item.traits.items():
-            if trait.effect != UNKNOWN and trait.level == "confirmed":
+            if relation not in minor and trait.effect != UNKNOWN and trait.level == "confirmed":
                 kinds.setdefault(relation, {}).setdefault(trait.effect, set()).add(item.candidate)
     found = {item.candidate: set() for item in features}
     for effects in kinds.values():
@@ -380,9 +380,9 @@ def weakest(*levels: str) -> str:
     return "claimed" if "claimed" in levels else "confirmed"
 
 
-def alike(a: Feature, b: Feature, new: str | None = None) -> bool:
-    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。new 是双方在已列关系之外的比较，有一处只有一方做到或说不清的不算同向。"""
+def alike(a: Feature, b: Feature, new: str | None = None, minor=()) -> bool:
+    """同向成员：至少一项适用，且适用的关键关系全部确证相同。minor 里的几项不看，委托写明只在这些上不同不算不同。文字主张和未知都不算。new 是双方在已列关系之外的比较，有一处只有一方做到或说不清的不算同向。"""
     if new not in (None, "same"):
         return False
-    found = [item for item in (assess(a, b, relation) for relation in a.traits) if item.result != "not_applicable"]
+    found = [item for item in (assess(a, b, relation) for relation in a.traits if relation not in minor) if item.result != "not_applicable"]
     return bool(found or new) and all(item.result == "same" and item.level == "confirmed" for item in found)

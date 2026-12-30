@@ -142,8 +142,9 @@ def _course(spec, rules, wanted, resources, answers, order, opens, candidates, l
             return PlanResult("GAP", used=answers.used, reasons=(*odd.values(), APART[spec.separate]))
         lost |= odd
     goal, spend = spec.goal, (lambda task: whole(rules, task)) if spec.goal else need
-    most = min(spec.max_outputs, goal.count) if goal and goal.rule == "most" else spec.max_outputs
-    kept, made, short = _taken(laid.tasks, goal, most, resources, spend)
+    full = max(goal.count, spec.pool or 0) if goal else 0
+    most = min(spec.max_outputs, full) if goal and goal.rule == "most" else spec.max_outputs
+    kept, made, short = _taken(laid.tasks, goal and replace(goal, count=full), most, resources, spend)
     needs, limit = max(len(spec.required) - len(laid.unmet), 1), f"{'；'.join(short)}" if short else _reach(laid, len(opens))
     if goal and goal.rule == "about" and kept < len(laid.tasks):
         # 不停在半批上。
@@ -155,6 +156,8 @@ def _course(spec, rules, wanted, resources, answers, order, opens, candidates, l
         return PlanResult("GAP", used=answers.used, reasons=(*told, *([] if not low else [SPLIT[spec.separate]]), *(f"{item.direction} 的 {item.operator}：{item.reason}" for item in candidates.excluded)))
     if low:
         lost |= {goal: f"委托要{said(goal)} {goal.count} 套，这次只排得下 {made} 套，差 {goal.count - made} 套：{limit}"}
+    elif spec.pool and made < spec.pool:
+        lost |= {"可选": f"委托另约定要有 {spec.pool} 个实质不同的可选，这次只排得下 {made} 份，差 {spec.pool - made} 份：{limit}"}
     elif not goal and kept < spec.opportunities:
         lost |= {"机会": f"委托要 {spec.opportunities} 项任务，这次只排得下 {kept} 项，差 {spec.opportunities - kept} 项：{limit}"}
     tasks, opened = laid.tasks[:kept], {task.opens for task in laid.tasks[:kept]}
