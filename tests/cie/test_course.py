@@ -186,6 +186,19 @@ class LimitTest(unittest.TestCase):
         self.assertEqual((kinds[:6].count("few"), kinds.count("few"), len(kinds)), (3, 3, 60))
         self.assertEqual(found.plan.course.possible, 93)
 
+    def test_a_shared_variable_is_not_started_from_the_same_place(self):
+        """十二个方向共用一个变量，各自还有一个自己的：先走的一轮不能都从同一个取值开始，方向之内也仍然均衡。"""
+        dimensions = [{"id": name, "type": "open", "states": [{"id": f"{name}-{n}", "text": f"{name} {n}"} for n in range(size)]} for name, size in (("way_in", 6), *((f"own{i}", 2) for i in range(12)))]
+        given = matrix(
+            [direction(f"d{i}", vary(varies=["way_in", f"own{i}"])) for i in range(12)], dimensions=dimensions,
+            relations=[{"id": f"r_d{i}", "dimensions": ["way_in", f"own{i}"], "observe": "看"} for i in range(12)])
+        made = rows(solve(given, 48))
+        self.assertEqual(even(made[:12], "way_in"), (2, 2))
+        self.assertEqual(even(made, "way_in"), (8, 8))
+        for i in range(12):
+            mine = [row for row in made if f"own{i}" in row]
+            self.assertEqual((len(mine), len({row["way_in"] for row in mine}), even(mine, f"own{i}")), (4, 4, (2, 2)))
+
     def test_a_bare_question_gets_its_one_row(self):
         """只给问题、不变任何变量的操作也派得出去，正好一行，不因没有变量被漏掉，也不重复占机会。"""
         given = space(dict.fromkeys(AXES[:4], 5))

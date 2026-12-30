@@ -50,7 +50,10 @@ def _orbits(axes: list, values: dict) -> list[tuple]:
 
 @dataclass
 class Lane:
-    """一项操作的全部取法，一次取一行。total 是可行的组合数，没有逐一核过的为空。"""
+    """一项操作的全部取法，一次取一行。total 是可行的组合数，没有逐一核过的为空。
+
+    shared 是各项操作一共把每个取值用了几次。几个方向共用一个变量时，靠它错开，不会各自的头一行都从同一处开始。
+    """
 
     values: dict
     rules: Rules
@@ -59,6 +62,7 @@ class Lane:
     total: int | None = None
     made: set = field(default_factory=set)
     drained: bool = False
+    shared: Counter = field(default_factory=Counter)
 
     def __post_init__(self):
         # 同一个轴的各个取值按种子排，与声明次序无关。
@@ -80,7 +84,7 @@ class Lane:
                 yield row
 
     def _prefer(self, axis, row: dict) -> list:
-        """这个轴先试哪个值：用得最少的在前，同样少的先补没见过的联合，再补没见过的两两搭配，最后错开。"""
+        """这个轴先试哪个值：用得最少的在前，同样少的先补没见过的联合，再补没见过的两两搭配，然后让别的操作用得少的在前，最后错开。"""
         order = self.values[axis]
         shift = len(self.made) + len(self.made) // len(order)
 
@@ -89,7 +93,7 @@ class Lane:
             fresh = sum(
                 tuple((other, {**row, axis: order[at]}[other]) for other in joint) not in self.tuples
                 for joint in self.joints if axis in joint and all(other == axis or other in row for other in joint))
-            return self.used[item], -fresh, -sum(_pair(item, other) not in self.pairs for other in row.items()), (at - shift) % len(order)
+            return self.used[item], -fresh, -sum(_pair(item, other) not in self.pairs for other in row.items()), self.shared[item], (at - shift) % len(order)
         return [order[at] for at in sorted(range(len(order)), key=worth)]
 
     def fits(self, asked) -> bool:
@@ -124,6 +128,7 @@ class Lane:
     def _taken(self, row: Row) -> Row:
         self.made.add(row)
         self.used.update(row)
+        self.shared.update(row)
         self.pairs.update(itertools.combinations(row, 2))
         self.tuples |= marks(row, self.joints)
         return row
@@ -259,14 +264,14 @@ class Laid:
 
 def ways(spec: SearchSpec, matrix, answers, order, kept=frozenset()) -> list[Way]:
     """这次可以派发的各项操作。要先解除前提、前提还没有确认的不在其中，会改动 kept 里已锁定关系的也不在。"""
-    found = []
+    found, shared = [], Counter()
     for direction in sorted(matrix.directions, key=lambda item: (item.priority, order.index(item.id))):
         for use in sorted(direction.operators, key=canonical):
             if use.opens and why_closed(spec, matrix.defaults[use.opens], answers) or kept & {direction.relation, *use.links}:
                 continue
             mine = {("s", name) for name in use.varies}
             joints = tuple(joint for link in use.links if len(joint := tuple(axis for axis in sorted(mine) if axis[1] in matrix.relations[link].dimensions)) > 1)
-            found.append(Way(direction, use, Lane(axes(matrix, use), matrix.rules_for(use), spec.seed, joints)))
+            found.append(Way(direction, use, Lane(axes(matrix, use), matrix.rules_for(use), spec.seed, joints, shared=shared)))
     return found
 
 
