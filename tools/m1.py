@@ -314,7 +314,8 @@ def judge(spec: dict, facts: dict) -> dict:
     metrics = {
         "1 必要输入、输出和来源可追溯": rate(sum(item["traced"][0] for item in live), sum(item["traced"][1] for item in live), "处依据"),
         "2 必要要求有效验证覆盖": rate(sum(covered.values()), len(spec["requirements"]), "条要求"),
-        "3 有效案例独立执行完成": rate(len(ran), wanted, "案"),
+        # 跑了却没有交出结果是程序不对。缺原件、原返失效或没有给，是证据不够，两样不混。
+        "3 有效案例独立执行完成": {**rate(len(ran), wanted, "案"), **({"state": "lack"} if len(ran) < wanted and all(item.get("intake") for item in live) else {})},
         "4 已知关键错误检出": rate(sum(caught.get(item["id"], False) for item in spec["errors"]), len(spec["errors"]), "个反例"),
         "5 正确对照误报": {**rate(len(controls) - len({line.partition("：")[0] for line in alarms}), len(controls), "个正确对照没有误报"), "wrong": len(alarms)},
         "6 缺证据却报通过": {"top": facts["fooled"][0], "all": facts["fooled"][1], "unit": "次，分母是故意拿掉证据的次数", "state": "lack" if not facts["fooled"][1] else "fail" if facts["fooled"][0] else "pass"},
