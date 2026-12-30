@@ -607,11 +607,13 @@ class LocalPageTest(RunTest):
         page = board.write(self.kept / "page", content, evidence)
         profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(profile.cleanup)
-        script = """const K=encodeURIComponent('样例');location.hash='/sheet/'+K;await wait();const s=Q('[data-course]'),rows=[...s.querySelectorAll('tbody tr')].map(x=>x.children[0].innerText);
-            const wide=[document.documentElement.scrollWidth>innerWidth];location.hash='/deliver/'+K;await wait();return [rows,Q('[data-goal]').innerText,[...wide,document.documentElement.scrollWidth>innerWidth]]"""
+        script = """const K=encodeURIComponent('样例');location.hash='/sheet/'+K;await wait();const s=Q('[data-course]'),adds=[...document.querySelectorAll('[data-adds]')].map(x=>x.textContent),rows=[...s.querySelectorAll('tbody tr')].map(x=>x.children[0].innerText);
+            const wide=[document.documentElement.scrollWidth>innerWidth];location.hash='/deliver/'+K;await wait();return [rows,adds,Q('[data-goal]').innerText,[...wide,document.documentElement.scrollWidth>innerWidth]]"""
         for width in (1280, 390):
-            rows, told, wide = look(self, Path(page), profile.name, script, "/", width)
+            rows, adds, told, wide = look(self, Path(page), profile.name, script, "/", width)
             self.assertEqual((rows, wide), (["16", "20"], [False, False]))
+            self.assertEqual((len(adds), adds[0]), (20, "比排在前面的多试到：第一次见到 3 个取值、3 对搭配、1 种要一起看的取法"))
+            self.assertEqual(sum(int(re.search(r"(\d+) 对搭配", line)[1]) for line in adds), content["cases"][0]["plan"]["course"]["stops"][-1]["pairs"], "逐行加起来，与停点累计的一样")
             self.assertIn("用户要恰好 20 套。合格 20 套，彼此确实不同的 20 套。这份清单列了 3 套，还欠 17 套", told)
 
 

@@ -31,7 +31,7 @@ next = ["02", "05", "11"]
 
 [[node]]
 id = "02"
-name = "PCM 专业适配"
+name = "程序化专业适配"
 ask = "条目登记齐全后，仍有哪些专业可能性被无依据地压缩？"
 owner = "Studio · 专业适配与复核"
 input = "原话和事实、PCM 原文与清单、版本、临时调整、前版引用及专业适用范围"
@@ -1274,7 +1274,7 @@ title = "人物和活动的要求进得了计算，只换职业名称不多占�
 expect = "真实要求变了，能查到它进没进构造和比较，撤掉就复原。只换等义的名称，机会不多也不少"
 clause = "M2“人物需求对照”，T01、T02"
 since = 2026-12-29T17:04:27-08:00
-tests = ["cie.test_person.*"]
+tests = ["cie.test_person.*", "studio.test_declared.ComputedTest.test_a8*"]
 code = ["src/studio/adapt.py", "src/studio/table.py", "src/cie/tasks.py", "src/cie/course.py", "src/cie/matrix.py"]
 down = ["03", "05"]
 
@@ -1288,9 +1288,149 @@ title = "撤掉逐行指定或临时覆盖，原来的可能回得来"
 expect = "撤掉逐行指定后仍能构造，局部互斥只隔离相关组合，撤掉临时覆盖后与原来一致"
 clause = "M2 持续探索验收，T05"
 since = 2026-12-29T17:04:27-08:00
-tests = ["cie.test_person.PersonTest.test_taking_the_need_back_opens_it_again", "studio.test_question.*", "studio.test_set_aside.*"]
+tests = ["cie.test_person.PersonTest.test_taking_the_need_back_opens_it_again", "studio.test_question.*", "studio.test_set_aside.*", "studio.test_declared.ComputedTest.test_a6*"]
 code = ["src/studio/table.py", "src/cie/matrix.py", "src/cie/course.py"]
 down = ["03", "05"]
+
+[[indicator]]
+id = "02-8"
+node = "02"
+layer = "eng"
+lines = [1, 3, 6]
+works = [2, 3]
+title = "声明够用、要求写成字段时，适配一次模型也不问"
+expect = "从空数据目录开始，适配没有登记任何请求，执行端账本是空的，产物不改就能派出去。没有把适配挪到读要求或预处理里去问"
+clause = "M2 正常入口验收与反例，M2-A1"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a1*", "studio.test_command_line.CommandLineTest.test_a_declared_material_goes_through_without_a_question"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py", "tests/cases/layered/declared.json"]
+down = ["03", "07"]
+
+[[indicator]]
+id = "02-9"
+node = "02"
+layer = "eng"
+lines = [1, 6]
+works = [2, 3]
+title = "同样的输入算出同样的结果，换版不串"
+expect = "冷启动、重复执行的使用表和矩阵逐字相同。同名资料换了内容，旧声明不能用；重新确认后只变改动的那一处，旧运行照旧"
+clause = "M2 正常入口验收与反例，M2-A2"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a2*"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03"]
+
+[[indicator]]
+id = "02-10"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "没有说到的都还开着，缺一条事实只停那一处"
+expect = "穿的人、鞋、内层没有说就都能选，不替用户补。缺的事实写待证，别的组合一种不少"
+clause = "M2 正常入口验收与反例，M2-A3"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a3*"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03", "05"]
+
+[[indicator]]
+id = "02-11"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "新增一个变量不用改搜索内核，真的参与计算和派发"
+expect = "组合数照新增的取值翻倍，派出去的任务里两种都有。只有原句的不编取值，原文送到创作者"
+clause = "M2 正常入口验收与反例，M2-A4"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a4*"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py", "src/cie/matrix.py"]
+down = ["03", "06"]
+
+[[indicator]]
+id = "02-12"
+node = "02"
+layer = "eng"
+lines = [1, 2]
+works = [2, 3]
+title = "一件事拆成十个说法，机会不多也不少"
+expect = "等义拆分、换名、换序以后可行组合相同。真有不同的取值不会被并掉"
+clause = "M2 正常入口验收与反例，M2-A5"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a5*"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03", "05"]
+
+[[indicator]]
+id = "02-13"
+node = "02"
+layer = "sys"
+lines = [1, 2, 5]
+works = [2, 3]
+title = "惯例和偏好不排除任何取法，明确不许的才排除"
+expect = "惯例、偏好前后可行组合相同，不许的只少那一种搭配，撤回后逐字复原。只换鞋不另算一套时鞋仍可换"
+clause = "M2 正常入口验收与反例，M2-A7"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a7*", "studio.test_declared.AssistTest.test_a_reading_never_becomes_a_ban"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03", "06", "11"]
+
+[[indicator]]
+id = "02-14"
+node = "02"
+layer = "eng"
+lines = [1, 2, 4]
+works = [2, 3]
+title = "依赖和替代逐种核，放错和误删都是零"
+expect = "64 种留 56，加三种新对象后 112 种留 96，与独立枚举逐种相同。没有依据的写待证，同一部位只算一次，任选的不当成都要"
+clause = "M2 正常入口验收与反例，M2-A9"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.ComputedTest.test_a9*", "studio.test_declared.ComputedTest.test_what_the_goods_already_have_counts"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py", "src/cie/matrix.py", "src/cie/spread.py"]
+down = ["03", "04", "05"]
+
+[[indicator]]
+id = "02-15"
+node = "02"
+layer = "sys"
+lines = [1, 3]
+works = [2, 3]
+title = "声明里少一条，只问这一条，解读不能自己变成规矩"
+expect = "只送有疑问的原文，别的结论不变。无据的、改动已定内容的不采用，提出的限制只记下，没有答复写待判"
+clause = "M2 正常入口验收与反例，M2-A10"
+since = 2026-12-29T18:45:40-08:00
+tests = ["studio.test_declared.AssistTest.*"]
+code = ["src/studio/declared.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03", "06"]
+
+[[indicator]]
+id = "02-16"
+node = "02"
+layer = "sys"
+lines = [1, 3]
+works = [2, 3]
+title = "一次运行只认真正写出它那份矩阵的适配"
+expect = "同一份委托的两次适配，只有写出这份矩阵的那次对得上，其余写明对不上或说不清"
+clause = "M2 正常入口验收与反例，来源与状态"
+since = 2026-12-29T18:45:40-08:00
+tests = []
+code = ["tools/board/cases.py"]
+down = ["03"]
+
+[[indicator]]
+id = "02-17"
+node = "02"
+layer = "sys"
+lines = [1, 2, 4]
+works = [2, 3]
+title = "用户指定的新版 PCM 从正常入口接入"
+expect = "新版 PCM 待用户通知。通知后核版本、原文、声明和依赖，从同一件真实商品走到专家实收，并核旧运行没有受影响。合成声明的结果不抵这一项"
+clause = "M2 正常入口验收与反例，通知后接入"
+since = 2026-12-29T18:45:40-08:00
+tests = []
+code = ["src/studio/declared.py"]
+down = ["03", "07", "10"]
 
 [[indicator]]
 id = "03-7"
@@ -1504,7 +1644,7 @@ id = "05"
 name = "算法过度指定"
 ask = "哪些自由度被提前写死？必要目标或联合有没有被遗漏、拆散？"
 nodes = ["03", "05", "06", "08"]
-items = ["03-3", "03-4", "05-3", "06-1", "08-4", "09-1", "11-1", "05-6", "09-7", "03-5", "01-5", "02-7"]
+items = ["03-3", "03-4", "05-3", "06-1", "08-4", "09-1", "11-1", "05-6", "09-7", "03-5", "01-5", "02-7", "02-8", "02-9", "02-10", "02-11", "02-12", "02-13", "02-14", "02-15", "02-16", "02-17"]
 [[risk]]
 id = "06"
 name = "前序锚定"
@@ -1550,7 +1690,7 @@ items = ["08-1", "08-3", "09-1", "09-2", "09-3", "09-5", "09-6", "10-5", "12-3",
 
 [[path]]
 name = "专业上值得探索"
-items = ["02-1", "02-2", "02-3", "02-4", "02-5", "02-6", "02-7"]
+items = ["02-1", "02-2", "02-3", "02-4", "02-5", "02-6", "02-7", "02-8", "02-9", "02-10", "02-11", "02-12", "02-13", "02-14", "02-15", "02-16", "02-17"]
 [[path]]
 name = "算法可构造"
 items = ["03-1", "03-2", "03-3", "03-4", "04-1", "04-2", "04-3", "04-4", "04-5", "04-6", "03-5", "03-6", "03-7", "04-7"]
@@ -1590,14 +1730,14 @@ lack = "套数怎样影响整程，要一次只给套数的同版运行"
 
 [[unit]]
 id = "M2"
-name = "PCM 专业适配"
+name = "程序化专业适配"
 nodes = ["02"]
 give = "使用表、生效矩阵，和每项专业能力的去向"
 user = "CVF、组包与专业复核"
 kind = "组包"
 goal = "有据可算的、实际参与的、只供自主或观察的、未用和待证的各有几项，件件查得到去向"
-seen = ["own.专业去向"]
-lack = "登记这次运行用的那份适配，本机才列得出去向；人物需求对照要同版运行"
+seen = ["own.专业去向", "own.程序求值"]
+lack = "新版 PCM 待用户通知。现在的程序求值只用合成声明验过；原版 PCM 没有声明，仍由模型起草"
 
 [[unit]]
 id = "M3"

@@ -443,12 +443,16 @@ class RunTest(VisualCase):
         self.assertIn("说不清", now["rows"][1]["unsure"])
         self.assertEqual(plan["rows"][0]["task_id"], "T1", "封存的计划没有改")
 
-    def test_the_adaptation_must_come_from_the_same_brief(self):
-        """登记的那次适配用的是另一份委托：不拿来展示。同一份的，每条资料归到一种去向，合起来不多不少。"""
-        usage = {"commission_ref": "same", "table": {"entries": [{"id": "V1", "use": "open"}, {"id": "V2", "use": "none"}], "variables": [{"id": "x", "basis": ["V1"]}]}}
+    def test_the_adaptation_must_be_the_one_that_made_the_matrix(self):
+        """登记的那次适配用的是另一份委托，或同一份委托另做了一次、写出的矩阵不同：不拿来展示，写明原因。说不清写未知。对得上的，每条资料归到一种去向，合起来不多不少。"""
+        usage = {"commission_ref": "same", "matrix": "m1", "table": {"entries": [{"id": "V1", "use": "open"}, {"id": "V2", "use": "none"}], "variables": [{"id": "x", "basis": ["V1"]}]}}
         with mock.patch.object(cases.ledger, "records", lambda *_: [{"kind": "usage", "ref": "u"}]), mock.patch.object(cases.ledger, "Originals", lambda _: mock.Mock(json=lambda ref: usage)):
-            self.assertNotIn("entries", cases.adapted(self.home, "p1", "local-user", "other"))
-            seen = cases.adapted(self.home, "p1", "local-user", "same")
+            self.assertNotIn("entries", cases.adapted(self.home, "p1", "local-user", "other", "m1"))
+            self.assertIn("不是这次运行用的那一份", cases.adapted(self.home, "p1", "local-user", "same", "m2")["why"])
+            self.assertIn("说不清", cases.adapted(self.home, "p1", "local-user", "same")["why"])
+            seen = cases.adapted(self.home, "p1", "local-user", "same", "m1")
+            usage.pop("matrix")
+            self.assertIn("说不清", cases.adapted(self.home, "p1", "local-user", "same", "m1")["why"], "没有记、又拼不出来")
         self.assertEqual(len(seen["entries"]), 2)
         case = self.opened()
         self.assertNotIn("专业去向", case["own"], "没有登记适配，写未知，不编")
