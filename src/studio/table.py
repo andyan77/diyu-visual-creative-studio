@@ -16,8 +16,8 @@ import cie
 from cie.matrix import PARAMETERS
 from contracts.codec import ContractError, added, digest, parse, text_digest
 from contracts.search import (
-    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Judgment, Material, Matrix, OperatorUse, Prepared,
-    Relation, RequiredTask, Requirement, SharedDefault, State, View, Want,
+    Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Goal, Judgment, Material, Matrix, OperatorUse, Prepared,
+    Relation, RequiredTask, Requirement, Rule, SharedDefault, State, View, Want,
 )
 from studio import experts
 from studio.intake import ample, freeze
@@ -224,11 +224,12 @@ def classed(table: Table, texts: tuple[str, ...]) -> list[str]:
 
 @dataclass(frozen=True)
 class Asked:
-    """一次列举里的一条要求。quote 是委托里的原话。distinct 是原话里写明要几个明显不同的方案。"""
+    """一次列举里的一条要求。quote 是委托里的原话。distinct 是原话里写明一共要交几个方案，rule 是这个数怎么算。"""
 
     quote: str
     text: str
     distinct: int | None = None
+    rule: Rule | None = None
 
 
 @dataclass(frozen=True)
@@ -239,40 +240,82 @@ class Said:
     apart: bool
 
 
-NUMBER = re.compile(r"\d+|[零一二两三四五六七八九十]+")
+NUMBER = re.compile(r"(\d+(?:[,，]\d{3})*)\s*([百千万]?)|([零一二两三四五六七八九十百千万]+)")
+UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10_000}
 DIGITS = {**{name: n for n, name in enumerate("零一二三四五六七八九")}, "两": 2}
 
 
 def _numbers(text: str) -> set[int]:
-    """一句话里写出来的数目，认阿拉伯数字和一百以内的中文数字。"""
+    """一句话里写出来的数目，认阿拉伯数字（可以带千位逗号、后面跟百千万）和中文数字。读不成一个数的不猜。"""
     found = set()
-    for word in NUMBER.findall(text):
-        if word.isdigit():
-            found.add(int(word))
-        elif word.count("十") == 1 and len(word) <= 3:
-            tens, _, ones = word.partition("十")
-            if len(tens) < 2 and len(ones) < 2:
-                found.add(DIGITS.get(tens, 1) * 10 + DIGITS.get(ones, 0))
-        elif len(word) == 1 and word in DIGITS:
-            found.add(DIGITS[word])
+    for digits, unit, word in NUMBER.findall(text):
+        if digits:
+            found.add(int(re.sub("[,，]", "", digits)) * UNITS.get(unit, 1))
+        elif (value := _spoken(word)) is not None:
+            found.add(value)
     return found
 
 
+def _spoken(word: str) -> int | None:
+    """中文数字换成数，如 三、二十、一千零五十、两万。不是正常念法的为空。"""
+    total, part, digit, last = 0, 0, None, 10 ** 9
+    for letter in word:
+        if letter == "零":
+            if digit is not None:
+                return None
+        elif letter in DIGITS:
+            if digit is not None:
+                return None
+            digit = DIGITS[letter]
+        elif letter == "万":
+            total, part, digit, last = (part + (digit or 0)) * UNITS[letter], 0, None, UNITS[letter]
+        else:
+            if UNITS[letter] >= last or digit is None and letter != "十":
+                return None
+            part, digit, last = part + (1 if digit is None else digit) * UNITS[letter], None, UNITS[letter]
+    # “一百二”这样省了单位的，说的是一百二十，不按一百零二读，也不猜。
+    if digit is not None and 10 < last < 10 ** 9 and "零" not in word:
+        return None
+    return total + part + (digit or 0)
+
+
 def miscounted(items: tuple[Asked, ...]) -> list[str]:
-    """要几个不同的，只能照抄原话里的数目。"""
+    """要交几个，只能照抄原话里的数目。"""
     return [f"“{item.quote}”里没有写要 {item.distinct} 个。distinct 只照抄原话里两个以上的数目，没有写就不写这一项"
             for item in items if item.distinct is not None and (item.distinct < 2 or item.distinct not in _numbers(item.quote))]
 
 
-def counted(commission: Commission, requirements: tuple[Requirement, ...], listed: tuple[Asked, ...]) -> tuple[int | None, str | None]:
-    """委托约定至少几个明显不同的方案，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。"""
-    if commission.distinct is not None:
-        return commission.distinct, None
-    said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {item.distinct for item in requirements if item.distinct}
-    if len(agreed) == 1:
-        return agreed.pop(), None
+@dataclass(frozen=True)
+class Count:
+    """委托约定要交几套。distinct 是至少几个明显不同的方案，成果判过之后核。goal 是要交几套和这个数怎么算，安排几次由它推算。"""
+
+    distinct: int | None = None
+    goal: Goal | None = None
+
+    @property
+    def said(self) -> str | None:
+        if self.goal:
+            return f"{cie.RULES[self.goal.rule]} {self.goal.count} 个明显不同的方案"
+        return f"至少 {self.distinct} 个明显不同的方案" if self.distinct else None
+
+
+def counted(commission: Commission, requirements: tuple[Requirement, ...], listed: tuple[Asked, ...]) -> tuple[Count, str | None]:
+    """委托约定要交几套，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。
+
+    最多几套不是至少要做到的数，不进 distinct。数目一致、怎么算读得不一样的，只按至少核，不据此推算安排几次。
+    """
+    if commission.goal or commission.distinct is not None:
+        goal = commission.goal
+        return Count(commission.distinct if commission.distinct is not None or goal.rule == "most" else goal.count, goal), None
+    said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {(item.distinct, item.rule, item.quote) for item in requirements if item.distinct}
+    if len({number for number, *_ in agreed}) == 1:
+        (number, rule, quote), rules = min(agreed, key=str), {rule for _, rule, _ in agreed}
+        if len(rules) > 1 or not rule:
+            read = {item.rule for item in listed if item.distinct}
+            return Count(number), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，两次读法不一致，先按至少核，没有据此推算安排几次。请在委托写明 goal" if len(read) > 1 else None
+        return Count(None if rule == "most" else number, Goal(number, rule, quote)), None
     why = "不止一处写了数目" if agreed else "两次读法不一致"
-    return None, f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None
+    return Count(), f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None
 
 
 def misquoted(commission: Commission, items: tuple[Asked | Said, ...]) -> list[str]:
@@ -313,7 +356,8 @@ def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked
     return tuple(
         Requirement(
             f"R{number}", item.quote, item.text if not other or other.text == item.text else f"{item.text.rstrip('。')}（另一次列成：{other.text}）", other is None,
-            distinct=item.distinct if other and other.distinct == item.distinct else None)
+            distinct=item.distinct if other and other.distinct == item.distinct else None,
+            rule=item.rule if other and (other.distinct, other.rule) == (item.distinct, item.rule) else None)
         for number, (item, other) in enumerate(found, 1))
 
 
@@ -355,11 +399,11 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
 
 
 def settle(
-    commission: Commission, requirements: tuple[Requirement, ...], table: Table, separate: Said | None = None, distinct: int | None = None,
+    commission: Commission, requirements: tuple[Requirement, ...], table: Table, separate: Said | None = None, count: Count = Count(),
 ) -> Commission:
     """生效委托：原委托加上落实后的固定条件、必保任务、约定作用和开放项，写明来自哪份委托、每条要求去了哪里。用户已写明的一字不改。
 
-    separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。distinct 是约定至少几个明显不同的方案，见 counted。
+    separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。count 是约定要交几套，见 counted。
     """
     fates, found, fixed, required, opened = {item.id: item for item in table.requirements}, [], [], [(None, task) for task in commission.required], list(commission.open)
     wanted = {(item.relation, item.effect): item for item in commission.wanted}
@@ -377,10 +421,10 @@ def settle(
             opened.append(fate.open)
         # 写了 why 就是有做不到或不安排的地方，写了别的去向也照留。数目由程序核的那一条不看它。
         found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, between=fate.between,
-                             why=None if item.distinct and distinct else fate.why))
+                             why=None if item.distinct and count.said else fate.why))
     return replace(
         commission, fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
-        distinct=distinct, separate=commission.separate if commission.separate is not None or not separate else separate.apart,
+        distinct=count.distinct, goal=count.goal, separate=commission.separate if commission.separate is not None or not separate else separate.apart,
         prepared=Prepared(digest(commission), tuple(found), separate=separate.quote if separate and commission.separate is None else None))
 
 
@@ -406,17 +450,17 @@ def _gathered(named) -> tuple[RequiredTask, ...]:
 
 def check(
     table: Table, inventory: Inventory, material: Material, commission: Commission, requirements: tuple[Requirement, ...], expert: str,
-    separate: Said | None = None, distinct: int | None = None,
+    separate: Said | None = None, count: Count = Count(),
 ) -> Checked:
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
-        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements, distinct), *_directions(table, commission, requirements),
+        *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements, count), *_directions(table, commission, requirements),
         *_dependent(table, commission), *_premises(table), *_needed(table)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
     try:
-        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate, distinct)
+        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate, count)
         estimate, needs, (result, opened) = _tried(effective, matrix)
         held, pinned, late = _pinned(effective, matrix, result.plan, opened.plan)
         if held:
@@ -496,28 +540,35 @@ TRIES = 60  # 找补法时最多试排几次。真实适配试排一次不到 1 
 def _pinned(commission: Commission, matrix: Matrix, plan, opened) -> tuple[tuple[RequiredTask, ...], str | None, tuple[str, ...]]:
     """约定作用排得下，机会却先给了解除前提、开放发现或别的任务：由程序把能做它的几项写成必保，机会数不变。
 
-    规划先排必保任务，之后的比较不看约定作用，所以要靠必保守住。真的放不下的不写，返回只在主责确认前提之后才排不上的几项。
+    规划先排必保任务，之后的比较不看约定作用，所以要靠必保守住。够不够照成果交回以后的分法数（cie.expected）：一项任务冲着两类去，有一类要独占的，只能抵一类。
+    真的放不下的不写，返回只在主责确认前提之后才排不上的几项。
     几种补法都行的，先取一次能顾到最多几类的，再取业务优先级高的（数小的），与书写次序无关。
     每添一项都试排一遍，要和已经添的各占一项任务。添不进去的换下一种，后面走不通的退回来换前面的。
+    试排次数用完还没有找到的，写明是没有找到，不写成排不下。
     """
-    def missed(plan) -> list[Want]:
-        return [want for want in commission.wanted if "next" in aimed(plan, want)] if plan else []
-    late = tuple(f"约定作用 {want.relation}={want.effect}：主责确认要解除的前提以后，{aimed(opened, want)['next']}" for want in missed(opened) if want not in missed(plan))
-    if not (late or missed(plan)):
+    def short(plan) -> dict[tuple[str, str], str]:
+        return {key: line["next"] for key, line in aimed(plan, commission.wanted).items() if "next" in line} if plan else {}
+    now, then = short(plan), short(opened)
+    late = tuple(f"约定作用 {relation}={effect}：主责确认要解除的前提以后，{told}" for (relation, effect), told in then.items() if (relation, effect) not in now)
+    if not (now or then):
         return (), None, ()
     ways = [(way.id, use) for way in cie.usable(matrix).search_directions for use in way.operators]
     ranks = {way.id: way.priority for way in cie.usable(matrix).search_directions}
 
-    def sure(task: RequiredTask, want: Want) -> bool:
-        """这项必保任务不论由哪个操作去做，都冲着这一类作用。方向已被隔离、没有操作能做的不算。"""
-        found = [use.fills for name, use in ways if name == task.direction and task.operator in (None, use.op) and (task.aim is None or task.aim in use.fills)]
-        return bool(found) and all(any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in fills) for fills in found)
+    def sure(task: RequiredTask) -> set[tuple[str, str]]:
+        """这项必保任务不论由哪个操作去做，都冲着去的几类作用。方向已被隔离、没有操作能做的没有。"""
+        found = [{(aim.relation, aim.effect) for aim in use.fills} for name, use in ways
+                 if name == task.direction and task.operator in (None, use.op) and (task.aim is None or task.aim in use.fills)]
+        return set.intersection(*found) if found else set()
+
+    def kept(tasks) -> int:
+        """只靠写成必保的这几项，约定的抵得上几项。"""
+        return cie.expected(commission.wanted, [sure(task) for task in tasks]).total
     # 同一方向、同一操作有几项的，只写方向和操作分不清是哪一项，另写冲着哪一类去。
     able = sorted(
         {made for name, use in ways if not use.opens for made in (RequiredTask(name, use.op), *(RequiredTask(name, use.op, aim=aim) for aim in use.fills))},
         key=lambda task: (ranks[task.direction], task.direction, task.operator, task.aim is not None, str(task.aim)))
-
-    left, seen = TRIES, set()
+    whole, left, seen = sum(want.count for want in commission.wanted), TRIES, set()
 
     def fits(added) -> tuple[bool, bool]:
         """把这几项都写成必保再试排：是不是各占一项、真的排上了，约定作用是不是也都有人做了。可以分开交的，做不成的会先放下、照样出计划，所以要看计划里有没有。"""
@@ -526,28 +577,29 @@ def _pinned(commission: Commission, matrix: Matrix, plan, opened) -> tuple[tuple
             return False, False
         rows = [[task for task in plan.tasks if task.id in {row.task_id for row in plan.rows}] for plan in plans]
         placed = all(all(cie.met(matrix, (*commission.required, *added), tasks)[len(commission.required):]) for tasks in rows)
-        return placed, placed and not any(missed(plan) for plan in plans)
+        return placed, placed and not any(map(short, plans))
 
     def choose(added=()) -> tuple[RequiredTask, ...]:
         nonlocal left
-        lack = [want for want in commission.wanted if sum(sure(task, want) for task in (*commission.required, *added)) < want.count]
+        had = kept((*commission.required, *added))
+        more = [(kept((*commission.required, *added, task)) - had, task) for task in able]
         # 稳定排序：顾到的类数相同时，仍是优先级高的在前。
-        for task in sorted((task for task in able if any(sure(task, want) for want in lack)), key=lambda task: -sum(sure(task, want) for want in lack)):
-            more = (*added, task)
-            if left < 1 or (same := frozenset(Counter(more).items())) in seen:
+        for _, task in sorted((item for item in more if item[0] > 0), key=lambda item: -item[0]):
+            tried = (*added, task)
+            if left < 1 or (same := frozenset(Counter(tried).items())) in seen:
                 continue
             seen.add(same)
             left -= 1
-            placed, whole = fits(more)
-            if whole and all(sum(sure(each, want) for each in (*commission.required, *more)) >= want.count for want in commission.wanted):
-                return more
-            if placed and (found := choose(more)):
+            placed, done = fits(tried)
+            if done and kept((*commission.required, *tried)) == whole:
+                return tried
+            if placed and (found := choose(tried)):
                 return found
         return ()
     if not (added := choose()):
-        return (), None, late
-    names = "、".join(dict.fromkeys(f"{want.relation}={want.effect}" for want in (*missed(plan), *missed(opened))))
-    told = "、".join(f"{task.direction} 的 {task.operator}{f'（冲着 {task.aim.relation}={task.aim.effect}）' if task.aim else ''}" for task in added)
+        return (), None if left else f"约定作用会不会被挤掉，试排了 {TRIES} 次还没有找到都排得下的一种，不等于排不下。把必保任务或约定作用减几项，再试一次", late
+    names = "、".join(f"{relation}={effect}" for relation, effect in dict.fromkeys((*now, *then)))
+    told = "、".join(f"{task.direction} 的 {task.operator}{f'（冲着 {task.aim.relation}={task.aim.effect}）' if task.aim else ''}{f' {count} 项' if count > 1 else ''}" for task, count in Counter(added).items())
     return added, (
         f"约定作用 {names} 排得下，{'主责确认要解除的前提以后，' if late else ''}机会却会先给别的任务。已在生效委托里把 {told} 写成必保，机会数不变"), late
 
@@ -627,13 +679,13 @@ def _needed(table: Table) -> list[str]:
     return wrong
 
 
-def _requirements(table: Table, requirements: tuple[Requirement, ...], distinct: int | None = None) -> list[str]:
+def _requirements(table: Table, requirements: tuple[Requirement, ...], count: Count = Count()) -> list[str]:
     known, fates = {item.id: item for item in requirements}, {item.id: item for item in table.requirements}
     wrong = _twice((item.id for item in table.requirements), "要求")
     wrong += [f"要求 {name} 不在清单里" for name in sorted(set(fates) - set(known))]
     for name, item in known.items():
         fate = fates.get(name)
-        if item.distinct and distinct:
+        if item.distinct and count.said:
             continue
         if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.between or fate.why):
             wrong.append(f"要求 {name}“{item.text}”没有去向：要写成固定条件、必保任务、约定作用、几份之间的变化或开放项，或说明这次为什么不安排")
@@ -750,13 +802,15 @@ def serving(table: Table, commission: Commission) -> dict[str, tuple[str, ...]]:
 
 def downward(checked: Checked, table: Table) -> list[dict]:
     """每条要求落到了哪里：固定条件、开放项，或哪几项任务、出哪几张图、进哪个交付方向。"""
-    lines = []
+    lines, told = [], aimed(checked.plan, checked.commission.wanted)
     for item in checked.commission.prepared.requirements:
         line = {"id": item.id, "quote": item.quote, "text": item.text, **({"listed_once": True} if item.alone else {})}
         if item.fixed:
             line["fixed"] = item.fixed
         if item.distinct:
             line["distinct"] = item.distinct
+            if item.rule:
+                line["rule"] = cie.RULES[item.rule]
         if item.open:
             line["open"] = item.open
         if item.why:
@@ -769,7 +823,7 @@ def downward(checked: Checked, table: Table) -> list[dict]:
             line["views"] = sorted({view for task in tasks for view in cie.needed(checked.matrix, task)})
             line["delivery"] = _delivered(checked.matrix, {task.relation for task in tasks})
         if item.wanted:
-            line["wanted"] = [aimed(checked.plan, want) for want in item.wanted]
+            line["wanted"] = [{**told[want.relation, want.effect], "count": want.count} for want in item.wanted]
         if item.between:
             line["between"] = list(item.between)
         lines.append(line)
@@ -779,17 +833,25 @@ def downward(checked: Checked, table: Table) -> list[dict]:
 def few(checked: Checked) -> str | None:
     """约定几个明显不同的，这次计划全部做完也不够时，派发前先写明最多能做到几个。"""
     wanted, most = checked.commission.distinct, _most(checked.plan)
-    return f"委托约定至少 {wanted} 个明显不同的方案，这次计划最多做到 {most} 个，不会自动加机会。要做够，请把委托的 opportunities 写大" if wanted and most < wanted else None
+    return f"委托约定至少 {wanted} 个明显不同的方案，这次计划最多做到 {most} 个，不会自动加机会。要做够，请把委托的 opportunities 写大" if wanted and most < wanted and checked.plan else None
 
 
-def aimed(plan, want: Want) -> dict:
-    """一项约定作用，这次有没有任务冲着它去。没有的先提示要靠接续补，不因此拦下。"""
+def aimed(plan, wanted: tuple[Want, ...]) -> dict[tuple[str, str], dict]:
+    """每一项约定作用，这次有哪几项任务冲着它去，合起来够不够。没有的先提示要靠接续补，不因此拦下。
+
+    tasks 是冲着它去的全部任务，next 只在合起来分不够时有：几项约定都指着同一项任务、又有一项要独占的，照样算少一项。
+    """
     rows = {row.task_id for row in plan.rows} if plan else set()
-    tasks = [task.id for task in (plan.tasks if plan else ()) if task.id in rows and any(
-        (aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)]
-    short = max(want.count - len(tasks), 0)
-    return {"relation": want.relation, "effect": want.effect, "count": want.count, **({"shared": True} if want.shared else {}), "tasks": tasks,
-            **({"next": f"这次冲着它去的任务只有 {len(tasks)} 项，还差 {short} 项，要靠接续补"} if short else {})}
+    tasks = [task for task in (plan.tasks if plan else ()) if task.id in rows]
+    aims, found = [{(aim.relation, aim.effect) for aim in task.fills} for task in tasks], {}
+    split = cie.expected(wanted, aims) if wanted else None
+    for number, want in enumerate(wanted):
+        key, given = (want.relation, want.effect), [tasks[at].id for at in split.given[number]]
+        mine, short = [task.id for task, aim in zip(tasks, aims) if key in aim], want.count - len(given)
+        taken = f"，其中 {len(mine) - len(given)} 项要抵别的约定，要独占一份的不能两边都算" if len(mine) > len(given) and short else ""
+        found[key] = {"relation": want.relation, "effect": want.effect, "count": want.count, **({"shared": True} if want.shared else {}), "tasks": mine,
+                      **({"next": f"这次冲着它去的任务只有 {len(mine)} 项{taken}，还差 {short} 项，要靠接续补"} if short else {})}
+    return found
 
 
 def upward(checked: Checked, table: Table, commission: Commission) -> list[dict]:

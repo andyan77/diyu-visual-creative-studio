@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from contracts.codec import ContractError, digest, parse
-from contracts.review import CandidateVersion, Revision
+from contracts.review import DECLINED, CandidateVersion, Revision
 
 
 def content(item: dict) -> dict:
-    """做法、关键关系、成立条件三项齐全才成为候选，否则抛出 ContractError，只作草稿。没有条件须明写为空列表。"""
+    """做法、关键关系、成立条件三项齐全才成为候选，否则抛出 ContractError，只作草稿。没有条件须明写为空列表。
+
+    答复方向做不成立的（declined）只要写明原因，也是完整的一项，不当成少交。
+    """
     def lines(name: str) -> tuple[str, ...]:
         value = item.get(name)
         return parse(tuple[str, ...], [value] if isinstance(value, str) else value, name)
@@ -16,9 +19,17 @@ def content(item: dict) -> dict:
         "proposal": parse(str, item.get("proposal"), "proposal"),
         "key_relations": lines("key_relations"), "conditions": lines("conditions"),
     }
-    if not found["key_relations"]:
+    if found["proposal"].strip() == DECLINED:
+        raise ContractError("说方向不成立，却没有写明原因")
+    if not found["key_relations"] and not declined(item):
         raise ContractError("没有写明靠什么关系成立")
     return found
+
+
+def declined(item: dict) -> str | None:
+    """创作者答复方向做不成立的原因。照常交方案的为空。"""
+    text = item.get("proposal")
+    return text.strip().removeprefix(DECLINED).strip() if isinstance(text, str) and text.strip().startswith(DECLINED) else None
 
 
 def form(item: dict, task: dict, source: dict) -> CandidateVersion:

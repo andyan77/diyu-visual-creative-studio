@@ -94,7 +94,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
     command.add_argument("--level", default="L2", help="交付层级，默认 L2")
-    command.add_argument("--top", type=int, default=3, help="每个方向最多几个，默认 3")
+    command.add_argument("--top", type=int, help="每个方向最多几个。不写时，委托约定了要几套就照套数列，没有约定的每个方向 3 个")
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
     command.add_argument("--direction", action="append", default=[], help="只看这些交付方向，按给出的次序")
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")

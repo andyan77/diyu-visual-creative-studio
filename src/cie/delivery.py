@@ -159,8 +159,12 @@ def _joined(spec, direction, eligible, features, swaps: Answers, merges: Answers
 
     有图的一组还要用户看图确认，按组只问一次。
     """
-    links = {name: {name} for name in eligible}
-    for a, b in combinations(eligible, 2):
+    links, kinds = {name: {name} for name in eligible}, {}
+    for name in eligible:
+        # 各项关系的作用有一处不同，就不会是同向成员，不必逐对展开。
+        kinds.setdefault(tuple(sorted((key, trait.effect) for key, trait in features[name].traits.items())), []).append(name)
+    order = {name: at for at, name in enumerate(eligible)}
+    for a, b in sorted((pair for mine in kinds.values() for pair in combinations(mine, 2)), key=lambda pair: (order[pair[0]], order[pair[1]])):
         if not alike(features[a], features[b], new := novel.pair(a, b)):
             continue
         # 没有图时双方作用相同，写一方即可。有图或有新关系时，双方的各自成为依据。
@@ -245,15 +249,14 @@ def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tu
 
 
 def _fill(directions, tops, held, policy) -> tuple[Entry, ...]:
-    """各方向轮流取第一名、第二名。同一候选只占一个总名额，已展示的补上全部归属。"""
+    """各方向轮流取第一名、第二名，点名先列的（first）先取。同一候选只占一个总名额，已展示的补上全部归属。"""
     entries: dict[str, list[Placement]] = {}
-    for turn in range(max(map(len, tops.values()), default=0)):
-        for direction in directions:
-            if turn >= len(tops[direction.id]):
-                continue
-            name, placement = tops[direction.id][turn]
-            if name not in entries and policy.total and len(entries) >= policy.total:
-                held[direction.id][name] = f"{OVER_TOTAL} {policy.total} 个，已满"
-                continue
-            entries.setdefault(name, []).append(placement)
+    turns = [(direction, *tops[direction.id][turn]) for turn in range(max(map(len, tops.values()), default=0))
+             for direction in directions if turn < len(tops[direction.id])]
+    first = {*policy.first}
+    for direction, name, placement in sorted(turns, key=lambda item: item[1] not in first):
+        if name not in entries and policy.total and len(entries) >= policy.total:
+            held[direction.id][name] = f"{OVER_TOTAL} {policy.total} 个，已满"
+            continue
+        entries.setdefault(name, []).append(placement)
     return tuple(Entry(name, tuple(placements)) for name, placements in entries.items())

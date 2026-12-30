@@ -89,7 +89,8 @@ REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条�
 USAGE = """你是这份委托的专业主责。逐条判断专业资料里的条目这一次怎么用，把真正有选择余地的展开成变量，排出搜索方向。
 程序会照这张表组合出一项项任务，每项交给一位互不相见的创作者。所以这里只写改什么、从什么变成什么、在哪里看，不写方案，也不写哪个更好。
 资料原文是唯一依据，不改它的意思。资料里没有、但这份委托值得试的新变量和新关系可以加，写明是新发现的。
-委托写死的、“必须保持”的和客观事实，不能写成变量。"""
+委托写死的、“必须保持”的和客观事实，不能写成变量。
+委托没有写的人物、场合和另外要用的东西，不替用户补成固定条件或必保，留给创作者定。参考图里有的、资料里举的，也不等于必须用。"""
 
 FIELDS = {
     "entries": """条目清单里的每一条恰好写一次，不漏不添。[{"id":"条目编号","use":"open","why":null}]
@@ -187,13 +188,13 @@ class Adapter:
         # 两次读到的一样才算委托说了。只有一次读到、或读法相反的，请用户说清楚。
         agreed = said if said and again and said.apart == again.apart else None
         unsure = (said or again) if not agreed and self.commission.separate is None else None
-        distinct, vague = table.counted(self.commission, requirements, (*one, *two))
-        wanted = self._materials(inventory, requirements, distinct)
+        count, vague = table.counted(self.commission, requirements, (*one, *two))
+        wanted = self._materials(inventory, requirements, count)
 
         def read(answer: dict):
             made, wrong = _table(answer)
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
-            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, distinct) if made else None
+            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, count) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.mixed, *checked.vague,
                 *(f"试排的结果：{line}" for line in checked.short)] if checked else []
@@ -269,7 +270,7 @@ class Adapter:
                 said = _one(Said, said, "separate", wrong)
             return (found, said), [*wrong, *table.misquoted(self.commission, (*found, *([said] if said else ()))), *table.miscounted(found)], []
         return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了要几个明显不同的方案的那一条，再加 "distinct":数目，只照抄原话里的数目；没有写数目、或数目说的不是不同方案有几个的，不加',
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目、没有说死',
             "separate": '委托明说各项可以分开交，或须一起交的，写 {"quote":"原话，逐字照抄","apart":true 或 false}，true 是可以分开。没有说就写 无'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:
@@ -310,7 +311,7 @@ class Adapter:
             return []
         return ["这位专家的图必须遵守下面的展示规范。它只管画面怎样呈现，不能因为它就把条目写成不适用、少展开状态，要专门查这一点：", *self.norm.text]
 
-    def _materials(self, inventory: Inventory, requirements, distinct: int | None = None) -> dict[str, list[str]]:
+    def _materials(self, inventory: Inventory, requirements, count: table.Count = table.Count()) -> dict[str, list[str]]:
         changes = {item.item: item for item in self.material.adjustments}
         lines = []
         for item in inventory.entries:
@@ -322,13 +323,13 @@ class Adapter:
             end = start + item.quote.count("\n")
             lines.append(f"{item.id}｜{item.name or ''}｜第 {start}{f' 至 {end}' if end > start else ''} 行" + (f"｜本次调整：{change.text}" if change else ""))
         lines += [f"{item.item}｜本次增加｜{item.text}" for item in self.material.adjustments if item.change == "add"]
-        told = f"。约定至少 {distinct} 个明显不同的方案，成果判过之后由程序核，这一条不必再写去向"
+        told = f"。约定{count.said}，成果判过之后由程序核，这一条不必再写去向"
         view = [
             f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起，后面接着写这张要看清什么。规范不管从哪个角度拍，正面、侧面和站姿，委托或资料定了的才写，没有定的不写死，留给创作者。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
-            "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）{told if item.distinct and distinct else ''}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
-            "question": [*USAGE.splitlines(), chances(self.commission), *self._frame(), *view]}
+            "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）{told if item.distinct and count.said else ''}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
+            "question": [*USAGE.splitlines(), chances(replace(self.commission, goal=count.goal)), *self._frame(), *view]}
 
     # ---- 发问 ----
 
@@ -424,8 +425,8 @@ class Adapter:
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
             *([told] if (told := table.few(checked)) else []),
-            *(f"约定作用 {want.relation}={want.effect}：{told['next']}" for want in commission.wanted if "next" in (told := table.aimed(checked.plan, want))),
-            *([checked.pinned] if checked.pinned else checked.late),
+            *(f"约定作用 {relation}={effect}：{told['next']}" for (relation, effect), told in table.aimed(checked.plan, commission.wanted).items() if "next" in told),
+            *([checked.pinned] if checked.pinned else ()), *(() if checked.pinned and checked.commission.prepared.pinned else checked.late),
             *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *unread]
         if clashing := [item for item in open_ if item["kind"] == "clash"]:
             # 照着做必有一条做不到，机会和图用掉了也用不上，不能留到派发之后。

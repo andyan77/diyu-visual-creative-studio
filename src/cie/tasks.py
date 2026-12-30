@@ -64,7 +64,7 @@ def firm(spec: SearchSpec, item: SharedDefault) -> str | None:
     return None
 
 
-def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
+def why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
     """返回不能打开的原因，可以打开时返回 None。还缺判断时问题记在 answers 里。"""
     if reason := firm(spec, item):
         return reason
@@ -115,13 +115,10 @@ def propose(
     lines: list[Excluded | tuple] = []
     carriers: dict[Held, list[TaskSpec]] = {}
     beyond, combinations, counted, pairs, unseen = 0, 0, True, set(), set()
-    constraints = tuple(sorted(item.id for item in spec.fixed))
     for direction in matrix.directions:
-        shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
         for turn, use in enumerate(sorted(direction.operators, key=canonical)):
-            limit = matrix.defaults[use.opens].priority if use.opens else None
             if use.opens and use.opens != opened:
-                closed = _why_closed(spec, matrix.defaults[use.opens], answers)
+                closed = why_closed(spec, matrix.defaults[use.opens], answers)
                 if closed:
                     lines.append(Excluded(direction.id, use.op, closed))
                     continue
@@ -132,10 +129,7 @@ def propose(
             pairs |= made.pairs
             unseen |= made.unseen
             for index, row in enumerate(made.rows):
-                lines.append((_task(
-                    use, constraints, direction=direction.id, relation=direction.relation, parameters={name: value for (kind, name), value in row if kind == "p"},
-                    keeps=tuple(sorted(shared - {use.opens})), opens_priority=limit, observe=matrix.relations[direction.relation].observe,
-                    priority=direction.priority, states=tuple(Chosen(*item) for item in sorted(held(row)))), turn, index, () if index else made.reach))
+                lines.append((written(spec, matrix, direction, use, row), turn, index, () if index else made.reach))
     kept = _merged([line[0] for line in lines if not isinstance(line, Excluded)], () if first else (*spec.required, *spec.fill))
     excluded: list[Excluded] = []
     for line in lines:
@@ -167,6 +161,16 @@ def propose(
     return Candidates(
         tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks),
         sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs), frozenset(unseen - set(carriers)))
+
+
+def written(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, row) -> TaskSpec:
+    """一项操作的一种取法写成任务。"""
+    shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
+    return _task(
+        use, tuple(sorted(item.id for item in spec.fixed)), direction=direction.id, relation=direction.relation,
+        parameters={name: value for (kind, name), value in row if kind == "p"}, keeps=tuple(sorted(shared - {use.opens})),
+        opens_priority=matrix.defaults[use.opens].priority if use.opens else None, observe=matrix.relations[direction.relation].observe,
+        priority=direction.priority, states=tuple(Chosen(*item) for item in sorted(held(row))))
 
 
 def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:

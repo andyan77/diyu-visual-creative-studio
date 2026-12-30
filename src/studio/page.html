@@ -166,11 +166,12 @@ function draw() {
 function controls() {
   const policy = data.policy, level = policy?.level || wanted.get("level") || "L2";
   const chosen = policy ? policy.directions : wanted.getAll("direction");
+  const top = Number(policy?.top || wanted.get("top") || 3);
   const pick = (value, items, name) => h("select", {onchange: e => change({[name]: e.target.value})},
     items.map(([key, text]) => h("option", {value: key, selected: String(key) === String(value)}, text)));
   return h("div", {class: "bar"},
     h("label", {}, "层级", pick(level, data.levels.map(l => [l, l]), "level")),
-    h("label", {}, "每个方向最多", pick(policy?.top || wanted.get("top") || 3, [1, 2, 3, 5, 10].map(n => [n, n + " 个"]), "top")),
+    h("label", {}, "每个方向最多", pick(top, [...new Set([1, 2, 3, 5, 10, top])].sort((a, b) => a - b).map(n => [n, n + " 个"]), "top")),
     h("label", {}, "整份最多", h("input", {type: "number", min: 1, value: policy?.total || wanted.get("total") || "", placeholder: "不限", onchange: e => change({total: e.target.value})})),
     h("div", {}, h("p", {class: "soft"}, "方向"), h("div", {class: "chips"},
       h("button", {"aria-pressed": String(!chosen.length), onclick: () => change({direction: []})}, "全部"),

@@ -8,21 +8,24 @@ from collections import Counter
 from dataclasses import replace
 from fractions import Fraction
 
-from cie.matrix import Unsupported, check_effect, frozen, normalize, number
+from cie.matrix import Unsupported, check_effect, frozen, normalize, number, read
 from cie.questions import Answers
 from cie.state import gain, owing
+from cie.course import STAGE, lay
 from cie.spread import UNSEEN, enough
 from cie.tasks import aims, axes, discover, named, propose, rebound, reserve, satisfies, toward
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.review import SearchState
 from contracts.search import (
-    LOCK, Aim, Amounts, Carried, Chosen, FixedItem, Isolated, Judgment, Lock, Matrix, OpenLimit, PlanResult, PlanRow, RequiredTask, Resumed, SearchSpec, TaskPlan,
+    LOCK, Aim, Amounts, Carried, Chosen, Course, FixedItem, Isolated, Judgment, Lock, Matrix, OpenLimit, PlanResult, PlanRow, RequiredTask, Resumed, SearchSpec, TaskPlan,
     TaskSpec, Unselected, Untried, Want,
 )
 
 # FIRST 是 1.1.0 及更早封存的计划所用的，按字典序取备选，也没有均衡和搭配这几级。
 FIRST = "exhaustive/1+sha256-rank/1"
 ALGORITHM = "spread/2+even/1+exhaustive/1+sha256-rank/1"
+# 机会多于一批能逐一比较的数目时用的。
+COURSE = "course/1+sha256-rank/1"
 MOST_CANDIDATES = 16
 # 没轮到的两两搭配最多逐条列出几条。
 MOST_TOLD = 30
@@ -65,6 +68,8 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
     candidates = propose(spec, rules, answers, order)
     if answers.needs:
         return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+    if spec.opportunities > MOST_CANDIDATES:
+        return _course(spec, rules, wanted, resources, answers, order, opens, candidates, lost)
     if reason := _cramped(spec, candidates):
         return PlanResult("GAP", used=answers.used, reasons=(reason,))
     if spec.separate and (odd := _hopeless(spec, rules, candidates)):
@@ -103,6 +108,10 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
         for task in candidates.tasks if task.opens and task.opens not in opened
     ]
     rows = tuple(PlanRow("b1", f"o{i}", task.id, digest(task)) for i, task in enumerate((*chosen, *opens), 1))
+    if reason := _under(spec, rules, (*chosen, *opens), resources):
+        if not spec.separate:
+            return PlanResult("GAP", used=answers.used, reasons=(reason,))
+        lost |= {spec.goal: reason}
     spare = _spare(chosen, spec, wanted) if spec.mode == "FEEDBACK_REASSIGN" else None
     return PlanResult("OK", plan=TaskPlan(
         schema="task-plan/1", spec_ref=ref, matrix_ref=spec.matrix_ref, algorithm=ALGORITHM,
@@ -113,6 +122,97 @@ def plan(spec, matrix, state, resources, judgments=(), locks=(), beside=None) ->
         held=tuple(f"{row.batch}/{row.opportunity}" for row in rows if spare and row.task_id == spare.id),
         isolated=rules.isolated, unplanned=tuple(lost.values()), amounts=_amounts(rules, candidates, chosen, room, left, len(rows), spec),
     ), used=answers.used)
+
+
+def _course(spec, rules, wanted, resources, answers, order, opens, candidates, lost) -> PlanResult:
+    """机会多于一批的整程计划。先排出整程的行和先后，再看资源放得下前多少行。
+
+    用户要交付几套的（goal），出图也一起算进去。恰好、至少做不到就先报缺，委托准许分开交才先做能做的。
+    只说了一个大概数目的，按整批取：先取达到这个数、又离它最近的一档，放不下才退到紧挨着的下面一档。
+    """
+    if spec.mode != "PREPLAN":
+        return PlanResult("INVALID_INPUT", reasons=(f"反馈改派只用于一次最多 {MOST_CANDIDATES} 次机会的计划，这次是 {spec.opportunities} 次。请改成先定好再分批做，或者把机会减到 {MOST_CANDIDATES} 次以内",))
+    if spec.discovery_spare and len(spec.required) + len(opens) > spec.opportunities:
+        opens = ()
+    laid = lay(spec, rules, answers, order, opens)
+    if laid.unmet:
+        told = _hopeless(replace(spec, required=laid.unmet), rules, candidates)
+        odd = {item: told.get(item) or f"必保任务 {_place(item)} 没有自己的一行：做得成的取法不够各占一项" for item in laid.unmet}
+        if not spec.separate:
+            return PlanResult("GAP", used=answers.used, reasons=(*odd.values(), APART[spec.separate]))
+        lost |= odd
+    goal, spend = spec.goal, (lambda task: whole(rules, task)) if spec.goal else need
+    most, made, spent, kept, short = spec.max_outputs, 0, Counter(), 0, []
+    if goal and goal.rule == "most":
+        most = min(most, goal.count)
+    for task in laid.tasks:
+        if goal and goal.rule in ("exact", "least") and made >= goal.count:
+            break
+        after = spent + Counter(spend(task))
+        if short := lacking(after, resources):
+            break
+        if made + task.outputs > most:
+            break
+        made, spent, kept = made + task.outputs, after, kept + 1
+    needs, limit = max(len(spec.required) - len(laid.unmet), 1), f"{'；'.join(short)}" if short else _reach(laid, len(opens))
+    if goal and goal.rule == "about" and kept < len(laid.tasks):
+        # 不停在半批上。
+        kept = kept // STAGE * STAGE
+        made = sum(task.outputs for task in laid.tasks[:kept])
+    low = _short_of(goal, made, laid.tasks, kept)
+    if kept < needs or low and not spec.separate:
+        told = [f"委托要{said(goal)} {goal.count} 套，这次最多凑得出 {made} 套，差 {goal.count - made} 套：{limit}"] if goal else [limit]
+        return PlanResult("GAP", used=answers.used, reasons=(*told, *([] if not low else [SPLIT[spec.separate]]), *(f"{item.direction} 的 {item.operator}：{item.reason}" for item in candidates.excluded)))
+    if low:
+        lost |= {goal: f"委托要{said(goal)} {goal.count} 套，这次只排得下 {made} 套，差 {goal.count - made} 套：{limit}"}
+    elif not goal and kept < spec.opportunities:
+        lost |= {"机会": f"委托要 {spec.opportunities} 项任务，这次只排得下 {kept} 项，差 {spec.opportunities - kept} 项：{limit}"}
+    tasks, opened = laid.tasks[:kept], {task.opens for task in laid.tasks[:kept]}
+    rows, chosen = tuple(PlanRow("b1", f"o{i}", task.id, digest(task)) for i, task in enumerate(tasks, 1)), [task for task in tasks if task.id in laid.marks]
+    room = replace(spec, max_outputs=most)
+    return PlanResult("OK", plan=TaskPlan(
+        schema="task-plan/1", spec_ref=digest(spec), matrix_ref=spec.matrix_ref, algorithm=COURSE, direction_order=order, rows=rows, tasks=tasks, unselected=(),
+        excluded=candidates.excluded, unresolved_limits=tuple(
+            OpenLimit(name, "能尝试解除它的任务没有排进这次的计划") for name in sorted({task.opens for task in laid.tasks if task.opens} - opened)),
+        truncated=max((laid.possible if laid.possible is not None else candidates.combinations) - len(chosen), 0), resources=resources, mode=spec.mode, wanted=wanted,
+        isolated=rules.isolated, unplanned=tuple(lost.values()), amounts=_amounts(rules, candidates, chosen, room, resources, len(rows), spec),
+        course=Course(STAGE, laid.reached(tasks), laid.joints, laid.possible, laid.order)), used=answers.used)
+
+
+# 交付几套这个数怎么算，写给人看。
+RULES = {"about": "大约", "exact": "恰好", "least": "至少", "most": "最多"}
+# 要的套数做不够，又没有准许分开交，为什么先停。
+SPLIT = {
+    None: "委托没有写明能不能先交一部分，先不派发，不花额度。可以先交一部分的，请在委托写 separate 为 true；要做够，请补足上面缺的",
+    False: "委托写明须一起交，所以先不派发", True: ""}
+
+
+def said(goal) -> str:
+    return RULES[goal.rule]
+
+
+def _short_of(goal, made: int, tasks, kept: int) -> bool:
+    """排得下的套数，够不够委托要的。大概的数，退到紧挨着的下面一档仍算。"""
+    if not goal or goal.rule == "most" or made >= goal.count:
+        return False
+    return goal.rule != "about" or made + sum(task.outputs for task in tasks[kept:kept + STAGE]) < goal.count or not made
+
+
+def _reach(laid, opened: int) -> str:
+    """再也排不出新的一行，是真的没有了，还是只找了一部分。"""
+    if laid.possible is not None:
+        return f"可行的不同命题一共 {laid.possible} 个{f'，另有开放发现 {opened} 项' if opened else ''}，都排上了。换个编号、换个说法不算新的"
+    return f"有限的步数里找到 {len(laid.tasks)} 项，没有逐一核完，不等于没有更多"
+
+
+def _under(spec, rules, tasks, resources) -> str | None:
+    """用户要交付几套的，派发之前连同出图一起核够不够。"""
+    goal, made = spec.goal, sum(task.outputs for task in tasks)
+    if not goal or goal.rule not in ("exact", "least"):
+        return None
+    if short := lacking(total(whole(rules, task) for task in tasks), resources):
+        return f"委托要{said(goal)} {goal.count} 套，连同出图放不下：{'；'.join(short)}"
+    return f"委托要{said(goal)} {goal.count} 套，这次计划全部做完最多 {made} 套，差 {goal.count - made} 套" if made < goal.count else None
 
 
 # 必保的一项做不了，又不能先做其余的，为什么整份先停。
@@ -208,7 +308,7 @@ def wished(matrix, required=(), discovery: int = 1, seed: int = 0, most: int = M
     互斥和前置条件都已算在内。必保任务更多时按必保任务算。没轮到的两两搭配不为它加次数。矩阵有问题的返回空，由规划去说明。
     """
     try:
-        rules = normalize(parse(Matrix, matrix))
+        rules = read(matrix)
         known = _named(tuple(item for item in required if all((c.dimension, c.state) in rules.states for c in item.states)), rules)
     except (ContractError, Unsupported):
         return None
@@ -428,27 +528,27 @@ def need(task: TaskSpec) -> dict[str, int]:
 
 def needed(matrix, task: TaskSpec) -> tuple[str, ...]:
     """这项任务的一份方案要出哪几个视图的图。"""
-    return normalize(parse(Matrix, matrix)).needed(task)
+    return read(matrix).needed(task)
 
 
 def looked(matrix) -> tuple[str, ...]:
     """看图判断用得到的全部视图。"""
-    return normalize(parse(Matrix, matrix)).looked
+    return read(matrix).looked
 
 
 def left(matrix, task: TaskSpec) -> tuple[str, ...]:
     """这项任务里还有哪些变量没有指定，留给创作者定。"""
-    return normalize(parse(Matrix, matrix)).left(task)
+    return read(matrix).left(task)
 
 
 def isolated(matrix) -> tuple[Isolated, ...]:
     """矩阵里这次用不了、已经隔离的各处和原因。还没有计划时也能问。"""
-    return normalize(parse(Matrix, matrix)).isolated
+    return read(matrix).isolated
 
 
 def met(matrix, required, tasks) -> tuple[bool, ...]:
     """各项必保任务，在这些任务里有没有各占一项算数的。点名的状态已经用不了的，就是没有。"""
-    rules, required = normalize(parse(Matrix, matrix)), parse(tuple[RequiredTask, ...], required, "必保任务")
+    rules, required = read(matrix), parse(tuple[RequiredTask, ...], required, "必保任务")
     able = [i for i, item in enumerate(required) if all((c.dimension, c.state) in rules.states for c in item.states)]
     named = _named(tuple(required[i] for i in able), rules)
     found = {able[n] for n in reserve(tasks, named).values()}
@@ -457,22 +557,22 @@ def met(matrix, required, tasks) -> tuple[bool, ...]:
 
 def brief(matrix, task: TaskSpec) -> tuple[str, ...]:
     """这项任务要求做什么，逐句列出。交给创作方的和请主责判断响应的都从这里取。"""
-    return normalize(parse(Matrix, matrix)).brief(task)
+    return read(matrix).brief(task)
 
 
 def holding(matrix, lock: Lock) -> FixedItem:
     """一项锁定写成交给新任务照做的固定项。"""
-    return normalize(parse(Matrix, matrix)).holding(lock)
+    return read(matrix).holding(lock)
 
 
 def meaning(matrix, relation: str, effect: str) -> str | None:
     """一项关系上的一类作用在这份矩阵里的含义，写成校验值。两份矩阵得到的不同，说的就不是同一件事。"""
-    return normalize(parse(Matrix, matrix)).meaning(relation, effect)
+    return read(matrix).meaning(relation, effect)
 
 
 def touched(matrix, task, locks) -> tuple[Lock, ...]:
     """这项任务会改动哪几项锁定的关系，与接续规划时的拒绝用同一个判断。"""
-    return normalize(parse(Matrix, matrix)).touched(task, locks)
+    return read(matrix).touched(task, locks)
 
 
 def whole(rules, task: TaskSpec) -> dict[str, int]:

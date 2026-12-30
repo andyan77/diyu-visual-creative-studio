@@ -37,9 +37,14 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
 
     # 自动定次数的，份数按每行最大份数留够，免得一行要几份时把机会挤掉。
     each = max((use.outputs for use in uses(matrix, commission.discovery != 0)), default=1)
+    if commission.goal and not commission.goal.count:
+        raise ContractError("要交付的套数（goal）至少为 1")
 
     def fixed(opportunities: int, estimate: str | None = None) -> SearchSpec:
         return _spec(commission, matrix, default, opportunities, estimate, default(commission.max_outputs, opportunities * max(each if estimate else 1, 1)))
+    if commission.goal and commission.opportunities is None:
+        amount, told = arranged(commission, matrix)
+        return fixed(amount, told)
     if commission.opportunity_limit is None:
         return fixed(default(commission.opportunities, OPPORTUNITIES))
     if commission.opportunities is not None:
@@ -59,9 +64,30 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         f"委托的上限 {commission.opportunity_limit} 次，规划一次最多 {MOST_OPPORTUNITIES} 次，定为 {amount} 次"))
 
 
+def arranged(commission: Commission, matrix: Matrix) -> tuple[int, str]:
+    """用户只说要交付几套时，安排几次，和怎样算出来的。套数、机会和每次出几份是三件事，不直接互相当。
+
+    不自动补做：全部做完仍不够的照实报缺，要不要再投由用户定。
+    """
+    goal, least = commission.goal, min((use.outputs for use in uses(matrix, False)), default=1)
+    enough = -(-goal.count // max(least, 1))
+    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套，每次至少交 {least} 份，要 {enough} 次"
+    if goal.rule == "about" and enough > cie.STAGE:
+        enough = -(-enough // cie.STAGE) * cie.STAGE
+        told += f"。只说了一个数目，按每批 {cie.STAGE} 次取整批，取达到它又离它最近的一档"
+    amount = max(enough, 1 if goal.rule in ("exact", "most") else min(OPPORTUNITIES, MOST_OPPORTUNITIES))
+    if amount > enough:
+        told += f"，太少不成一轮比较，最少 {amount} 次"
+    if commission.opportunity_limit is not None and amount > commission.opportunity_limit:
+        amount = commission.opportunity_limit
+        told += f"。委托的机会上限只有 {amount} 次，不够做到这个数"
+    return amount, f"{told}，定为 {amount} 次"
+
+
 def chances(commission: Commission) -> str:
     """这份委托最多探索几次，写给起草使用表的一方，免得必保写得比机会还多。"""
-    most = commission.opportunities or min(commission.opportunity_limit or OPPORTUNITIES, MOST_OPPORTUNITIES)
+    most = commission.opportunities or (min(commission.goal.count, commission.opportunity_limit or commission.goal.count) if commission.goal else min(
+        commission.opportunity_limit or OPPORTUNITIES, MOST_OPPORTUNITIES))
     kept = 0 if commission.discovery == 0 else commission.discovery or 1
     return f"这次最多派出 {most} 项任务，每项交给一位创作者" + (f"，有余量时其中 {kept} 项留给开放发现" if kept else "") + f"。必保任务合起来不能超过 {most} 项。"
 
@@ -97,6 +123,7 @@ def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, e
         wait_s=commission.wait_s if commission.mode == "PREPLAN" else default(commission.wait_s, WAIT_S),
         estimate=estimate,
         separate=commission.separate,
+        goal=commission.goal,
     )
 
 

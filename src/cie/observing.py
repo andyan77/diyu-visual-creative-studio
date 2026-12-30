@@ -342,6 +342,23 @@ def compare(features) -> CompareResult:
     ))
 
 
+def unlike(features) -> dict[str, set[str]]:
+    """每一份与哪几份至少在一项关系上确证不同，与逐对的 compare 说法一致。先按作用归类再对，几千份也不逐对展开各项关系。"""
+    kinds: dict[str, dict[str, set[str]]] = {}
+    for item in features:
+        for relation, trait in item.traits.items():
+            if trait.effect != UNKNOWN and trait.level == "confirmed":
+                kinds.setdefault(relation, {}).setdefault(trait.effect, set()).add(item.candidate)
+    found = {item.candidate: set() for item in features}
+    for effects in kinds.values():
+        every = set().union(*effects.values())
+        for mine in effects.values():
+            others = every - mine
+            for name in mine:
+                found[name] |= others
+    return found
+
+
 def assess(a: Feature, b: Feature, relation: str) -> RelationAssessment:
     one, two = a.traits[relation], b.traits[relation]
     unclear = [item.candidate for item in (a, b) if item.traits[relation].effect == UNKNOWN]

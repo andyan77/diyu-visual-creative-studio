@@ -336,6 +336,20 @@ def frozen(matrix, ref: str) -> CanonicalMatrix:
     return normalize(matrix)
 
 
+_LAST: tuple = (None, None)
+
+
+def read(matrix) -> CanonicalMatrix:
+    """整理好的矩阵。接连问同一份（同一个对象）时用上一次整理好的，内容不会变，结果相同。"""
+    global _LAST
+    known, made = _LAST
+    if known is not matrix or matrix is None:
+        made = normalize(parse(Matrix, matrix))
+        if isinstance(matrix, Matrix):
+            _LAST = matrix, made
+    return made
+
+
 def usable(matrix) -> Matrix:
     """去掉已隔离部分的矩阵，供展示和表达用。规划和核对版本仍用原来的那份。"""
     return set_aside(parse(Matrix, matrix))[0]

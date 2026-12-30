@@ -122,7 +122,7 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
     """计划中每个输出位置的进展。barred(任务, 位置) 说明还没有请求的位置现在为什么不能派发。"""
     found = {place["position"]: place for place in pool["positions"]}
     tasks, revised = {task.id: task for task in plan.tasks}, {item["id"] for item in pool["candidates"] if item.get("parent")}
-    result = []
+    result, declined = [], {item["position"]: item for item in pool.get("declined", ())}
     for row in plan.carried:
         item, mine = pool["carried"][row.position], tuple(pool["placed"][row.position])
         result.append(Progress(
@@ -146,7 +146,7 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
                 position, row.task_id, state, sent=any(r["attempts"] for r in place["requests"]),
                 visible=source["visibility"] == "confirmed", candidates=mine, request_id=last["request_id"],
                 note="。".join(filter(None, [last["note"], place["next"]])) or None, barred=place["barred"],
-                revised=tuple(name for name in mine if name in revised),
+                revised=tuple(name for name in mine if name in revised), declined=declined[position]["why"] if position in declined and state == "returned" else None,
             ))
     return result
 
@@ -160,15 +160,9 @@ def binding(spec, matrix, item: CandidateVersion, task, seen):
 
 def follow(plan, matrix, places, features, verdicts, gaps=(), doubts=()) -> AdvanceResult:
     """从计划开始逐个收下事件，得到当前搜索状态和建议。"""
-    result = cie.advance(None, Event(start=SearchStart(plan, matrix)))
-    events = [
-        *(Event(progress=item) for item in places), *(Event(feature=item) for item in features),
-        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps), *(Event(doubt=item) for item in doubts),
-    ]
-    for event in events:
-        if result.status == "OK":
-            result = cie.advance(result.state, event)
-    return result
+    return cie.advance(None, [
+        Event(start=SearchStart(plan, matrix)), *(Event(progress=item) for item in places), *(Event(feature=item) for item in features),
+        *(Event(verdict=item) for item in verdicts), *(Event(gap=item) for item in gaps), *(Event(doubt=item) for item in doubts)])
 
 
 def unsaid(item: CandidateVersion, positions) -> str | None:
@@ -182,6 +176,23 @@ def unsaid(item: CandidateVersion, positions) -> str | None:
     noted = any(str(note).strip().rstrip("。") not in ("", "无") for note in notes if note)
     return ("条件栏是空的，作者没有列出成立条件" + ("，原返的说明栏另有文字，没有进方案" if noted else "")
             + "。方案要靠没有写明的条件才成立的，在依据里写明是哪一条，并按现有依据判。确实没有别的条件的，照常判")
+
+
+# 方案不多于这个数才逐对写出同异，更多的按作用归类，一样查得出任意两份同在哪、异在哪。
+MOST_PAIRED = 64
+
+
+def compared(features) -> dict:
+    """清单里各份方案之间的同异。份数多时逐对写会随份数的平方增长，改为每项关系下各类作用有哪几份。"""
+    if len(features) <= MOST_PAIRED:
+        return {"comparisons": dump(cie.compare(features).assessments)}
+    found: dict[str, dict] = {}
+    for item in features:
+        for relation, trait in item.traits.items():
+            found.setdefault(relation, {}).setdefault((trait.effect, trait.level), []).append(item.candidate)
+    return {"comparisons": [], "kinds": {
+        relation: [{"effect": effect, "level": level, "candidates": sorted(names)} for (effect, level), names in sorted(mine.items())]
+        for relation, mine in sorted(found.items())}}
 
 
 def candidate_view(item: CandidateVersion, places, tasks, features, verdicts, check: str | None = None) -> dict:
@@ -288,7 +299,7 @@ def reassigned(item: dict) -> str:
     return line
 
 
-NOTHING_AGREED, UNKNOWN_AGREED, UNMADE = "没有约定", "未知", "还没有完整方案"
+NOTHING_AGREED, UNKNOWN_AGREED, UNMADE, REFUSED = "没有约定", "未知", "还没有完整方案", "创作者答复这一项做不成立"
 
 
 def _either(state, key: tuple[str, str], first) -> str:
@@ -309,6 +320,8 @@ def _ready(matrix, state) -> dict[str, str | None]:
             continue
         if place.state != "returned":
             found[place.task_id] = UNMADE
+        elif place.declined:
+            found[place.task_id] = f"{REFUSED}：{place.declined}"
         elif good.isdisjoint(place.candidates):
             unseen = [name for name in place.candidates if name not in state.features] if cie.needed(matrix, state.tasks[place.task_id]) else []
             if stuck := [f"{name} {'，'.join(blocked[name])}" for name in place.candidates if name in blocked]:
@@ -348,7 +361,8 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
             "kind": "required", "what": f"必保任务 {name}", "short": 1, "why": lost or why,
             "next": "把委托的 seed 换一个数，另开运行再找。仍找不到，就把一起变的变量减少几个。再执行 resume 补不回来" if again else
                     "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "另开运行补它" if not coming else
-                    "执行 resume 接着做。做不成的，照它所在位置的 next 再做" if why == UNMADE else "执行 deliver 看图，还有问题的照 actions 里这一版写明的接着做"})
+                    "执行 resume 接着做。做不成的，照它所在位置的 next 再做" if why == UNMADE else
+                    "执行 deliver，看 declined 里他写的原因和替代。要放宽条件、换掉这一项还是照旧再请一次，由你定，另开运行" if why.startswith(REFUSED) else "执行 deliver 看图，还有问题的照 actions 里这一版写明的接着做"})
     gone = {item.part.removeprefix("关系 "): item.reason for item in plan.isolated}
     known, seen = {item.id for item in cie.usable(matrix).relations}, set()
     # 机会不够时，约定的作用可能一项任务也没排上，派发之前就要看得到。
@@ -378,7 +392,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
             "next": f"{'先照各位置的 next 把专做它的那一项做完，不够再接续。接续时' * (key in underway)}{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if late := [name for name in state.unplanned if name not in {item.origin for item in resumed if not item.fills}]:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(late)}", "why": "还没有排进计划", "next": "执行 resume"})
-    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, musts, done)):
+    if commission.distinct and (gap := apart.lacking(commission.distinct, matrix, state, counted, found.due, musts, done, commission.goal.rule if commission.goal else "least")):
         lacking.append(gap)
     left, (compared, unlike) = unplaced(commission), between(commission, matrix, state, done, first)
     lacking += unlike
@@ -519,8 +533,8 @@ def isolated(plan) -> list[str]:
     return [f"{item.part} 这次用不了：{item.reason}" for item in plan.isolated]
 
 
-def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None, delivered: int | None = None) -> dict:
-    """各种数量分开列。还没有证据的写 None，就是未知。没有轮到的状态按原因归在一起。"""
+def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None, delivered: int | None = None, goal: dict | None = None) -> dict:
+    """各种数量分开列。还没有证据的写 None，就是未知。没有轮到的状态按原因归在一起。goal 是约定要交几套、这份清单交齐了几套。"""
     space = plan and plan.amounts
     waiting: dict[str, list[str]] = {}
     for item in space.untried if space else ():
@@ -528,8 +542,24 @@ def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None,
     return {
         **{name: getattr(space, name) if space else None for name in ("variables", "states", "combinations", "counted", "opportunities", "arranged")},
         "calls": sum(row["attempts"] for place in positions for row in place["requests"] if row["run_id"] == run_id),
-        "candidates": len(pool["candidates"]), "distinct": distinct, "delivered": delivered,
+        "candidates": len(pool["candidates"]), "distinct": distinct, "delivered": delivered, **({"goal": goal} if goal else {}),
         "untried": [{"reason": reason, "states": states} for reason, states in waiting.items()]}
+
+
+def against(goal, qualified: int, listed: int, delivered: int) -> dict:
+    """约定的套数对这份清单。合格几套、列出几套、接收端核过打得开的几套，分开写。short 是按交齐的算还欠几套，最多几套的不算欠。"""
+    return {
+        "count": goal.count, "rule": goal.rule, "qualified": qualified, "listed": listed, "delivered": delivered,
+        "short": 0 if goal.rule == "most" else max(0, goal.count - delivered)}
+
+
+def unmet(goal, qualified: int, listed: int) -> list[str]:
+    """清单列的套数与约定的对不上，写进说明。合格的够不够与列没列出是两回事。"""
+    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套，这份清单列了 {listed} 套"
+    if goal.rule != "most" and listed < goal.count:
+        return [f"{told}，还欠 {goal.count - listed} 套。" + (
+            f"合格的有 {qualified} 套，没有列的各写了原因" if qualified > listed else f"合格的一共只有 {qualified} 套")]
+    return [f"{told}，多出 {listed - goal.count} 套"] if goal.rule in ("exact", "most") and listed > goal.count else []
 
 
 def snapshot_id(content: dict) -> str:

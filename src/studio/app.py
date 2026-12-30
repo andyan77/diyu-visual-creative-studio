@@ -150,7 +150,7 @@ class Weighing:
 
 
 def _asked(task: dict) -> dict:
-    """出图的要求，去掉程序写的固定说法：重出时的最后一句，和全身图以规范为准的那一段。
+    """出图的要求，去掉程序写的固定说法：重出时的最后一句，和以展示规范为准的那一段。
 
     问题、方案、视图、图和返回约定都相同就是同一笔，固定说法换过字、后来才有的，也认得出以前登记的。
     """
@@ -263,16 +263,18 @@ class Studio:
     def deliver(self, run_id: str, policy=None, reviews=None, judge: bool = False, stand_in: bool = False) -> dict:
         """从已取回的方案走到候选清单，不触发任何生成。缺主责判断时返回要问的问题。
 
+        没有写每个方向最多几个（top）的，委托约定了要几套就照套数列，没有约定的每个方向 3 个。
         判断可以更正，更正后重新组织，旧判断和旧清单都保留。judge 为真时，缺的判断交给执行端的模型作，会消耗授权里的调用次数。
         stand_in 为真时按演练中的确认和选定组织，不读也不改用户的正式决定。演练运行总是如此。
         """
         def work():
-            wanted = parse(DeliveryPolicy, {} if policy is None else policy)
+            asked = {name: value for name, value in policy.items() if value is not None} if isinstance(policy, dict) else {} if policy is None else policy
+            wanted, whole = parse(DeliveryPolicy, asked), isinstance(asked, dict) and "top" not in asked
             given = parse(Reviews, {"schema": "reviews/1"} if reviews is None else reviews)
             supplied = [
                 *given.viewings, *given.observations, *given.appraisals, *given.interchanges, *given.rankings, *given.echoes, *given.findings]
             with self.harness.lead(run_id, alone=True):
-                return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in or self.rehearsal(run_id))
+                return self._deliver(run_id, wanted, by_question(supplied), judge, stand_in or self.rehearsal(run_id), whole)
         return self._guard(run_id, work)
 
     def across(self, run_id: str, reviews=None, judge: bool = False, earlier: bool = False) -> dict:
@@ -651,11 +653,10 @@ class Studio:
         due, promised = self._owing(matrix, found.due), self._owing(matrix, found.promised)
         account = {"complete": found.complete, **({"due": due} if due else {}), **({"promised": promised} if promised else {})}
         given = self.harness.recorded(run_id, "input").get("commission")
-        commission, counted = given and parse(Commission, given), None
+        commission, counted, group = given and parse(Commission, given), None, None
         if commission and (commission.distinct or any(item["count"] > 1 for item in due)):
             counted = self._apart(run_id, matrix, found.state.features, found.state.verdicts)
-            apart.recount(due, counted, found.state)
-        group = apart.handed(due, counted, found.state) if commission and commission.distinct else None
+            group = apart.recount(due, counted, found.state, bool(commission.distinct))
         clash = self._clashing(run_id, found.state.verdicts)
 
         def first(relation: str, effect: str) -> tuple[str, ...]:
@@ -810,14 +811,21 @@ class Studio:
     def _resolve(self, run_id: str, kinds: dict, compute, supplied: dict, judge=None) -> tuple:
         """反复计算，缺判断时取得了再算，返回最后的结果和手上的判断。kinds 是可用的记录种类和类型。
 
-        本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案。只有首次登记问题的一方可以询问，问人的一次一个。
+        本次给出的判断优先，其次沿用本项目对同一问题、同一材料已有的答案，这两种手上有几个就一起用。只有首次登记问题的一方可以询问，问人的一次一个。
         judge 是请模型作判断，当前还缺的一起问（_judged）。它的请求身份由问题决定，重复询问不会重发，所以不限于首次登记的一方。
         “未知”照常作为答案。只保存计算实际用到并接受的判断，有误的和没用到的都不会留下。
         """
         saved = {}
         for name, cls in kinds.items():
             saved.update({key: parse(cls, body) for key, body in self.harness.recorded(run_id, name).items()})
-        answers, tried, failure = {**saved, **{key: item for key, item in supplied.items() if key in saved}}, set(), None
+        answers, tried, failure, first = {**saved, **{key: item for key, item in supplied.items() if key in saved}}, set(), None, {}
+        told: dict[str, Question] = {}
+
+        def note(questions) -> None:
+            """登记问题。同一问题的说明文字会带上目前已知的问题，以最近一次为准。"""
+            first.update({key: new for key, new in zip((item.id for item in questions), self.harness.record_all(
+                run_id, [("question", item.id, item, True) for item in questions])) if key not in first})
+            told.update({item.id: item for item in questions})
 
         def take(question, answer) -> None:
             cls = ANSWERS[question.kind][1]
@@ -829,26 +837,37 @@ class Studio:
             result = compute(tuple(answers.values()))
             if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
                 return result, answers
-            for key in result.used:
-                item = answers[key]
-                if saved.get(key) != item:
-                    # 计划封存前的判断决定了派发什么，不能更正。
-                    self.harness.record(run_id, KIND_OF[type(item)], key, item, revise=not isinstance(item, Judgment))
-                    saved[key] = item
+            if fresh := {key: answers[key] for key in result.used if saved.get(key) != answers[key]}:
+                # 计划封存前的判断决定了派发什么，不能更正。
+                self.harness.record_all(run_id, [(KIND_OF[type(item)], key, item, not isinstance(item, Judgment)) for key, item in fresh.items()])
+                saved |= fresh
             if failure:
-                # 有一笔没有发出。同时做完的已经在上面存下，再说明原因。
+                # 有一笔没有发出，或给出的不合约。同时做完的已经在上面存下，再说明原因。
                 raise failure
+            new, ready = [item for item in result.needs if item.id not in tried and told.get(item.id) != item], 0
+            if new:
+                known = self.harness.recall_all([(ANSWERS[item.kind][0], item.id) for item in new])
+                # 要逐个问人的，轮到时才登记：登记过就算问过，中途断了不能把没问的也算进去。
+                note([item for item, before in zip(new, known) if not self.ask or before or item.id in supplied])
+                for question, before in zip(new, known):
+                    if answer := supplied.get(question.id) or (before and parse(ANSWERS[question.kind][1], before)):
+                        tried.add(question.id)
+                        try:
+                            take(question, answer)
+                        except Refused as error:
+                            if not ready:
+                                raise
+                            failure = error
+                            break
+                        ready += 1
+            if ready:
+                continue
             for question in (item for item in result.needs if item.id not in tried):
                 tried.add(question.id)
-                name, cls = ANSWERS[question.kind]
-                known = self.harness.recall(name, question.id)
-                # 同一问题的说明文字会带上目前已知的问题，以最近一次为准。
-                first = self.harness.record(run_id, "question", question.id, question, revise=True)
-                answer = supplied.get(question.id) or (known and parse(cls, known))
-                if answer is None and first and self.ask:
-                    answer = parse(cls, self.ask(question))
-                if answer is not None:
-                    take(question, answer)
+                if told.get(question.id) != question:
+                    note([question])
+                if first[question.id] and self.ask:
+                    take(question, parse(ANSWERS[question.kind][1], self.ask(question)))
                     break
                 left.append(question.id)
             else:
@@ -889,8 +908,10 @@ class Studio:
         return ([(item, found[item.id]) for item in questions if item.id in found],
                 next((failed[item.id] for item in questions if item.id in failed), None))
 
-    def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict, judge: bool, stand_in: bool) -> dict:
+    def _deliver(self, run_id: str, policy: DeliveryPolicy, supplied: dict, judge: bool, stand_in: bool, whole: bool = False) -> dict:
+        """whole 是没有写每个方向最多几个，委托约定了要几套的就照套数列。"""
         inputs = self.inputs(run_id)
+        commission = parse(Commission, inputs["commission"])
         if not self.harness.recorded(run_id, "plan") and "continuation" not in inputs:
             raise Refused("CONFLICT", "这次运行还没有计划，请先执行 run")
         spec, matrix, plan, _ = self._saved(run_id)
@@ -928,6 +949,8 @@ class Studio:
 
         saved = dict(places.looks)
         kinds = {name: cls for name, cls in ANSWERS.values() if cls not in (Judgment, Finding, Habit, Origin, Clash)}
+        if goal := whole and commission.goal:
+            policy = replace(policy, top=max(goal.count, len(candidates)), total=policy.total or (goal.count if goal.rule in ("exact", "most") else None))
         result, answers = self._resolve(run_id, {**kinds, mode("merge", stand_in): Confirmation}, compute, supplied, model)
         if result.status in ("INVALID_INPUT", "UNSUPPORTED"):
             return {"status": result.status, "run_id": run_id, "reasons": list(result.reasons)}
@@ -952,23 +975,28 @@ class Studio:
         feedback, checked, changed = self._feedback(run_id, supplied)
         common = {
             "coverage": dump(found.coverage), "cells": dump(found.cells), "convergence": dump(found.convergence),
-            "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"],
+            "actions": dump(found.actions), "drafts": pool["drafts"], "surplus": pool["surplus"], **({"declined": pool["declined"]} if pool["declined"] else {}),
         }
         account, locks = self._account(run_id, matrix, plan, found, seen.locks), self.locks(run_id, seen)
         report = {
             "status": result.status, "run_id": run_id, **account, **({"locks": locks} if locks else {}),
-            **self._listed(parse(Commission, inputs["commission"])), "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
+            **self._listed(commission), "unused_answers": sorted(set(supplied) - {*result.used, *checked}), **({"feedback": feedback} if feedback else {}),
         }
         if result.status == "NEEDS":
             return {**report, "needs": self._needs(result), "candidates": list(views.values()), **common}
-        used, comparisons = [answers[key] for key in result.used], cie.compare(seen.features).assessments
+        counted, good = self._apart(run_id, matrix, features, verdicts), sum(item.verdict == "qualified" for item in seen.verdicts)
+        if goal and policy.total and len(result.delivery.entries) >= policy.total < good:
+            # 多做出来的装不下：先列抵约定作用的，和彼此确实不同的。
+            policy = replace(policy, first=tuple(apart.leading(account.get("due", []), counted, found.state, policy.total)))
+            result = compute(tuple(answers.values()))
+        used = [answers[key] for key in result.used]
         arranged = review.arrange(result.delivery, views, lacking)
         content = {
-            **arranged, "comparisons": dump(comparisons), **common,
+            **arranged, **review.compared(seen.features), **common,
             "notices": [
                 *self._known_limits(pool["executors"]), *review.notices(seen.features, used, progress, pictures, gaps),
-                *(review.reassigned(item) for item in changed), *review.owed(account), *review.unlisted_proof(account, {item["id"] for item in arranged["list"]}), *([held] if held else []),
-                *review.isolated(plan), *review.unlisted(parse(Commission, inputs["commission"]))],
+                *(review.reassigned(item) for item in changed), *review.owed(account), *(review.unmet(commission.goal, good, len(arranged["list"])) if commission.goal else ()), *review.unlisted_proof(account, {item["id"] for item in arranged["list"]}), *([held] if held else []),
+                *review.isolated(plan), *review.unlisted(commission)],
             **({"reassigned": changed} if changed else {}),
             # 问题 ID → 所依据的判断原件。更正之后，旧清单仍能查到当时的判断。
             "judgments": {item.question_id: digest(item) for item in used},
@@ -984,7 +1012,8 @@ class Studio:
                            for q in result.offers]}
         report["amounts"] = review.tally(
             plan, accepted(self.harness.query(run_id))["positions"], pool, run_id,
-            self._apart(run_id, matrix, features, verdicts).exact(), len(content["list"]))
+            counted.exact(), len(content["list"]),
+            review.against(commission.goal, good, len(content["list"]), report["receipt"]["delivered"] if "receipt" in report else len(content["list"])) if commission.goal else None)
         return {**report, "delivery": key, **content}
 
     def _across(self, run_id: str, supplied: dict, judge: bool, earlier: bool) -> dict:

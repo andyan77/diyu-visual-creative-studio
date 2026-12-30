@@ -72,6 +72,21 @@ class Want:
     shared: bool | None = added(None)
 
 
+Rule = Literal["about", "exact", "least", "most"]
+
+
+@dataclass(frozen=True)
+class Goal:
+    """用户要交付几套。rule 是这个数怎么算：about 只说了一个数目，exact 恰好，least 至少，most 最多。quote 是原话。
+
+    它是要交的套数，不是探索几次，也不是授权：安排几次由应用入口和规划据此推算，写在计划里。
+    """
+
+    count: int
+    rule: Rule = "about"
+    quote: str | None = None
+
+
 @dataclass(frozen=True)
 class Requirement:
     """从委托文字里列出的一条要求和它的去向：成为固定条件（fixed 是编号）、必保任务、约定作用、开放项，或写明这次为什么不安排。
@@ -93,6 +108,8 @@ class Requirement:
     why: str | None = None
     distinct: int | None = added(None)
     between: tuple[str, ...] = added(())
+    # distinct 那个数怎么算，原话里说的。
+    rule: Rule | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -127,6 +144,7 @@ class Commission:
     opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
     separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
     distinct 是至少要几个合格且实质不同的方案，只由应用入口在成果判过之后核。它不是机会数，不会因此多派。
+    goal 是要交付几套和这个数怎么算。没有写明 opportunities 时，安排几次由它推算。
     """
 
     schema: Literal["commission/1"]
@@ -154,6 +172,7 @@ class Commission:
     separate: bool | None = added(None)
     prepared: Prepared | None = added(None)
     distinct: int | None = added(None)
+    goal: Goal | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -251,6 +270,7 @@ class SearchSpec:
     # 机会是试排定下的，写明怎样算出来。
     estimate: str | None = added(None)
     separate: bool | None = added(None)
+    goal: Goal | None = added(None)
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
@@ -577,6 +597,37 @@ class Amounts:
 
 
 @dataclass(frozen=True)
+class Stop:
+    """整程计划做到第 end 行停下，累计做到多少：轮到的状态和参数取值、两两搭配、关键联合各几种。
+
+    fresh 是这一批新见的关键联合。uneven 是同一个轴上用得最多和最少的取值差几次，apart 是各项操作之间差几行。
+    """
+
+    end: int
+    values: int
+    pairs: int
+    joints: int
+    fresh: int
+    uneven: int
+    apart: int
+
+
+@dataclass(frozen=True)
+class Course:
+    """机会多于一批时的整程计划。batch 是一批几行，做完一批可以停下来。stops 是每个可以停下的位置。
+
+    joints 是有依据的关键联合，写作“操作：变量、变量”。possible 是可行的不同命题一共几个，没有逐一核过的为空。
+    order 写明先后次序怎样来的、和什么比过。它只在比过的几种排法里不差，没有证明是全部排法里最好的。
+    """
+
+    batch: int
+    stops: tuple[Stop, ...]
+    joints: tuple[str, ...]
+    possible: int | None
+    order: str
+
+
+@dataclass(frozen=True)
 class TaskPlan:
     """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。
 
@@ -606,6 +657,7 @@ class TaskPlan:
     unplanned: tuple[str, ...] = added(())
     isolated: tuple[Isolated, ...] = added(())
     amounts: Amounts | None = added(None)
+    course: Course | None = added(None)
 
 
 @dataclass(frozen=True)

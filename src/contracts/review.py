@@ -14,6 +14,8 @@ from contracts.search import Effect, Lock, Matrix, Mode, Question, TaskPlan, Tas
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
+# 创作者认为交给他的方向在这次的条件下做不成立时，proposal 以这几个字开头写明原因。这是一次完整的答复，不是候选，也不是少交。
+DECLINED = "不成立："
 Level = Literal["confirmed", "claimed"]
 Status = Literal["OK", "NEEDS", "INVALID_INPUT", "UNSUPPORTED"]
 # 先看图的一方不是主责，看的时候也不知道方案。
@@ -495,6 +497,7 @@ class Progress:
 
     visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
     revised 是 candidates 里由主责改出来的几版，它们不是任务的原返，不能说明任务做出了什么。
+    declined 是创作者答复这个方向做不成立的原因，这时没有候选。
     """
 
     position: str
@@ -507,6 +510,7 @@ class Progress:
     note: Verbatim | None = None
     barred: Verbatim | None = None
     revised: tuple[str, ...] = ()
+    declined: Verbatim | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -740,13 +744,14 @@ class ReassignResult:
 
 @dataclass(frozen=True)
 class DeliveryPolicy:
-    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。"""
+    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。"""
 
     level: str = "L2"
     top: int = 3
     total: int | None = None
     directions: tuple[str, ...] = ()
     seed: int = 0
+    first: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

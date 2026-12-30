@@ -67,7 +67,7 @@ class Desk:
         else:
             policy = {
                 "level": (wanted.get("level") or ["L2" if "L2" in levels else levels[0]])[0],
-                "top": int((wanted.get("top") or [3])[0]), "directions": wanted.get("direction") or [],
+                "top": int(wanted["top"][0]) if wanted.get("top") else None, "directions": wanted.get("direction") or [],
                 "total": int(wanted["total"][0]) if wanted.get("total") else None}
             found = self.studio.deliver(self.run_id, policy, stand_in=self.stand_in)
             if found["status"] not in ("OK", "NEEDS"):

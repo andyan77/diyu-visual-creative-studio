@@ -4,14 +4,17 @@ import itertools
 import random
 import re
 import unittest
+from types import SimpleNamespace
 
+import cie
 from casting import CastingCase
 from packing import PackingCase, Scribe
 
 from contracts.codec import dump, parse
 from contracts.review import Interchange
 from contracts.search import Commission, Question
-from studio.apart import Apart, Need, Swaps
+from studio import table
+from studio.apart import Apart, Swaps, recount
 from studio.desk import Desk
 
 HOME, ACTIVE = {"relation": "scene", "effect": "home"}, {"relation": "cast", "effect": "active"}
@@ -149,35 +152,6 @@ class SharedTest(DistinctCase):
         done = self.begin()
         self.assertEqual(([item["short"] for item in done["due"]], done["fulfilled"], [item["kind"] for item in done["lacking"]]), ([0] * 4, False, ["distinct"]))
         self.everywhere(done)
-
-
-class GroupTest(unittest.TestCase):
-    """独占、兼证、可以互换和说不清混在一起时，凑得出几份、凑不凑得成一组，都与逐种列出的一样，换次序不变。"""
-
-    def test_every_way_agrees_with_listing_all(self):
-        pick = random.Random(20261229)
-        for number in range(600):
-            names = "甲乙丙丁"[:pick.randint(1, 4)]
-            groups = {name: frozenset(other for other in names if other in "甲乙") if name in "甲乙" and number % 3 == 0 else frozenset(name) for name in names}
-            apart = Apart.__new__(Apart)
-            apart.groups, apart.blurred = groups, {frozenset((groups[a], groups[b])) for a, b in itertools.combinations(names, 2) if groups[a] != groups[b] and pick.random() < .25}
-            needs = [Need(pick.choice((1, 1, 2)), [name for name in names if pick.random() < .6], pick.random() < .6) for _ in range(pick.randint(1, 4))]
-            slots = [which for which, need in enumerate(needs) for _ in range(need.count)]
-
-            def most(whole, apiece, full=False):
-                """逐种填法：同一份抵两项要两项都准许，同一项里的要过 apiece，whole 时整组都要确实不同。"""
-                best = 0
-                for way in itertools.product(*((() if full else (None,)) + tuple(needs[which].options) for which in slots)):
-                    taken = [(which, name) for which, name in zip(slots, way) if name]
-                    if all((a[0] != b[0] and needs[a[0]].shared and needs[b[0]].shared) if a[1] == b[1] else (a[0] != b[0] or apiece(a[1], b[1])) and (not whole or apart.clear(a[1], b[1]))
-                           for a, b in itertools.combinations(taken, 2)):
-                        best = max(best, len(taken) + 1)
-                return best
-            with self.subTest(needs=needs, groups=groups, blurred=apart.blurred):
-                for order in (needs, needs[::-1]):
-                    self.assertEqual(sum(map(len, apart.share(order))) + 1, most(False, lambda a, b: groups[a] != groups[b]))
-                    self.assertEqual(apart.surely(order), bool(most(False, apart.clear, True)))
-                    self.assertEqual(apart.together(order) is not None, bool(most(True, apart.clear, True)))
 
 
 class DistinctTest(DistinctCase):
@@ -318,9 +292,9 @@ class WordsTest(PackingCase):
         super().setUp()
         self.commission["text"] += self.ASKED + "。"
 
-    def listed(self, distinct, quote=ASKED):
+    def listed(self, distinct, quote=ASKED, rule=None):
         def change(found):
-            found["requirements"].append({"quote": quote, "text": "装法要有几套明显不同的", **({"distinct": distinct} if distinct else {})})
+            found["requirements"].append({"quote": quote, "text": "装法要有几套明显不同的", **({"distinct": distinct} if distinct else {}), **({"rule": rule} if rule else {})})
         return self.changed("requirements", change)
 
     def placed(self, **fate):
@@ -338,6 +312,41 @@ class WordsTest(PackingCase):
         self.assertIn("约定至少 3 个明显不同的方案", next(text for name, text in Scribe.asked if name == "usage"))
         self.assertNotIn("最多做到", str(done["notices"]))
         self.assertFalse(self.go(done)["fulfilled"])
+
+    def test_how_the_number_counts_decides_how_many_are_planned(self):
+        """原话里的数目怎么算，两次读得一样，就由它推算安排几次。改了数，计划就跟着变。"""
+        for words, number, rule, rows in (("恰好交六套明显不同的装法", 6, "exact", 6), ("给我 10 套明显不同的装法", 10, "about", 10), ("最多两套明显不同的装法", 2, "most", 2)):
+            with self.subTest(words):
+                self.setUp()
+                self.commission["text"] = self.commission["text"].replace(self.ASKED, words)
+                self.commission.pop("opportunities", None)
+                Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(number, words, rule)], [self.placed()]
+                done = self.made()
+                commission = done["files"]["commission"]
+                self.assertEqual(commission["goal"], {"count": number, "rule": rule, "quote": words})
+                self.assertEqual(commission.get("distinct"), None if rule == "most" else number)
+                self.assertIn(f"定为 {rows} 次", done["estimate"])
+
+    def test_more_than_there_are_is_told_before_anything_goes_out(self):
+        """资料里做得成的不同做法只有 13 种，要 24 套：规划阶段就写明最多几套、差几套，不拿同一种换个说法凑。"""
+        words = "给我 24 套明显不同的装法"
+        self.commission["text"] = self.commission["text"].replace(self.ASKED, words)
+        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(24, words, "about")], [self.placed()]
+        done = self.adapt()
+        self.assertEqual(done["status"], "GAP")
+        self.assertIn("最多凑得出 14 套，差 10 套：可行的不同命题一共 13 个，另有开放发现 1 项", done["reasons"][0])
+        self.assertNotIn("opportunities 写大", str(done["notices"]))
+
+    def test_two_readings_of_how_it_counts_do_not_decide(self):
+        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3, rule="exact"), self.listed(3, rule="least")], [self.placed()]
+        done = self.made()
+        self.assertEqual((done["files"]["commission"]["distinct"], "goal" in done["files"]["commission"]), (3, False))
+        self.assertIn("两次读法不一致，先按至少核", str(done["notices"]))
+
+    def test_numbers_are_read_as_people_write_them(self):
+        for text, number in (("给我 1,000 套", 1000), ("一千套", 1000), ("一千零五十套", 1050), ("两万套", 20000), ("2 千套", 2000), ("二十三套", 23), ("十二套", 12), ("一百二十套", 120)):
+            self.assertIn(number, table._numbers(text), text)
+        self.assertEqual(table._numbers("一百二"), set(), "说不清是一百二十还是一百零二，不猜")
 
     def test_a_number_not_in_the_words_is_sent_back(self):
         Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(4), self.listed(3)], [self.placed()]
@@ -363,24 +372,64 @@ class WordsTest(PackingCase):
         self.assertIn("委托约定至少 9 个明显不同的方案，这次计划最多做到 4 个，不会自动加机会", str(done["notices"]))
 
 
-class ShareTest(unittest.TestCase):
-    """一份方案只抵一项，可以互换的在同一项里只算一个。"""
+class WitnessTest(unittest.TestCase):
+    """报告写明由哪几份作证，就是照着能同时成立的那几份。独立复核阻断②。"""
 
-    def made(self, *groups):
+    def told(self, did, swap=(), vague=(), whole=False, wanted=(("甲", 2), ("乙", 1))):
+        """did 是每一份做到了哪几类，swap 和 vague 是可以互换、说不清的几对。先照不看互换的分法写，再核。"""
         found = Apart((), (), Swaps({}, {}, frozenset()))
-        found.names = sorted(name for group in groups for name in group)
-        found.groups = {name: frozenset(group) for group in groups for name in group}
-        return found
+        found.names = sorted(did)
+        for kind, pairs in (("swap", swap), ("vague", vague)):
+            setattr(found, kind, {name: {other for pair in pairs if name in pair for other in pair} - {name} for name in did})
+        state = SimpleNamespace(features={name: SimpleNamespace(traits={each: SimpleNamespace(effect=each, level="confirmed") for each in made}) for name, made in did.items()})
+        due = [{"relation": name, "effect": name, "count": count, "have": [], "short": 0} for name, count in wanted]
+        for item, mine in zip(due, cie.allot([cie.Need(item["count"], [name for name in did if item["effect"] in did[name]]) for item in due]).given):
+            item.update(have=mine, short=item["count"] - len(mine))
+        return due, recount(due, found, state, whole), found
 
-    def test_shared_out_as_far_as_it_goes(self):
-        found = self.made("ab", "c")
-        self.assertEqual([len(mine) for mine in found.share([Need(2, ["a", "b", "c"]), Need(1, ["a", "b"])])], [2, 1], "c 和 a 抵前一项，b 抵后一项")
-        self.assertEqual([len(mine) for mine in found.share([Need(2, ["a", "b"]), Need(1, ["c"])])], [1, 1])
-        self.assertEqual([len(mine) for mine in self.made("ab", "c", "d").share([Need(1, ["c", "d"]), Need(2, ["a", "c"])])], [1, 2], "占着的挪开就够")
-        self.assertTrue(found.surely([Need(2, ["a", "b", "c"]), Need(1, ["a", "b"])]))
-        self.assertFalse(found.surely([Need(2, ["a", "b"])]))
-        found.blurred = {frozenset(map(frozenset, ("ab", "c")))}
-        self.assertFalse(found.surely([Need(2, ["a", "b", "c"])]), "说不清的不当成不同")
+    def right(self, due, found, did, doubt=False):
+        """照报告写明的几份代回去：都做得到，一份只抵一项，同一项里没有可以互换的。"""
+        named = [name for item in due for name in item["have"]]
+        self.assertEqual(len(named), len(set(named)))
+        for item in due:
+            self.assertTrue(all(item["effect"] in did[name] for name in item["have"]))
+            self.assertEqual(item["short"], item["count"] - len(item["have"]))
+            self.assertFalse([pair for pair in itertools.combinations(item["have"], 2) if pair[1] in found.swap[pair[0]] or not doubt and pair[1] in found.vague[pair[0]]])
+
+    def test_the_schemes_named_are_the_ones_that_hold_together(self):
+        """甲要两份、乙要一份，A、B 可以互换。份数没有变，作证的要从 A、B 换成 A、C，乙改由 D 抵。写的次序怎样换都一样。"""
+        did = {"A": ["甲"], "B": ["甲"], "C": ["甲", "乙"], "D": ["乙"]}
+        for whole in (False, True):
+            for wanted in ((("甲", 2), ("乙", 1)), (("乙", 1), ("甲", 2))):
+                with self.subTest(whole=whole, wanted=wanted):
+                    due, group, found = self.told(did, [("A", "B")], whole=whole, wanted=wanted)
+                    self.right(due, found, did)
+                    self.assertEqual([item["short"] for item in due], [0, 0])
+                    self.assertEqual({item["effect"]: item["have"][-1] for item in due}, {"甲": "C", "乙": "D"})
+                    if whole:
+                        self.assertEqual(group, {"candidates": sorted(name for item in due for name in item["have"]), "apart": True})
+
+    def test_nothing_changes_when_nothing_can_be_swapped(self):
+        due, group, found = self.told({"A": ["甲"], "B": ["甲"], "C": ["乙"]})
+        self.right(due, found, {"A": ["甲"], "B": ["甲"], "C": ["乙"]})
+        self.assertEqual(([item["have"] for item in due], group), ([["A", "B"], ["C"]], None))
+
+    def test_a_swap_that_leaves_too_few_is_told_with_its_reason(self):
+        did = {"A": ["甲"], "B": ["甲"], "D": ["乙"]}
+        due, _, found = self.told(did, [("A", "B")])
+        self.right(due, found, did)
+        self.assertEqual((due[0]["short"], due[0]["same"]), (1, [["A", "B"]]))
+        due, _, found = self.told(did, vague=[("A", "B")])
+        self.right(due, found, did, doubt=True)
+        self.assertEqual((due[0]["short"], due[0]["unclear"]), (0, [["A", "B"]]))
+
+    def test_two_neighbours_of_one_scheme_are_not_the_same_scheme(self):
+        """A 与 B、B 与 C 可以互换，A 与 C 确实不同：是两份。只有 A 与 C 也可以互换才是一份，说不清就是一到两份。"""
+        pairs = [("A", "B"), ("B", "C")]
+        for more, vague, least, most, groups in (((), (), 2, 2, [["A", "B"], ["B", "C"]]), ((("A", "C"),), (), 1, 1, [["A", "B", "C"]]), ((), (("A", "C"),), 1, 2, [["A", "B"], ["B", "C"]])):
+            with self.subTest(more=more, vague=vague):
+                _, _, found = self.told(dict.fromkeys("ABC", ["甲"]), [*pairs, *more], vague, wanted=(("甲", 1),))
+                self.assertEqual((len(found.least()), found.most(), found.exact(), found.same()), (least, most, least if least == most else None, groups))
 
 
 if __name__ == "__main__":

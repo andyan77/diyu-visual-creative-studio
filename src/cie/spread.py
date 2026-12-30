@@ -85,7 +85,7 @@ def enough(values: dict, rules: Rules, seed: int, named, most: int) -> int:
 
 def _sample(axes: dict, rules: Rules, seed: int, named) -> list[Row]:
     """各轴的取值轮流排在最前，凑成的组合违反规则就换别的取值补成可行的。点名的状态和还没有出现的状态单独再补。"""
-    orders, complete = {}, _completer(axes, rules)
+    orders, complete = {}, completer(axes, rules)
 
     def wanted(turn: int) -> dict:
         found = {}
@@ -110,10 +110,11 @@ def _sample(axes: dict, rules: Rules, seed: int, named) -> list[Row]:
     return sorted(pool)
 
 
-def _completer(axes: dict, rules: Rules):
+def completer(axes: dict, rules: Rules):
     """按各轴的先后偏好取值，违反规则就回头换。fixed 的轴只取写明的值。步数用尽仍凑不成就返回空。
 
     取了一个状态，它依次要先有的随即一起定下，与已经定下的矛盾就不再往下试。
+    偏好也可以是一个函数，按这一行已经取了什么现排。made 是已经有的各行，凑出来又是它们的继续往下试。
     """
     needs, clashes, varied = {}, {}, {name for kind, name in axes if kind == "s"}
     for state, needed, _ in rules.conditions:
@@ -139,15 +140,16 @@ def _completer(axes: dict, rules: Rules):
         return have if have.keys() <= varied | {name for name, _ in rules.settled} else None
     settled = more({}, rules.settled)
 
-    def complete(wanted: dict, fixed: dict) -> Row | None:
+    def complete(wanted, fixed: dict, made=()) -> Row | None:
         # 受约束的轴先定，才不会到最后才发现不行。
-        order, left = sorted(wanted, key=lambda axis: (axis not in fixed, axis[0] != "s" or axis[1] not in bound, axis)), [STEPS]
+        prefer = wanted if callable(wanted) else lambda axis, row: wanted[axis]
+        order, left = sorted(axes, key=lambda axis: (axis not in fixed, axis[0] != "s" or axis[1] not in bound, axis)), [STEPS]
 
         def go(depth: int, row: dict, have: dict):
             if depth == len(order):
-                return tuple(sorted(row.items()))
+                return None if (found := tuple(sorted(row.items()))) in made else found
             axis = order[depth]
-            for value in [fixed[axis]] if axis in fixed else wanted[axis]:
+            for value in [fixed[axis]] if axis in fixed else prefer(axis, row):
                 left[0] -= 1
                 if left[0] < 0:
                     return None

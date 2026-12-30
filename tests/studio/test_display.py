@@ -159,13 +159,14 @@ class WholeTest(DisplayCase):
             self.assertEqual(experts.cropped(f"{whole}。{text}"), (), text)
 
     def full(self, texts, bound):
-        """执行端实收的全身图请求里，以规范为准的那一句写在其他说法之后，只有返回约定在它后面。局部图没有这一句。"""
+        """执行端实收的全身图请求里，以规范为准的那一句写在其他说法之后，只有返回约定在它后面。局部图的取景不受它限制。"""
         for text in texts:
             _, mark, after = text.partition("这一张受展示规范约束：")
-            self.assertEqual(bool(mark), bound, text)
-            if bound:
-                self.assertIn(f"要求只取一段、裁掉或不拍哪里的，这一张都不照做，仍然{experts.WHOLE}。其余要求照旧。", after)
-                self.assertTrue(after.split("\n\n", 1)[1].startswith("返回一个 JSON 列表"), after)
+            self.assertTrue(mark, text)
+            self.assertIn("在背景、场景、道具上与展示规范不一致的，都以展示规范为准", after)
+            self.assertEqual(f"要求只取一段、裁掉或不拍哪里的，这一张都不照做，仍然{experts.WHOLE}。其余要求照旧。" in after, bound)
+            self.assertEqual("取景照上面写的来，不必改成全身。其余要求照旧。" in after, not bound)
+            self.assertTrue(after.split("\n\n", 1)[1].startswith("返回一个 JSON 列表"), after)
 
     def test_the_whole_picture_is_whole_however_the_view_is_worded(self):
         """字面检查认不出的说法，首次送拍时由这一栏定下听规范的，执行端收到的就是定下来的。别的要求一字不少。"""
@@ -213,7 +214,25 @@ class WholeTest(DisplayCase):
         for name, view, bound in (("衬衫作为外露主层", "full", True), ("一侧袖口外翻", "cuffs", False)):
             self.assertEqual(studio.redo("r1", self.request_of(name, view), "user_request", "只拍上身")["status"], "OK")
             sent, = [text for _, text in self.texts() if "上一张图有问题：只拍上身" in text and name in text]
-            self.assertEqual("要求只取一段或裁掉哪里的不照做，仍然头顶到鞋底完整入画" in sent, bound, view)
+            self.full([sent], bound)
+
+    def test_a_redraw_cannot_ask_for_another_background(self):
+        """要改的地方写着换成街景或居家背景：附没附上一张图，全身图和局部图，发出去的话都以规范的白底为准，而且是最后一句。"""
+        streets = "背景换成雨后的街道，手里加一杯咖啡"
+        for attached in (True, False):
+            with self.subTest(attached=attached):
+                self.setUp()
+                studio = self.studio()
+                self.start(studio)
+                if not attached:
+                    studio._base = lambda *_: (None, "打不开")
+                for name, view, bound in (("衬衫作为外露主层", "full", True), ("一侧袖口外翻", "cuffs", False)):
+                    done = studio.redo("r1", self.request_of(name, view), "user_request", streets)
+                    self.assertEqual((done["status"], "附了" in done["base"]), ("OK", attached), done)
+                    sent, = [text for _, text in self.texts() if f"上一张图有问题：{streets}" in text and name in text]
+                    self.assertEqual("照它改画" in sent, attached)
+                    self.full([sent], bound)
+                    self.assertGreater(sent.rindex("以展示规范为准"), sent.rindex("以后面的为准"))
 
     def test_a_redraw_registered_before_the_wording_changed_is_still_the_same_one(self):
         """换过固定说法以后，重复原来的命令取回原来那一笔，不当成别的要求，也不再出图。换了要求的照旧拒绝。"""
@@ -263,7 +282,7 @@ class CarriedTest(DisplayCase):
         studio.redo("r1", self.request_of("衬衫作为外露主层", "full"), "user_request")
         again = [text for _, text in self.texts() if "上一张图有问题" in text]
         self.assert_carried(again)
-        self.assertIn("上一张图与展示规范不一致的地方，以规范为准，不照它留下。", again[0])
+        self.assertIn("随附的上一张图里不合规范的，也不照它留下。", again[0])
         spec, matrix = (parse(cls, studio.inputs("r1")[name]) for cls, name in ((SearchSpec, "spec"), (Matrix, "matrix")))
         item = parse(CandidateVersion, self.record("candidate", self.id_of("左袖翻出两折")))
         told = contrast(spec, matrix, item, matrix.views[0], "换一处")

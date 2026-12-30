@@ -19,6 +19,9 @@ from studio.desk import Desk
 HIKE = "也要适合徒步"
 
 
+REACH, APART = {"relation": "reach", "effect": "seated"}, {"relation": "layout", "effect": "apart"}
+
+
 class DirectTest(PackingCase):
     def test_the_products_go_straight_into_a_run(self):
         """同一句话要两种场合：两项都成了必保，够两次机会就都排上，只够一次就先报缺。"""
@@ -410,11 +413,11 @@ class CheckedTest(PackingCase):
         return ran, sorted(item["what"].partition("=")[2].rstrip("）") for item in ran["lacking"] if "没有排到专做它的任务" in item.get("why", ""))
 
     def test_what_was_agreed_is_never_crowded_out(self):
-        """四次机会放得下，主责一确认前提，约定作用却会被解除前提和开放发现挤掉：程序把能做的几项写成必保，不再退回请模型改。主责怎样答都有任务去做。"""
+        """四样各要单独一份，四次机会正好放得下。主责一确认前提，约定作用却会被解除前提和开放发现挤掉：程序把能做的几项写成必保，不再退回请模型改。主责怎样答都有任务去做。"""
         Scribe.script["usage"] = [self.promised(False)]
         done = self.adapt()
         self.assertEqual((done["status"], self.steps().count("usage")), ("NEEDS", 1))
-        self.assertIn("已在生效委托里把 occasion 的 Vary、structure 的 Vary、weight 的 Vary 写成必保，机会数不变", str(done["notices"]))
+        self.assertIn("已在生效委托里把 occasion 的 Vary 2 项、structure 的 Vary、weight 的 Vary 写成必保，机会数不变", str(done["notices"]))
         self.assertNotIn("要靠接续补", str(done["notices"]))
         for number, answer in enumerate(("confirmed", "rejected", "unknown")):
             with self.subTest(answer):
@@ -583,16 +586,24 @@ class CheckedTest(PackingCase):
         self.assertEqual(held(wanted=(Want("weight", "steady", 4),)), [], "加上另外两项必保放不下，不写")
         self.assertEqual(held(broken, separate=True, required=(RequiredTask("occasion", "Vary"),), wanted=(Want("weight", "steady", 2),)), twice)
 
-    def single(self, *ways, chances=3, **changes):
-        """每个方向各只有一项排得出来的任务。ways 是（名字，优先级，能做的作用）。返回程序补成必保的是哪几项，和它们是不是真的各占一项。"""
+    def single(self, *ways, chances=3, apart=False, **changes):
+        """每个方向各只有一项排得出来的任务。ways 是（名字，优先级，能做的作用）。返回程序补成必保的是哪几项，和它们是不是真的各占一项。
+
+        apart 把几类作用分在几项关系上，一份方案才可能同时做到几类。
+        """
+        texts = {"steady": "背着走不晃", "quick": "单手拿得到", "dry": "干湿不混", "quiet": "走动没有声响"}
+        home = {effect: f"weight-{effect}" if apart else "weight" for effect in texts}
+
         def change(found):
-            found["relations"].append({**found["relations"][1], "id": "weight", "label": "轻重", "observe": "方案里写明的轻重位置", "dimensions": ["order", "use"],
-                                       "effects": [{"id": "steady", "text": "背着走不晃"}, {"id": "quick", "text": "单手拿得到"}, {"id": "dry", "text": "干湿不混"}, {"id": "quiet", "text": "走动没有声响"}]})
-            found["delivery"][1]["relations"].append("weight")
+            for name in dict.fromkeys(home.values()):
+                found["relations"].append({**found["relations"][1], "id": name, "label": f"轻重{name[7:]}", "observe": f"方案里写明的轻重位置{name[7:]}", "dimensions": ["order", "use"],
+                                           "effects": [{"id": effect, "text": text} for effect, text in texts.items() if home[effect] == name]})
+                found["delivery"][1]["relations"].append(name)
             for name, rank, effects in ways:
                 found["directions"].append({
-                    "id": name, "label": name, "relation": "weight", "priority": rank, "serves": ["R3"], "explore": None, "operators": [
-                        {"op": "Vary", "start": None, "varies": ["order", "use"], "text": f"用 {name} 的办法", "scope": name, "links": [], "fills": [{"relation": "weight", "effect": effect} for effect in effects]}]})
+                    "id": name, "label": name, "relation": home[effects[0]], "priority": rank, "serves": ["R3"], "explore": None, "operators": [
+                        {"op": "Vary", "start": None, "varies": ["order", "use"], "text": f"用 {name} 的办法", "scope": name,
+                         "links": sorted({home[effect] for effect in effects} - {home[effects[0]]}), "fills": [{"relation": home[effect], "effect": effect} for effect in effects]}]})
         Scribe.script["usage"] = [self.changed("usage", change)]
         self.count = getattr(self, "count", 0) + 1
         files = self.adapt(run_id=f"s{self.count}")["files"]
@@ -618,10 +629,53 @@ class CheckedTest(PackingCase):
     def test_a_way_that_blocks_the_rest_gives_place(self):
         """两次机会、四类作用。先挑优先的那项，剩下两类就要再占两项，放不下；换成另外两项各做两类才刚好。不因为头一种选法不成就都不保。"""
         ways = [("near", 3, ["steady", "quick"]), ("far", 9, ["steady", "dry"]), ("wide", 9, ["quick", "quiet"])]
-        wanted = tuple(Want("weight", effect, shared=True) for effect in ("steady", "quick", "dry", "quiet"))
+        wanted = tuple(Want(f"weight-{effect}", effect, shared=True) for effect in ("steady", "quick", "dry", "quiet"))
         for order in (ways, ways[::-1]):
-            self.assertEqual(self.single(*order, chances=2, wanted=wanted), ["far", "wide"])
-        self.assertEqual(self.single(*ways, chances=1, wanted=wanted), [], "怎样都放不下的不写")
+            self.assertEqual(self.single(*order, chances=2, apart=True, wanted=wanted), ["far", "wide"])
+        self.assertEqual(self.single(*ways, chances=1, apart=True, wanted=wanted), [], "怎样都放不下的不写")
+        # 四类都在同一项关系上，一份只记得下一类，两份抵不了四项，不写成已经保住。
+        self.assertEqual(self.single(*ways, chances=2, wanted=tuple(replace(want, relation="weight") for want in wanted)), [])
+
+    def doubled(self, alone, spare=1, extra=1, chances=2):
+        """复核阻断①的原样：场合那一项同时冲着坐着够得到和干湿分开两类，另有一项只管干湿分开，还有一项额外探索。
+
+        alone 写明两类各要不要独占。spare、extra 是后两项的优先级。返回补成必保的方向，和真正排上的几项冲着哪几类、提醒了什么。
+        """
+        def change(found):
+            occasion, structure = found["directions"]
+            other = {**copy.deepcopy(structure), "id": "extra", "priority": extra}
+            other["operators"][0].update(text="换一种摆放的先后", scope="额外探索", fills=[])
+            occasion["priority"], structure["priority"] = 1, spare
+            occasion["operators"][0]["fills"], structure["operators"][0]["fills"] = [REACH, APART], [APART]
+            found["directions"].append(other)
+            for item, want, one in zip(found["requirements"], (REACH, APART), alone):
+                item.update(required=[], wanted=[{**want, "shared": not one}])
+            for item in found["requirements"][2:]:
+                item.update(required=[], wanted=[], why="由创作者定")
+        Scribe.script["usage"] = [self.changed("usage", change)]
+        self.commission |= {"opportunities": chances, "discovery": 0}
+        self.count = getattr(self, "count", 0) + 1
+        done = self.adapt(run_id=f"d{self.count}")
+        self.go(done, f"e{self.count}", dispatch=False)
+        plan = self.sessions[-1].recorded(f"e{self.count}", "plan")["plan"]
+        rows = {row["task_id"] for row in plan["rows"]}
+        return ([item["direction"] for item in done["files"]["commission"]["prepared"].get("pinned", [])],
+                sorted(len(item.get("fills") or []) for item in plan["tasks"] if item["id"] in rows), str(done["notices"]))
+
+    def test_one_task_aimed_at_two_is_not_two_when_one_must_stand_alone(self):
+        """两次机会，一项约定要独占、一项准许兼证。照优先级会排上双目标的一项和一项额外探索，做完注定少一份：要改成两项各做一类，额外探索让位。
+        两类都准许兼证时，双目标的一项就够了，额外探索照留。只有一次机会就放不下，事先说清差一项。"""
+        for alone in ((True, False), (False, True), (True, True)):
+            with self.subTest(alone=alone):
+                held, aims, told = self.doubled(alone, spare=9)
+                self.assertTrue(held)
+                self.assertEqual((len(aims), 0 in aims, "要靠接续补" in told), (2, False, False), "两次机会都冲着约定去，各抵一类")
+        held, aims, told = self.doubled((False, False), spare=9)
+        self.assertEqual((held, aims, "要靠接续补" in told), ([], [0, 2], False), "一份兼得下两类，额外探索不用让")
+        held, aims, told = self.doubled((True, False), spare=1, extra=9)
+        self.assertEqual((held, aims), ([], [1, 2]), "本来就排得上的不用补")
+        held, aims, told = self.doubled((True, False), spare=9, extra=9, chances=1)
+        self.assertIn("要独占一份的不能两边都算，还差 1 项", told)
 
     def test_too_few_chances_for_what_was_agreed_is_told_not_sent_back(self):
         """真的放不下的，再问也没有用：不退回，写明哪几项没有任务。"""

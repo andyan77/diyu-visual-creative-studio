@@ -54,7 +54,7 @@ from contracts.execution import (
 from contracts.review import Continuation, Preview, Revision
 from contracts.search import TaskPlan, TaskSpec
 from contracts.versions import loaded
-from harness.cea import content, form, revised
+from harness.cea import content, declined, form, revised
 from harness.images import inspect
 from harness.packing import assemble
 from harness.returns import place, split
@@ -115,6 +115,7 @@ class Harness:
         # 本会话内：同一请求的处理依次进行；执行端尚未返回的请求。
         self._turns: dict[str, threading.Lock] = {}
         self._sending: set[str] = set()
+        self._plan_read: tuple = (None, None)
 
     def describe(self, packages: dict, strategy: dict) -> None:
         """写明现在用的是哪一版。packages 和 strategy 是调用方自己的包和策略，与执行保障、执行端的一起存成版本快照。"""
@@ -294,11 +295,16 @@ class Harness:
         still 在保存的写事务里执行，抛出 Refused 就不保存。内容与已存的相同时不必再核。
         本项目内第一次出现这个键时返回 True，据此决定由谁去询问判断。
         """
+        return self.record_all(run_id, [(kind, key, content, revise)], still)[0]
+
+    def record_all(self, run_id: str, items, still=None) -> list[bool]:
+        """一次保存几份，写作（种类，键，内容，准不准更正），要么都登记要么都不登记。逐份返回是不是本项目内第一次出现。其余同 record。"""
         self._run(run_id)
-        ref = self.store.keep(canonical(content))
+        refs = self.store.keep_all([canonical(content) for _, _, content, _ in items])
         with self.store.write() as db:
-            first = not self._known(db, kind, key)
-            self._note(db, run_id, kind, key, ref, revise, still)
+            first = [not self._known(db, kind, key) for kind, key, *_ in items]
+            for (kind, key, _, revise), ref in zip(items, refs):
+                self._note(db, run_id, kind, key, ref, revise, still)
         return first
 
     def _note(self, db, run_id: str, kind: str, key: str, ref: str, revise: bool = False, still=None) -> None:
@@ -319,9 +325,13 @@ class Harness:
 
     def recall(self, kind: str, key: str):
         """取回本项目其他运行已登记的同一条记录，没有则返回 None。"""
+        return self.recall_all([(kind, key)])[0]
+
+    def recall_all(self, items) -> list:
+        """一次取回几条，写作（种类，键）。没有的为空。"""
         with self.store.read() as db:
-            known = self._known(db, kind, key)
-        return loads(self.store.fetch(known["ref"])) if known else None
+            known = [self._known(db, *item) for item in items]
+        return [loads(self.store.fetch(row["ref"])) if row else None for row in known]
 
     def _known(self, db, kind: str, key: str):
         return db.execute(
@@ -376,7 +386,7 @@ class Harness:
         sealed = next((row["ref"] for row in rows if row["kind"] == "plan"), None)
         if not sealed:
             return None
-        plan = parse(TaskPlan, loads(self.store.fetch(sealed)))
+        plan = self._sealed(sealed)
         for item in rows:
             task = loads(self.store.fetch(item["ref"]))["task"] if item["kind"] == "assignment" else None
             if task:
@@ -387,6 +397,14 @@ class Harness:
                         replace(row, task_id=task.id, task_ref=digest(task), replaces=row.task_id)
                         if f"{row.batch}/{row.opportunity}" == item["key"] else row for row in plan.rows))
         return plan, sealed
+
+    def _sealed(self, ref: str) -> TaskPlan:
+        """封存的计划。原件每次都照样读回核对，读法只做一次：引用就是内容的校验值，同一引用不会是别的内容。"""
+        text, (known, plan) = self.store.fetch(ref), self._plan_read
+        if known != ref:
+            plan = parse(TaskPlan, loads(text))
+            self._plan_read = ref, plan
+        return plan
 
     @entry
     def assign(self, run_id: str, place: str, task, basis: dict | None = None) -> dict:
@@ -484,7 +502,7 @@ class Harness:
     def candidates(self, run_id: str, keep: bool = True) -> dict:
         """H10：把目前采用的完整项存成候选版本，连同各位置进展一次返回。不触发任何生成。keep 为假时只看，不存。
 
-        草稿、越限项单列，送达不符的原返不采用。placed 是各位置上的候选，改出的新版排在它依据的那一版之后。
+        草稿、越限项单列，答复方向做不成立的也单列（declined），它不是候选。送达不符的原返不采用。placed 是各位置上的候选，改出的新版排在它依据的那一版之后。
         executors 是实际用到的执行端。carried 是接续时带来的位置，已经有方案，不再派发。
         """
         run = self._run(run_id)
@@ -492,7 +510,7 @@ class Harness:
             raise Refused("UNSUPPORTED", "只有搜索运行产生候选")
         view, saved = self._view(run, None), self.recorded(run_id, "candidate")
         revisions = self.recorded(run_id, "revision")
-        placed, drafts, surplus = {}, [], []
+        placed, drafts, surplus, refused = {}, [], [], []
         positions = [place for place in view["positions"] if place["use"] not in SUBJECTS]
         with self.store.read() as db:
             brought = self._brought(db, run_id)
@@ -512,6 +530,9 @@ class Harness:
                 row = rows[item["request_id"]]
                 found = form(item["item"], loads(self.store.fetch(row["task_ref"])), {**item, "raw_ref": row["raw_ref"]})
                 if found.id not in saved:
+                    if why := declined(item["item"]):
+                        refused.append({"position": place["position"], "request_id": item["request_id"], "why": why, "item": item["item"]})
+                        continue
                     if keep:
                         self.record(run_id, "candidate", found.id, found)
                     saved[found.id] = dump(found)
@@ -523,7 +544,7 @@ class Harness:
                 surplus += [{"position": place["position"], "request_id": key, **item} for item in result["surplus"]]
         current = sorted({name for names in placed.values() for name in names})
         return {
-            "candidates": [saved[name] for name in current], "placed": placed, "drafts": drafts, "surplus": surplus,
+            "candidates": [saved[name] for name in current], "placed": placed, "drafts": drafts, "surplus": surplus, "declined": refused,
             "positions": positions, "carried": {item["position"]: item for item in brought},
             "executors": sorted({*(place["executor"] for place in view["positions"]), *(item["executor"] for item in brought)}),
         }
@@ -1076,37 +1097,40 @@ class Harness:
         """本授权的上限加增额，减去占用。图片张数减项目累计，其余只减本授权下的。"""
         left = self._limits(db, run)
         for row in db.execute(
-            "SELECT q.hold, r.grant_id = ? AS mine FROM requests q JOIN runs r USING (run_id) WHERE r.project = ?",
+            "SELECT q.hold, r.grant_id = ? AS mine, COUNT(*) AS times FROM requests q JOIN runs r USING (run_id) WHERE r.project = ? GROUP BY q.hold, mine",
             (run["grant_id"], run["project"]),
         ).fetchall():
             for name, amount in loads(row["hold"]).items():
                 if row["mine"] or (name == "images" and name in left):
-                    left[name] = left.get(name, 0) - amount
+                    left[name] = left.get(name, 0) - amount * row["times"]
         return left
 
-    def _afford(self, db, run, position: str, need: dict[str, int], decided: bool = False, leave: dict[str, int] | None = None) -> None:
-        """H05、H09：该位置的执行次数、各项资源和并发都够才放行。次数用尽后凭用户决定可再执行。要用到的资源还得留下 leave。"""
-        if not decided and self._sends(db, run, position) >= MOST_SENDS:
+    def _afford(self, db, run, position: str, need: dict[str, int], decided: bool = False, leave: dict[str, int] | None = None, seen: tuple | None = None) -> None:
+        """H05、H09：该位置的执行次数、各项资源和并发都够才放行。次数用尽后凭用户决定可再执行。要用到的资源还得留下 leave。
+
+        seen 是同一次读取里已经查出的（这个位置的各笔，余量，占着并发的），列整个运行时用，不逐个位置重查。
+        """
+        if not decided and (sum(row["attempts"] for row in seen[0]) if seen else self._sends(db, run, position)) >= MOST_SENDS:
             raise Refused("LIMIT", f"该位置已执行 {MOST_SENDS} 次，再要执行须由用户决定")
-        left, leave = self._balance(db, run), leave or {}
+        left, leave = seen[1] if seen else self._balance(db, run), leave or {}
         short = [
             f"{name} 需要 {amount}，{f'另须留下 {leave[name]}，' if leave.get(name) else ''}可用 {left.get(name, 0)}"
             for name, amount in need.items() if amount + (leave.get(name, 0) if amount else 0) > left.get(name, 0)]
         if short:
             raise Refused("LIMIT", "余量不足：" + "；".join(short))
         most = loads(run["grant_body"])["concurrency"]
-        busy = self._occupying(db, run)
+        busy = seen[2] if seen else self._occupying(db, run)
         if len(busy) >= most:
             stuck = "、".join(f"{row['request_id']}（运行 {row['run_id']}）" for row in busy if row["stuck"])
             way = f"。其中结果不明或未确认停止的有 {stuck}，对它所在的运行执行 resume，核实已停止就会让出" if stuck else "，须先等它结束"
             raise Refused("LIMIT", f"尚未核实结束的执行已达并发上限 {most}{way}")
 
-    def _barred(self, db, run, position: str, need: dict[str, int] | None, leave: dict[str, int] | None = None) -> str | None:
-        """此刻在该位置上再派发一次会被拒绝的原因。need 为 None 时只核授权。"""
+    def _barred(self, db, run, position: str, need: dict[str, int] | None, leave: dict[str, int] | None = None, seen: tuple | None = None) -> str | None:
+        """此刻在该位置上再派发一次会被拒绝的原因。need 为 None 时只核授权。seen 见 _afford。"""
         try:
             self._authorize(db, run, position)
             if need is not None:
-                self._afford(db, run, position, need, leave=leave)
+                self._afford(db, run, position, need, leave=leave, seen=seen)
         except Refused as refusal:
             return refusal.reason
 
@@ -1537,8 +1561,8 @@ class Harness:
                 "SELECT position, decided_by, basis FROM revocations WHERE run_id = ?", (run["run_id"],)
             ).fetchall()
             expires = self._expires(db, run)
-            used = sum(loads(row["hold"]).get("images", 0) for row in db.execute(
-                "SELECT q.hold FROM requests q JOIN runs r USING (run_id) WHERE r.project = ?", (run["project"],)))
+            used = sum(loads(row["hold"]).get("images", 0) * row["times"] for row in db.execute(
+                "SELECT q.hold, COUNT(*) AS times FROM requests q JOIN runs r USING (run_id) WHERE r.project = ? GROUP BY q.hold", (run["project"],)))
             started = db.execute("SELECT MIN(at) FROM events WHERE run_id = ? AND kind = 'reserved'", (run["run_id"],)).fetchone()[0]
             events = db.execute(
                 "SELECT kind, body, at FROM events WHERE request_id = ? ORDER BY seq", (request_id,),
@@ -1546,12 +1570,15 @@ class Harness:
             groups: dict[str, list] = {}
             for row in (*rows, *self._shared(db, run)):
                 groups.setdefault(row["position"], []).append(row)
-            chains = {key: self._line(found, run["run_id"]) for key, found in groups.items()}
             rows = [row for found in groups.values() for row in found]
+            # 只看一笔请求时，别的位置不用算。
+            asked = {row["position"] for row in rows if request_id in (None, row["request_id"])}
+            chains = {key: self._line(found, run["run_id"]) for key, found in groups.items() if key in asked}
+            rows, busy = [row for row in rows if row["position"] in asked], self._occupying(db, run)
             adopted = {tuple(loads(row["key"])) for row in records if row["kind"] == "image"}
             # 已登记未发的和等用户决定的，占用还没有结算，只核授权。
             barred = {
-                key: self._barred(db, run, key, None if chain[-1]["state"] in ("reserved", "unresolved") else loads(chain[-1]["need"]))
+                key: self._barred(db, run, key, None if chain[-1]["state"] in ("reserved", "unresolved") else loads(chain[-1]["need"]), seen=(chain, balance, busy))
                 for key, chain in chains.items()
             }
             taken = {row["request_id"]: self._taken(db, row) for row in rows}
