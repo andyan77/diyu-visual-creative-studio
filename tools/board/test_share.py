@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import test_board
@@ -102,6 +103,19 @@ class SummaryTest(BoardCase):
                 self.assertTrue(self.now["views"][-1]["found"], "本机结果照常")
                 self.sources = kept
         self.assertEqual(self.produced()["action"], "held", "改掉以后又能出页")
+
+    def test_a_file_name_in_the_repository_is_public_the_words_around_it_are_not(self):
+        """报错原文带着仓库里的文件名：写“改过这个文件”照样能出页，报错里别的字仍然拦下。"""
+        name = (self.repo / "tests" / "studio" / "test_something_long.py")
+        name.parent.mkdir(parents=True, exist_ok=True)
+        name.write_text("", encoding="utf-8")
+        board.git(self.repo, "add", str(name.relative_to(self.repo)))
+        kept, private = self.sources, share.private
+        with mock.patch.object(share, "private", lambda content: [*private(content), f"File tests/studio/{name.name}, line 81, 断言里写着客户说这件大衣的腰带以后都不再配了"]):
+            for words, action in ((f"之后改过 tests/studio/{name.name}", "held"), ("有人引了客户说这件大衣的腰带以后都不再配了这句", "refused")):
+                with self.subTest(words):
+                    self.sources = kept + f'[[track]]\nname = "主工程"\nshare = true\nnow = "{words}"\n'
+                    self.assertEqual(self.produced()["action"], action)
 
     def test_a_field_nobody_approved_is_refused(self):
         self.checked()

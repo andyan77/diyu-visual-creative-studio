@@ -433,7 +433,9 @@ def produce(content: dict, folder: Path, consent: dict | None = None, root: Path
         summary = summarize(content)
         done = outlet.confirmed()
         text = page(summary, done and {name: done[name] for name in ("id", "made", "states", "asks")}, content["plan"])
-        inspect(text, summary, content, (HERE / "indicators.toml").read_text(encoding="utf-8") + (HERE / "ledger.py").read_text(encoding="utf-8") + (HERE / "board.py").read_text(encoding="utf-8"))
+        # 仓库里登记的文件名也是公开的：报错原文带着它们，不能因此把“改过哪个文件”当成私有原文。
+        names = subprocess.run(["git", "ls-files", "src", "tests", "tools"], cwd=root, capture_output=True, text=True, check=True).stdout
+        inspect(text, summary, content, names + "".join((HERE / name).read_text(encoding="utf-8") for name in ("indicators.toml", "ledger.py", "board.py")))
     except (Unsafe, KeyError, TypeError, ValueError) as error:
         for path in (ready, look):
             path.unlink(missing_ok=True)
