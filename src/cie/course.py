@@ -257,12 +257,12 @@ class Laid:
         return stops([self.marks[task.id] for task in tasks if task.id in self.marks])
 
 
-def ways(spec: SearchSpec, matrix, answers, order) -> list[Way]:
-    """这次可以派发的各项操作。要先解除前提、前提还没有确认的不在其中。"""
+def ways(spec: SearchSpec, matrix, answers, order, kept=frozenset()) -> list[Way]:
+    """这次可以派发的各项操作。要先解除前提、前提还没有确认的不在其中，会改动 kept 里已锁定关系的也不在。"""
     found = []
     for direction in sorted(matrix.directions, key=lambda item: (item.priority, order.index(item.id))):
         for use in sorted(direction.operators, key=canonical):
-            if use.opens and why_closed(spec, matrix.defaults[use.opens], answers):
+            if use.opens and why_closed(spec, matrix.defaults[use.opens], answers) or kept & {direction.relation, *use.links}:
                 continue
             mine = {("s", name) for name in use.varies}
             joints = tuple(joint for link in use.links if len(joint := tuple(axis for axis in sorted(mine) if axis[1] in matrix.relations[link].dimensions)) > 1)
@@ -270,14 +270,19 @@ def ways(spec: SearchSpec, matrix, answers, order) -> list[Way]:
     return found
 
 
-def lay(spec: SearchSpec, matrix, answers, order, opens=()) -> Laid:
-    """排出整程的行：必保任务各占一行在最前，其余各方向轮流、方向内各项操作轮流，直到够数或造不出新的。开放发现放在第一批末尾。"""
-    able, found, marks_ = ways(spec, matrix, answers, order), {}, {}
+def lay(spec: SearchSpec, matrix, answers, order, opens=(), kept=frozenset()) -> Laid:
+    """排出整程的行：必保任务各占一行在最前，其余各方向轮流、方向内各项操作轮流，直到够数或造不出新的。开放发现放在第一批末尾。
+
+    接续时，以前派发过的（spec.tried）照样轮到，但不再占一行，新的接着往后排。kept 是已锁定的关系，会改动它们的操作不用。
+    """
+    able, found, marks_, tried = ways(spec, matrix, answers, order, kept), {}, {}, {*spec.tried}
 
     def take(at: int, asked=(), aim=None) -> bool:
         way = able[at]
         while (row := way.lane.take(asked)) is not None:
             task = written(spec, matrix, way.direction, way.use, row)
+            if task.id in tried:
+                continue
             if task.id in found and aim and aim not in found[task.id].fills:
                 # 分别点名、想要的作用不同，做法相同的，各算一项，各有编号。
                 task = replace(task, id=number(task, parted=True))

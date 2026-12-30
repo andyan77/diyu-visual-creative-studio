@@ -142,18 +142,8 @@ def _course(spec, rules, wanted, resources, answers, order, opens, candidates, l
             return PlanResult("GAP", used=answers.used, reasons=(*odd.values(), APART[spec.separate]))
         lost |= odd
     goal, spend = spec.goal, (lambda task: whole(rules, task)) if spec.goal else need
-    most, made, spent, kept, short = spec.max_outputs, 0, Counter(), 0, []
-    if goal and goal.rule == "most":
-        most = min(most, goal.count)
-    for task in laid.tasks:
-        if goal and goal.rule in ("exact", "least") and made >= goal.count:
-            break
-        after = spent + Counter(spend(task))
-        if short := lacking(after, resources):
-            break
-        if made + task.outputs > most:
-            break
-        made, spent, kept = made + task.outputs, after, kept + 1
+    most = min(spec.max_outputs, goal.count) if goal and goal.rule == "most" else spec.max_outputs
+    kept, made, short = _taken(laid.tasks, goal, most, resources, spend)
     needs, limit = max(len(spec.required) - len(laid.unmet), 1), f"{'；'.join(short)}" if short else _reach(laid, len(opens))
     if goal and goal.rule == "about" and kept < len(laid.tasks):
         # 不停在半批上。
@@ -176,6 +166,42 @@ def _course(spec, rules, wanted, resources, answers, order, opens, candidates, l
             OpenLimit(name, "能尝试解除它的任务没有排进这次的计划") for name in sorted({task.opens for task in laid.tasks if task.opens} - opened)),
         truncated=max((laid.possible if laid.possible is not None else candidates.combinations) - len(chosen), 0), resources=resources, mode=spec.mode, wanted=wanted,
         isolated=rules.isolated, unplanned=tuple(lost.values()), amounts=_amounts(rules, candidates, chosen, room, resources, len(rows), spec),
+        course=Course(STAGE, laid.reached(tasks), laid.joints, laid.possible, laid.order)), used=answers.used)
+
+
+def _taken(tasks, goal, most: int, resources, spend) -> tuple[int, int, list[str]]:
+    """按排好的先后，资源放得下前几行，合起来几份，被哪样资源挡住。够数就停，不超过 most 份。"""
+    made, spent, kept, short = 0, Counter(), 0, []
+    for task in tasks:
+        if goal and goal.rule in ("exact", "least") and made >= goal.count or made + task.outputs > most:
+            break
+        after = spent + Counter(spend(task))
+        if short := lacking(after, resources):
+            break
+        made, spent, kept = made + task.outputs, after, kept + 1
+    return kept, made, short
+
+
+def _topped(spec, rules, wanted, state: SearchState, resources, answers, locks, beside) -> PlanResult:
+    """接续时补足套数：goal 是还差几套，带来的已经从里面减掉。只排以前没有派发过的命题，锁定的不改动。放不下就报缺，一项也不派。"""
+    order, goal = tuple(sorted((d.id for d in rules.directions), key=lambda name: text_digest(f"{spec.seed}:{name}"))), spec.goal
+    laid = lay(replace(spec, fixed=(*spec.fixed, *map(rules.holding, locks))), rules, answers, order, kept=frozenset(rules.names[lock.relation] for lock in locks))
+    if answers.needs:
+        return PlanResult("NEEDS", needs=answers.needs, used=answers.used)
+    left = {name: max(resources.get(name, 0) - beside.get(name, 0), 0) for name in {*resources, *beside}}
+    kept, made, short = _taken(laid.tasks, goal, goal.count if goal.rule == "most" else spec.max_outputs, left, lambda task: whole(rules, task))
+    if over := lacking(beside, resources):
+        return PlanResult("GAP", used=answers.used, reasons=tuple(over))
+    if goal.rule != "most" and made < goal.count or not kept:
+        held = [f"其中会改动已锁定的{'、'.join(f'“{lock.text}”' for lock in locks)}的操作没有用"] if locks else []
+        limit = "；".join(short) or (
+            f"没有派发过的命题只剩 {len(laid.tasks)} 个，都排上也不够。换个编号、换个说法不算新的" if laid.possible is not None else f"有限的步数里只找到 {len(laid.tasks)} 个没有派发过的，没有逐一核完，不等于没有更多")
+        return PlanResult("GAP", used=answers.used, reasons=(f"还差 {goal.count} 套，这次最多再做 {made} 套：{limit}", *held))
+    tasks = laid.tasks[:kept]
+    rows = tuple(PlanRow(f"b{spec.round}", f"o{i}", task.id, digest(task)) for i, task in enumerate(tasks, 1))
+    carried = tuple(Carried(key, item.task_id, digest(state.tasks[item.task_id])) for key, item in state.progress.items())
+    return PlanResult("OK", _continued(
+        spec, wanted, rows, [*tasks, *state.tasks.values()], resources, carried, direction_order=order, locks=locks, isolated=rules.isolated, algorithm=COURSE,
         course=Course(STAGE, laid.reached(tasks), laid.joints, laid.possible, laid.order)), used=answers.used)
 
 
@@ -345,7 +371,7 @@ def inherit(spec, matrix, before, carried, drawn=()) -> PlanResult:
         return PlanResult("UNSUPPORTED", reasons=(str(error),))
     return PlanResult("OK", _continued(spec, wanted, (), [task for _, task in carried], {}, tuple(
         Carried(position, task.id, digest(task)) for position, task in carried),
-        isolated=rules.isolated, unplanned=(*(f"{item.relation}={item.effect}" for item in spec.fill), *(item.origin for item in spec.resumed))))
+        isolated=rules.isolated, unplanned=(*(f"{item.relation}={item.effect}" for item in spec.fill), *(item.origin for item in spec.resumed), *([f"还差的 {spec.goal.count} 套"] if spec.goal else []))))
 
 
 def _read(rules, task: TaskSpec):
@@ -358,8 +384,8 @@ def _read(rules, task: TaskSpec):
 
 def _continued(spec, wanted, rows, tasks, resources, carried, **found) -> TaskPlan:
     return TaskPlan(**{
-        "direction_order": (), "unselected": (), "excluded": (), "unresolved_limits": (), "truncated": 0, **found,
-        "schema": "task-plan/1", "spec_ref": digest(spec), "matrix_ref": spec.matrix_ref, "algorithm": ALGORITHM, "rows": rows,
+        "direction_order": (), "unselected": (), "excluded": (), "unresolved_limits": (), "truncated": 0, "algorithm": ALGORITHM, **found,
+        "schema": "task-plan/1", "spec_ref": digest(spec), "matrix_ref": spec.matrix_ref, "rows": rows,
         "tasks": tuple({task.id: task for task in tasks}.values()), "resources": resources, "wanted": wanted, "carried": carried})
 
 
@@ -389,6 +415,8 @@ def _extend(spec, rules, wanted, state: SearchState, resources, answers, locks, 
             raise ContractError(f"{relation}={effect} 现在还缺 {left} 个，获准补的有 {wished} 个，请改成实际缺的数量")
     if len(counted) > (left := gain(state, state.wanted, counted)):
         raise ContractError(f"约定的作用再补 {left} 份就够了，获准补的有 {len(counted)} 份，请改成实际缺的数量")
+    if spec.goal:
+        return _topped(spec, rules, wanted, state, resources, answers, locks, beside)
     held = tuple(item.id for item in locks)
     resumed = tuple(replace(item, task=rebound(item.task, held)) for item in spec.resumed)
     for item in resumed:
@@ -477,7 +505,9 @@ def _check(spec, rules, state) -> tuple[Want, ...]:
     if spec.round > 1:
         if spec.mode != "PREPLAN" or spec.discovery or spec.required:
             raise ContractError("接续只补获准的缺项，不改派，不另留开放发现，也不重列必保任务")
-        if spec.opportunities != len(spec.fill) + len(spec.resumed):
+        if spec.goal and (spec.fill or spec.resumed):
+            raise ContractError("补足套数（goal）和补指定的缺项、续做的机会分开做，一次接续只写一种")
+        if not spec.goal and spec.opportunities != len(spec.fill) + len(spec.resumed):
             raise ContractError("接续的机会数应等于获准补的缺项加上续做的任务数")
     elif spec.fill or spec.resumed:
         raise ContractError("fill 和 resumed 只用于接续")

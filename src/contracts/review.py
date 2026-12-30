@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import Verbatim, added
-from contracts.search import Effect, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
+from contracts.search import Effect, Goal, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
@@ -345,6 +345,7 @@ class Continuation:
     """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
 
     views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
+    goal 是这次连同带来的一共要几套。写了就以它为准，委托里原来的数不改，再往后接续也沿用。
     unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。basis 是为什么先接着做这几版。
     """
 
@@ -355,6 +356,7 @@ class Continuation:
     views: tuple[str, ...] | None = None
     unsure: dict[str, str] = field(default_factory=dict)
     basis: str | None = added(None)
+    goal: Goal | None = added(None)
 
 
 # ---- C05、C06：特征与比较 ----
@@ -744,7 +746,10 @@ class ReassignResult:
 
 @dataclass(frozen=True)
 class DeliveryPolicy:
-    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。"""
+    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。
+
+    skip 是这次不列的几份：以前交过，用户要换一批。与它们确认可以互换的也不列，不拿同一个主意换个编号再交一次。
+    """
 
     level: str = "L2"
     top: int = 3
@@ -752,6 +757,7 @@ class DeliveryPolicy:
     directions: tuple[str, ...] = ()
     seed: int = 0
     first: tuple[str, ...] = added(())
+    skip: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

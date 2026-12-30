@@ -6,7 +6,7 @@ needed 列出看清一项任务的结果要哪些视图，looked 列出看图判
 holding 把一项锁定写成任务要守的要求，meaning 给出一类作用在一份矩阵里的含义，供核对锁定是否还是原来的意思。
 touched 列出一项任务会改动哪几项锁定，规划时的拒绝和给用户的提示都取它。
 usable 给出去掉已隔离部分的矩阵，供展示和表达用。wished 按状态数估算要几次机会。
-isolated 列出隔离了哪些部分、为什么，owing 数约定的各类作用现在交得出几个，fillable 列出补哪几类能多交一份，satisfies 核对一项任务算不算某条要求要的那一项，met 核对各项必保任务是不是都有了。
+isolated 列出隔离了哪些部分、为什么，owing 数约定的各类作用现在交得出几个，fillable 列出补哪几类能多交一份，gain 算假设再有几份能多交几份，satisfies 核对一项任务算不算某条要求要的那一项，met 核对各项必保任务是不是都有了。
 allot 给出每一项约定各由哪几份抵，expected 照同一种分法估计计划里的任务都做到时抵得上几项，largest 给出一批里最多有几份彼此不同，together 给出能不能由同一组把各项都凑够，unlike 列出哪几份确证不同。
 """
 
@@ -28,7 +28,7 @@ from cie.novel import Novel
 from cie.observing import compare, observe, unlike
 from cie.planning import RULES, brief, holding, inherit, isolated, left, looked, meaning, met, needed, plan, touched, wished
 from cie.recurring import recur, sorted_by_mechanism
-from cie.state import advance, expected, fillable, owing
+from cie.state import advance, expected, fillable, gain, owing
 from cie.tasks import satisfies
 
-__all__ = ["RULES", "STAGE", "VERSION", "Need", "Novel", "advance", "allot", "brief", "compare", "deliver", "expected", "fillable", "holding", "inherit", "isolated", "left", "largest", "looked", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "sorted_by_mechanism", "together", "touched", "unlike", "usable", "wished"]
+__all__ = ["RULES", "STAGE", "VERSION", "Need", "Novel", "advance", "allot", "brief", "compare", "deliver", "expected", "fillable", "gain", "holding", "inherit", "isolated", "left", "largest", "looked", "meaning", "merging", "met", "needed", "observe", "owing", "plan", "reassign", "recur", "satisfies", "sorted_by_mechanism", "together", "touched", "unlike", "usable", "wished"]

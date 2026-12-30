@@ -74,6 +74,7 @@ def deliver(spec, matrix, features, verdicts, interchanges=(), rankings=(), poli
 
 # 只因名额没有展示的，原因都以这两句之一开头。
 OVER_TOP, OVER_TOTAL = "排在每方向最多", "整份清单最多"
+HANDED = "以前交过，这次要换一批"
 
 
 def _order(policy: DeliveryPolicy, names) -> list[str]:
@@ -239,6 +240,9 @@ def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tu
                 continue
             others = tuple(other for other in joined[name] if other != name and other in ordered)
             done |= {name, *others}
+            if gone := next((item for item in (name, *others) if item in policy.skip), None):
+                held.update({item: HANDED if item in policy.skip else f"与以前交过的 {gone} 可互换，不算新的" for item in (name, *others)})
+                continue
             held.update({other: f"与 {name} 可互换，由它代表" for other in others})
             if len(picks) < policy.top:
                 picks.append((name, Placement(

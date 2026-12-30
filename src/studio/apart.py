@@ -132,12 +132,12 @@ def recount(due: list[dict], apart: Apart, state, whole: bool) -> dict | None:
     return {"candidates": mine, "apart": False, "unclear": [list(pair) for pair in combinations(mine, 2) if not apart.clear(*pair)]}
 
 
-def leading(due: list[dict], apart: Apart, state, count: int) -> list[str]:
-    """清单只列得下 count 份时先列哪几份：抵约定作用的在前，再是能与它们凑成两两确实不同的。凑不齐也照现有最好的给。"""
-    group = cie.together(apart.names, _needs(due, apart, state), apart._doubt(), least=count)
-    if group.given is not None:
-        return list(dict.fromkeys([*(name for mine in group.given for name in mine), *group.members]))[:count]
-    return list(dict.fromkeys([*(name for item in due for name in item["have"]), *apart.least()]))[:count]
+def leading(due: list[dict], apart: Apart, state, count: int, keep=(), skip=()) -> list[str]:
+    """清单只列得下 count 份时先列哪几份：用户要留的在前，再是抵约定作用的，再是能与它们凑成两两确实不同的。凑不齐也照现有最好的给。skip 是这次不列的。"""
+    names, needs = [name for name in apart.names if name not in skip], _needs(due, apart, state)
+    group = cie.together(names, [need._replace(options=[name for name in need.options if name in names]) for need in needs], apart._doubt(), must=[name for name in keep if name in names], least=count)
+    more = [*(name for mine in group.given for name in mine), *group.members] if group.given is not None else [*(name for item in due for name in item["have"]), *apart.least()]
+    return [name for name in dict.fromkeys([*keep, *more]) if name not in skip][:count]
 
 
 def _written(due: list[dict], given) -> None:

@@ -73,6 +73,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--grant", type=Path, required=True, help="这次用的授权，可以是原来那份")
     command.add_argument("--candidate", action="append", help="从哪一版接着做，可写多次。不写就带来现在的全部方案")
     command.add_argument("--fill", action="append", type=aim, default=[], metavar="关系=作用", help="补一个这类作用的方案，占一次机会。要补几个就写几次")
+    command.add_argument("--count", type=int, metavar="套数", help="连同带来的一共要几套，只新做还差的，以前派发过的不重做。与 --fill、--resume 分开用")
     command.add_argument("--resume", action="append", default=[], metavar="批次/机会", help="续做那次计划里还没有派发的一项，例如 b1/o3")
     command.add_argument("--view", action="append", default=[], metavar="方案/视图", help="准许给带来的方案补哪张图，写 all 表示缺的都补")
     command.add_argument("--matrix", type=Path, help="改用新版矩阵。不写就沿用原来的")
@@ -96,6 +97,8 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--level", default="L2", help="交付层级，默认 L2")
     command.add_argument("--top", type=int, help="每个方向最多几个。不写时，委托约定了要几套就照套数列，没有约定的每个方向 3 个")
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
+    command.add_argument("--renew", action="append", metavar="清单", help="换一批：写 all 不再列以前交过的，写清单编号只避开那一份的，可写多次")
+    command.add_argument("--keep", action="append", default=[], metavar="方案", help="换一批时留下这一版，可写多次")
     command.add_argument("--direction", action="append", default=[], help="只看这些交付方向，按给出的次序")
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")
     command.add_argument("--rehearse", action="store_true", help="按演练中的确认和选定组织，不读也不改正式的。主责的判断两边共用")
@@ -204,7 +207,7 @@ def work(options: argparse.Namespace) -> dict:
         return studio.extend(
             options.run, options.parent, load(options.grant), options.candidate, options.fill, options.resume,
             None if "all" in options.view else options.view, load(options.matrix) if options.matrix else None,
-            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only, basis=options.basis)
+            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only, basis=options.basis, count=options.count)
     if options.command == "lock":
         return studio.lock(options.run, options.candidate, options.relation, not options.release, options.rehearse)
     if options.command == "shelf":
@@ -216,7 +219,8 @@ def work(options: argparse.Namespace) -> dict:
     if options.command == "deliver":
         policy = {name: getattr(options, name) for name in ("level", "top", "total", "seed")}
         reviews = load(options.reviews) if options.reviews else None
-        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse)
+        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse,
+                              "all" if options.renew and "all" in options.renew else options.renew, options.keep)
     if options.command == "across":
         return studio.across(options.run, load(options.reviews) if options.reviews else None, options.judge, options.earlier)
     if options.command == "desk":

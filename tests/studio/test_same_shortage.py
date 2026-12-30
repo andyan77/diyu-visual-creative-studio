@@ -62,6 +62,8 @@ class ShortageTest(FeedbackCase):
             self.assertIn(f"--fill {relation}={effect}", lack["next"], "两种补法都写给人看")
             more = self.now.extend(f"e{number}", "r1", self.grant, fill=[{"relation": relation, "effect": effect}], dispatch=False)
             self.assertEqual(more["status"], "OK", more)
+            # 只缺一份，前一次接续占着就轮不到后一次。撤掉再试另一样。
+            self.assertEqual(self.now.revoke(f"e{number}", "local-user", "换一样补")["status"], "OK")
         both = self.now.extend("e9", "r1", self.grant, fill=[{"relation": relation, "effect": effect} for relation, effect in (HEM, UNEVEN)], dispatch=False)
         self.assertEqual(both["status"], "INVALID_INPUT", "只缺一份，不能补两份")
 

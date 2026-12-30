@@ -7,13 +7,21 @@ from dataclasses import replace
 import cie
 from contracts.codec import digest, parse
 from contracts.review import Brought, Continuation
-from contracts.search import LOCK, Aim, Commission, Matrix, Resumed, SearchSpec, TaskPlan
+from contracts.search import LOCK, Aim, Commission, Goal, Matrix, Resumed, SearchSpec, TaskPlan
 from harness import Refused
 from harness.core import DRAWN
 
 # 带来的回答和用户决定。演练的另有一份，各自原样带来。
 ANSWERED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "echo", "merge", "rehearsal-merge")
 CHOSEN, LOCKED = ("choice", "rehearsal-choice"), ("lock", "rehearsal-lock")
+
+
+def agreed(inputs: dict) -> Commission | None:
+    """这次运行按哪份约定核。接续时另写明一共要几套的，以那个数为准，其余照委托。委托原件和由它编号的问题都不变。"""
+    if not (given := inputs.get("commission")):
+        return None
+    commission, goal = parse(Commission, given), (inputs.get("continuation") or {}).get("goal")
+    return replace(commission, goal=parse(Goal, goal), distinct=None if goal["rule"] == "most" else goal["count"]) if goal else commission
 
 
 def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[str, str]]]:
@@ -38,6 +46,8 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
     if views is not None and (wrong := sorted(set(views) - allowed)):
         raise Refused("INVALID_INPUT", f"获准补的图应写作“带来的方案/视图”：{'、'.join(wrong)}")
     resumed = tuple(_unsent(studio, parent, place) for place in asked["resumed"])
+    if asked.get("count") is not None and (asked["fill"] or resumed):
+        raise Refused("INVALID_INPUT", "一共要几套（count）和补指定的缺项、续做的机会分开做，一次接续只写一种")
     if not (asked["fill"] or resumed or brought):
         raise Refused("INVALID_INPUT", "没有写明带来哪些方案、补哪些缺项或续做哪些机会")
     same = {item.id: item.same_as for item in rules.relations if item.same_as}
@@ -46,7 +56,11 @@ def prepare(studio, parent: str, asked: dict, matrix) -> tuple[dict, list[tuple[
         return named(same[relation]) if relation in same else relation
     fill = tuple(replace(aim, relation=named(aim.relation)) for aim in (parse(Aim, item) for item in asked["fill"]))
     spec = _spec(parse(Commission, inputs["commission"]), old, rules, plan, harness.query(parent)["positions"], fill, resumed, brought)
-    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), basis=asked.get("basis"), unsure={
+    goal = (inputs.get("continuation") or {}).get("goal")
+    if count := asked.get("count"):
+        goal = Goal(count, parse(Commission, inputs["commission"]).goal.rule if inputs["commission"].get("goal") else "exact", f"接续时写明一共要 {count} 套")
+        spec = _topped(studio, parent, spec, rules, goal, names, seen)
+    content = Continuation("continuation/1", parent, brought, tuple(asked["resumed"]), None if views is None else tuple(views), basis=asked.get("basis"), goal=goal and parse(Goal, goal), unsure={
         lock.relation: lock.recheck for lock in seen.locks if lock.recheck and lock.candidate not in names})
     # 接不上的在登记之前就说明，不留下一个做不了的运行。
     found = cie.inherit(spec, rules, before, [(item.position, item.task) for item in brought], {image.view for item in brought for image in item.previews})
@@ -70,7 +84,7 @@ def _origin(pool: dict, position: str, parent: str) -> dict:
 def uses(inputs: dict) -> set[str]:
     """这次接续要用到哪几种用途：有新任务就要构思，要看图的矩阵还要出预览图，只补图的只要预览图。"""
     spec, carry, seen = parse(SearchSpec, inputs["spec"]), parse(Continuation, inputs["continuation"]), parse(Matrix, inputs["matrix"]).views
-    tasks = bool(spec.fill or spec.resumed)
+    tasks = bool(spec.opportunities)
     return {*(["ideation"] if tasks else []), *(["preview"] if seen and (tasks or carry.views != ()) else [])}
 
 
@@ -104,10 +118,26 @@ def _spec(commission: Commission, old: SearchSpec, rules: Matrix, plan, position
     # 只补指定的作用，所以只看写了这几类作用的操作。接续不留开放发现，开放发现也不能写 fills，不用算。
     most = max((use.outputs for direction in rules.search_directions for use in direction.operators if set(use.fills) & set(fill)), default=1)
     return replace(
-        old, matrix_ref=digest(rules), fixed=commission.fixed, past=tuple(past.values()),
+        old, matrix_ref=digest(rules), goal=None, fixed=commission.fixed, past=tuple(past.values()),
         required=(), estimate=None, mode="PREPLAN", wait_s=None, discovery=0, discovery_spare=False, round=old.round + 1, fill=fill, resumed=resumed,
         opportunities=len(fill) + len(resumed), max_outputs=len(fill) * most + sum(item.task.outputs for item in resumed),
         tried=tuple(sorted({*old.tried, *(row.task_id for row in plan.rows if sent(positions, f"{row.batch}/{row.opportunity}"))})))
+
+
+def _topped(studio, parent: str, spec: SearchSpec, rules: Matrix, goal: Goal, names, seen) -> SearchSpec:
+    """连同带来的一共要几套，这次还要新做几套。带来的里只数合格、两两又确实不同的，说不清的不当成有，也不当成没有。"""
+    kept = {*names}
+    held = studio._apart(parent, rules, {item.candidate: item for item in seen.features if item.candidate in kept}, {item.candidate: item for item in seen.verdicts if item.candidate in kept})
+    have, most = len(held.least()), held.most()
+    most += sum(name not in held.names and not any(item.candidate == name and item.verdict == "rejected" for item in seen.verdicts) for name in names)
+    told = f"一共要{cie.RULES[goal.rule]} {goal.count} 套，带来的里合格又两两确实不同的有 {have} 套" + (f"，说不清的都算上最多 {most} 套" if most > have else "")
+    if have >= goal.count:
+        return replace(spec, estimate=f"{told}，不用新做")
+    if most >= goal.count:
+        raise Refused("CONFLICT", f"{told}。现在说不准要不要新做，先对运行 {parent} 执行 deliver，把没有判完、分不清是不是不同的核清，再接续")
+    left, each = goal.count - most, [use.outputs for direction in rules.search_directions for use in direction.operators]
+    turns = -(-left // max(min(each), 1))
+    return replace(spec, goal=replace(goal, count=left), opportunities=turns, max_outputs=turns * max(each), estimate=f"{told}，这次新做 {left} 套")
 
 
 def _copies(harness, parent: str, brought) -> list[tuple[str, str]]:
