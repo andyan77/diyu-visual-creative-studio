@@ -441,6 +441,9 @@ def accepted(root: Path, folder: Path) -> dict | None:
         found["public_only"] = {**{name: only[name] for name in ("mark", "at", "commit", "A")}, "fresh": not m1.stale(only)}
     # 首页和脱敏摘要都用这一句，跟着证据变，不靠人改。
     found["standing"] = "M1 前置：还没有用现在的判据跑过" if found["withdrawn"] else m1.standing(last, moved)
+    found["interrupted"] = "m1.json" in unread or not (root / "build" / "m1.json").exists()
+    if found["interrupted"]:
+        found["standing"] = f"M1 前置：当前结果不可核，最后可读 {last['mark']}，待恢复"
     return found if found["withdrawn"] else {"mark": last["mark"], **{name: value for name, value in last.items() if name not in ("mark", "files", "tests")}, **found, "tests": len(last["tests"])}
 
 

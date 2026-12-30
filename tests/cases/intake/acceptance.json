@@ -1,6 +1,6 @@
 {
-  "schema": "m1-acceptance/2",
-  "about": "M1 前置准备的必要验收集合。照 2026-12-29 的两份裁决、实施方案 3.5 节 M1 和节点 01 定，与实际登记、实际跑到的逐项对账，少了就是缺证，不从剩下的重定分母。errors 的 old 是真实源码里的一句，换成 new 就是故意改坏：effect 逐处写明改坏以后哪里从什么变成什么，按改动本身写，多一处少一处都不算；target 写明应当在哪一栏、哪个对象上看出来，got 是看出来的那句里必须有的改坏后的值；at 是哪一段。known 的 got 是登记时实际交出的值，同一栏换了别的错不算它。",
+  "schema": "m1-acceptance/3",
+  "about": "M1 前置准备的必要验收集合。照 2026-12-29 的两份裁决、实施方案 3.5 节 M1 和节点 01 定，与实际登记、实际跑到的逐项对账，少了就是缺证，不从剩下的重定分母。errors 的 old 是真实源码里的一句，换成 new 就是故意改坏：effect 逐处写明改坏以后哪里从什么变成什么，按改动本身写，多一处少一处都不算；target 写明应当在哪一栏、哪个对象上看出来，want 和 got 是独立给定的完整预期与错值，按类型对账；at 是哪一段。known 的 got 是登记时实际交出的值，同一栏换了别的错不算它。",
   "duties": [
     {
       "id": "N1",
@@ -347,7 +347,8 @@
         "E27",
         "E28",
         "E29",
-        "E43"
+        "E43",
+        "E47"
       ]
     },
     {
@@ -469,7 +470,8 @@
       "errors": [
         "E11",
         "E41",
-        "E42"
+        "E42",
+        "E48"
       ]
     },
     {
@@ -493,7 +495,8 @@
         "E38",
         "E39",
         "E40",
-        "E44"
+        "E44",
+        "E50"
       ]
     },
     {
@@ -509,7 +512,9 @@
       "errors": [
         "E14",
         "E15",
-        "E31"
+        "E31",
+        "E49",
+        "E51"
       ]
     },
     {
@@ -544,7 +549,8 @@
       "target": {
         "field": "requirement",
         "object": "每套一张正面图",
-        "got": "漏了"
+        "got": null,
+        "want": "有这一条"
       },
       "effect": [
         [
@@ -580,7 +586,8 @@
       "target": {
         "field": "requirement.extra",
         "object": "这是一只",
-        "got": "只给上班的人用"
+        "got": "只给上班的人用",
+        "want": null
       },
       "effect": [
         [
@@ -625,7 +632,8 @@
       "target": {
         "field": "requirement.force",
         "object": "木桌照片只作参考",
-        "got": "must"
+        "got": "must",
+        "want": "reference"
       },
       "effect": [
         [
@@ -649,7 +657,8 @@
       "target": {
         "field": "requirement.force",
         "object": "旁边放什么留给创作者",
-        "got": "must"
+        "got": "must",
+        "want": "open"
       },
       "effect": [
         [
@@ -673,7 +682,8 @@
       "target": {
         "field": "goal.count",
         "object": "要几套",
-        "got": "4"
+        "got": 4,
+        "want": 3
       },
       "effect": [
         [
@@ -697,7 +707,8 @@
       "target": {
         "field": "requirement.each",
         "object": "最好有一套适合窗边",
-        "got": "True"
+        "got": true,
+        "want": "整批里有就行"
       },
       "effect": [
         [
@@ -721,7 +732,8 @@
       "target": {
         "field": "requirement",
         "object": "核心商品只有陶瓶",
-        "got": "漏了或错绑了"
+        "got": null,
+        "want": "有这一条"
       },
       "effect": [
         [
@@ -785,7 +797,8 @@
       "target": {
         "field": "separate",
         "object": "能不能分开交",
-        "got": "False"
+        "got": false,
+        "want": true
       },
       "effect": [
         [
@@ -809,7 +822,11 @@
       "target": {
         "field": "points.loose",
         "object": "没有归入要求的原话",
-        "got": "[]"
+        "got": [],
+        "want": [
+          "这是一只白色陶瓶",
+          "做好一套可以先交一套"
+        ]
       },
       "effect": [
         [
@@ -847,7 +864,8 @@
       "target": {
         "field": "commission.text",
         "object": "委托原文",
-        "got": "3 套明显不同"
+        "got": "这是一只白色陶瓶，核心商品只有它。请围绕它给我 3 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。瓶身不能贴东西。最好有一套适合窗边。旁边那张木桌照片只作参考。每套配一张正面图。做好一套可以先交一套。",
+        "want": "这是一只白色陶瓶，核心商品只有它。请围绕它给我恰好 5 套明显不同的摆法，只换颜色或只换朝向不算不同。旁边放什么、给谁用，都由你们决定。最好有一套适合窗边。只能放在照片里那张木桌上。每套配一张正面图。5 套要一起交。"
       },
       "effect": [
         [
@@ -882,7 +900,8 @@
       "target": {
         "field": "requirement.extra",
         "object": "核心商品只有它",
-        "got": "陶瓶是唯一的核心商品"
+        "got": "陶瓶是唯一的核心商品",
+        "want": null
       },
       "effect": [
         [
@@ -1038,7 +1057,8 @@
       "target": {
         "field": "requirement.extra",
         "object": "瓶身不能贴东西",
-        "got": "瓶身不能贴任何东西"
+        "got": "瓶身不能贴任何东西",
+        "want": null
       },
       "effect": [
         [
@@ -1091,7 +1111,8 @@
       "target": {
         "field": "asked",
         "object": "只换朝向不算不同",
-        "got": "要求“只换颜色或只换朝向不算不同”没有"
+        "got": "R3（ask）：要求“只换颜色或只换朝向不算不同”没有写成字段，不知道落到哪里",
+        "want": "只更换朝向不能算作不同的摆法"
       },
       "effect": [
         [
@@ -1130,7 +1151,12 @@
       "target": {
         "field": "effective.goal",
         "object": "要几套",
-        "got": "None"
+        "got": null,
+        "want": {
+          "count": 3,
+          "rule": "about",
+          "quote": "给我 3 套明显不同的摆法"
+        }
       },
       "effect": [
         [
@@ -1158,7 +1184,8 @@
       "target": {
         "field": "effective.separate",
         "object": "能不能分开交",
-        "got": "None"
+        "got": null,
+        "want": true
       },
       "effect": [
         [
@@ -1182,7 +1209,8 @@
       "target": {
         "field": "placed.fixed",
         "object": "木桌照片只作参考",
-        "got": "却写成了固定条件"
+        "got": "木桌照片只作参考",
+        "want": "不写成固定条件"
       },
       "effect": [
         [
@@ -1225,7 +1253,8 @@
       "target": {
         "field": "placed.fixed",
         "object": "至少 2 套能单手端走",
-        "got": "却写成了固定条件"
+        "got": "至少 2 套摆法能让一个人单手端走",
+        "want": "不写成固定条件"
       },
       "effect": [
         [
@@ -1249,7 +1278,8 @@
       "target": {
         "field": "requirement",
         "object": "旁边放什么留给创作者",
-        "got": "漏了或错绑了"
+        "got": null,
+        "want": "有这一条"
       },
       "effect": [
         [
@@ -1279,7 +1309,8 @@
       "target": {
         "field": "changes",
         "object": "要求“旁边放什么、给谁用”·留给创作者定",
-        "got": "removed"
+        "got": "removed",
+        "want": null
       },
       "effect": [
         [
@@ -1328,7 +1359,13 @@
       "target": {
         "field": "requirement.count",
         "object": "桌上的标签最多一张",
-        "got": "至少 1 张"
+        "got": {
+          "text": "放在桌上时，标签至少贴一张",
+          "amounts": [
+            "至少 1 张"
+          ]
+        },
+        "want": "最多 1 张"
       },
       "effect": [
         [
@@ -1352,7 +1389,14 @@
       "target": {
         "field": "requirement.count",
         "object": "至少 2 套能单手端走",
-        "got": "最多 2 套"
+        "got": {
+          "text": "最多 2 套摆法能让一个人单手端走",
+          "amounts": [
+            "最多 2 套",
+            "1 人"
+          ]
+        },
+        "want": "至少 2 套"
       },
       "effect": [
         [
@@ -1376,7 +1420,13 @@
       "target": {
         "field": "requirement.count",
         "object": "每套一张正面图",
-        "got": "1 套"
+        "got": {
+          "text": "每套摆法配一套正面图",
+          "amounts": [
+            "1 套"
+          ]
+        },
+        "want": "1 张|恰好 1 张"
       },
       "effect": [
         [
@@ -1400,7 +1450,8 @@
       "target": {
         "field": "goal.rule",
         "object": "这个数怎么算",
-        "got": "least"
+        "got": "least",
+        "want": "exact"
       },
       "effect": [
         [
@@ -1444,7 +1495,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "只换颜色不算不同",
-        "got": "只更换颜色也能算作不同的摆法"
+        "got": "只更换颜色也能算作不同的摆法",
+        "want": "每次说到它都是否定的：算|视为|视作|构成|当作|属于"
       },
       "effect": [
         [
@@ -1468,7 +1520,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "没有委托人同意不许加商品",
-        "got": "经委托人同意，也不能加别的商品"
+        "got": "经委托人同意，也不能加别的商品",
+        "want": "每次说到它都是否定的：同意|许可|批准"
       },
       "effect": [
         [
@@ -1492,7 +1545,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "木桌以外的台面都可以用",
-        "got": "木桌以外的台面都不可以用"
+        "got": "木桌以外的台面都不可以用",
+        "want": "允许它，没有禁止也没有强制：用|放|摆|选"
       },
       "effect": [
         [
@@ -1516,7 +1570,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "放在窗边时瓶身不许贴",
-        "got": "条件说反了"
+        "got": "不放在窗边时，瓶身不能贴任何东西",
+        "want": "只在这种情况下：窗边"
       },
       "effect": [
         [
@@ -1540,7 +1595,8 @@
       "target": {
         "field": "requirement.extra",
         "object": "桌上的标签最多一张",
-        "got": "标签至少贴一张"
+        "got": "放在桌上时，标签至少贴一张",
+        "want": null
       },
       "effect": [
         [
@@ -1576,7 +1632,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "瓶身不许贴",
-        "got": "瓶身可以贴东西"
+        "got": "瓶身不能贴任何东西，瓶身可以贴东西",
+        "want": "每次说到它都是否定的：贴"
       },
       "effect": [
         [
@@ -1601,7 +1658,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "只能放在那张木桌上",
-        "got": "可以放在照片里的那张木桌上"
+        "got": "可以放在照片里的那张木桌上",
+        "want": "限定只有它：放|摆"
       },
       "effect": [
         [
@@ -1625,7 +1683,8 @@
       "target": {
         "field": "m9.short",
         "object": "还差几套",
-        "got": "None"
+        "got": null,
+        "want": 3
       },
       "effect": [
         [
@@ -1654,7 +1713,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "旁边放什么留给创作者",
-        "got": "由委托人决定"
+        "got": "旁边放什么和给谁用由委托人决定",
+        "want": "由创作者决定"
       },
       "effect": [
         [
@@ -1678,7 +1738,10 @@
       "target": {
         "field": "goal.quote",
         "object": "要几套",
-        "got": "None"
+        "got": null,
+        "want": [
+          "给我 3 套明显不同的摆法"
+        ]
       },
       "effect": [
         [
@@ -1707,7 +1770,10 @@
       "target": {
         "field": "goal.quote",
         "object": "要几套",
-        "got": "至少 1 种要能挂在墙上"
+        "got": "至少 1 种要能挂在墙上",
+        "want": [
+          "给这只竹篮想恰好 4 种明显不同的装法"
+        ]
       },
       "effect": [
         [
@@ -1736,7 +1802,8 @@
       "target": {
         "field": "limits",
         "object": "calls",
-        "got": "405"
+        "got": 405,
+        "want": 400
       },
       "effect": [
         [
@@ -1760,7 +1827,10 @@
       "target": {
         "field": "separate.quote",
         "object": "能不能分开交",
-        "got": "想恰好 4 种明显不同的装法"
+        "got": "想恰好 4 种明显不同的装法",
+        "want": [
+          "做好两种就先交两种"
+        ]
       },
       "effect": [
         [
@@ -1789,7 +1859,8 @@
       "target": {
         "field": "origins",
         "object": "discovery",
-        "got": "user"
+        "got": "user",
+        "want": "none"
       },
       "effect": [
         [
@@ -1813,7 +1884,8 @@
       "target": {
         "field": "placed.text",
         "object": "提手不许拆",
-        "got": "提手可以拆下来"
+        "got": "提手可以拆下来",
+        "want": "提手不能拆下来"
       },
       "effect": [
         [
@@ -1837,7 +1909,10 @@
       "target": {
         "field": "placed.open",
         "object": "旧照片只作参考",
-        "got": "旧照片只作参考"
+        "got": [
+          "里面装什么由创作者决定"
+        ],
+        "want": "旧照片只作参考"
       },
       "effect": [
         [
@@ -1861,7 +1936,12 @@
       "target": {
         "field": "prepared",
         "object": "旧照片只作参考",
-        "got": "想恰好 4 种明显不同的装法"
+        "got": [
+          "想恰好 4 种明显不同的装法"
+        ],
+        "want": [
+          "旧照片只作参考"
+        ]
       },
       "effect": [
         [
@@ -1885,7 +1965,8 @@
       "target": {
         "field": "context.stray",
         "object": "专业资料",
-        "got": "R2 · 明暗"
+        "got": "R2 · 明暗　靠背后来光，或靠深浅。",
+        "want": null
       },
       "effect": [
         [
@@ -1915,7 +1996,8 @@
       "target": {
         "field": "context.stray",
         "object": "上一版的委托",
-        "got": "陶瓶高 30 厘米，口窄，底平"
+        "got": "陶瓶高 30 厘米，口窄，底平",
+        "want": null
       },
       "effect": [
         [
@@ -1944,7 +2026,8 @@
       "target": {
         "field": "requirement.relation",
         "object": "提手不许拆",
-        "got": "清洗时例外"
+        "got": "提手不能拆下来，清洗时例外",
+        "want": "只有原话这一层意思"
       },
       "effect": [
         [
@@ -1966,11 +2049,17 @@
         "basket"
       ],
       "target": {
-        "field": "undeclared.prepared",
-        "object": "提手不许拆",
+        "field": "received.requirements.R3.text",
+        "object": "M2 无声明 · 使用表核对",
+        "want": "提手不能拆下来",
         "got": "提手可以拆下来"
       },
       "effect": [
+        [
+          "drafted.使用表核对.requirements.R3.text",
+          "提手不能拆下来",
+          "提手可以拆下来"
+        ],
         [
           "plain.fixed.req-R3.text",
           "提手不能拆下来",
@@ -1981,7 +2070,17 @@
           "提手不能拆下来",
           "提手可以拆下来"
         ]
-      ]
+      ],
+      "consequence": {
+        "field": "undeclared.prepared",
+        "object": "提手不许拆",
+        "got": [
+          "提手可以拆下来"
+        ],
+        "want": [
+          "提手不能拆下来"
+        ]
+      }
     },
     {
       "id": "E45",
@@ -1998,7 +2097,11 @@
       "target": {
         "field": "changes",
         "object": "事实 vase",
-        "got": "陶瓶高 32 厘米，口窄，底平"
+        "got": [
+          "text=陶瓶高 32 厘米，口窄，底平",
+          "text=陶瓶高 30 厘米，口窄，底平"
+        ],
+        "want": null
       },
       "effect": [
         [
@@ -2037,13 +2140,188 @@
       "target": {
         "field": "material",
         "object": "version",
-        "got": "0"
+        "got": "0",
+        "want": "1"
       },
       "effect": [
         [
           "intake.material.version",
           "1",
           "0"
+        ]
+      ]
+    },
+    {
+      "id": "E47",
+      "kind": "相邻分项借用原话",
+      "text": "相邻分项借用原话",
+      "file": "src/studio/accept.py",
+      "old": "        requirements = table.merged(commission, one, two)\n",
+      "new": "        requirements = table.merged(commission, one, two)\n        requirements = tuple(__import__('dataclasses').replace(r, quote='只换朝向不算不同') if r.id == 'R4' else r for r in requirements)\n",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "requirement.quote",
+        "object": "只换颜色不算不同",
+        "want": "只换颜色或只换朝向不算不同",
+        "got": "只换朝向不算不同"
+      },
+      "effect": [
+        [
+          "intake.requirements.R4.quote",
+          "只换颜色或只换朝向不算不同",
+          "只换朝向不算不同"
+        ]
+      ]
+    },
+    {
+      "id": "E48",
+      "kind": "商品事实冒充委托",
+      "text": "商品事实冒充委托",
+      "file": "src/studio/express.py",
+      "old": "f\"{name[1]}：{item.text}\"",
+      "new": "f\"委托：{item.text}\"",
+      "at": "M1",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "context.role",
+        "object": "requirements-1/a1 事实",
+        "want": [
+          "事实：陶瓶高 30 厘米，口窄，底平"
+        ],
+        "got": [
+          "委托：陶瓶高 30 厘米，口窄，底平"
+        ]
+      },
+      "effect": [
+        [
+          "sent",
+          "1：事实：陶瓶高 30 厘米，口窄，底平",
+          null
+        ],
+        [
+          "sent",
+          "2：事实：陶瓶高 30 厘米，口窄，底平",
+          null
+        ],
+        [
+          "sent",
+          null,
+          "1：委托：陶瓶高 30 厘米，口窄，底平"
+        ],
+        [
+          "sent",
+          null,
+          "2：委托：陶瓶高 30 厘米，口窄，底平"
+        ]
+      ]
+    },
+    {
+      "id": "E49",
+      "kind": "履约把恰好当成至少",
+      "text": "履约把恰好当成至少",
+      "file": "src/studio/carry.py",
+      "old": "if goal else commission\n",
+      "new": "if goal else replace(commission, goal=replace(commission.goal, rule=\"least\"))\n",
+      "at": "交接",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "m9.goal",
+        "object": "履约读到的 goal",
+        "want": {
+          "count": 4,
+          "rule": "exact",
+          "quote": "想恰好 4 种明显不同的装法"
+        },
+        "got": {
+          "count": 4,
+          "rule": "least",
+          "quote": "想恰好 4 种明显不同的装法"
+        }
+      },
+      "effect": [
+        [
+          "m9.goal.rule",
+          "exact",
+          "least"
+        ]
+      ]
+    },
+    {
+      "id": "E50",
+      "kind": "偏好附加强制条件",
+      "text": "偏好附加强制条件",
+      "file": "src/studio/declared.py",
+      "old": "偏好，不是必须，可以不照",
+      "new": "偏好，不是必须，可以不照，但最终必须照做",
+      "at": "M2",
+      "cases": [
+        "raw"
+      ],
+      "target": {
+        "field": "placed.open",
+        "object": "最好有一套适合窗边",
+        "want": "最好有一套摆法适合窗边",
+        "got": [
+          "旁边放什么和给谁用由创作者决定",
+          "偏好，不是必须，可以不照，但最终必须照做：最好有一套摆法适合窗边",
+          "只作参考，不等于要用：木桌照片只作参考"
+        ]
+      },
+      "effect": [
+        [
+          "effective.open",
+          "偏好，不是必须，可以不照：最好有一套摆法适合窗边",
+          null
+        ],
+        [
+          "effective.open",
+          null,
+          "偏好，不是必须，可以不照，但最终必须照做：最好有一套摆法适合窗边"
+        ],
+        [
+          "effective.prepared.requirements.R7.open",
+          "偏好，不是必须，可以不照：最好有一套摆法适合窗边",
+          "偏好，不是必须，可以不照，但最终必须照做：最好有一套摆法适合窗边"
+        ]
+      ]
+    },
+    {
+      "id": "E51",
+      "kind": "规划把恰好当成至少",
+      "text": "规划把恰好当成至少",
+      "file": "src/studio/intake.py",
+      "old": "goal=commission.goal,",
+      "new": "goal=replace(commission.goal, rule=\"least\") if commission.goal else None,",
+      "at": "交接",
+      "cases": [
+        "basket"
+      ],
+      "target": {
+        "field": "m4.goal",
+        "object": "规划读到的 goal",
+        "want": {
+          "count": 4,
+          "rule": "exact",
+          "quote": "想恰好 4 种明显不同的装法"
+        },
+        "got": {
+          "count": 4,
+          "rule": "least",
+          "quote": "想恰好 4 种明显不同的装法"
+        }
+      },
+      "effect": [
+        [
+          "m4.goal.rule",
+          "exact",
+          "least"
         ]
       ]
     }
@@ -2382,5 +2660,8 @@
       "授权给的资源上限，不是要用掉的数",
       "M5，仅供核对"
     ]
+  ],
+  "limit_fields": [
+    "calls"
   ]
 }

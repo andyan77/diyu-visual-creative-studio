@@ -256,6 +256,16 @@ class Verdict(unittest.TestCase):
         whole = len(facts(False)["cases"])
         self.assertEqual([(got[name]["top"], got[name]["all"], got[name]["state"]) for name in got if name[0] in "17"], [(3 * whole - 3, 3 * whole, "lack"), (whole - 1, whole, "lack")])
 
+    def test_missing_material_or_permission_does_not_define_the_population(self):
+        raw = m1.public_plan(SPEC)[0]
+        # 9 原话，数量、分交各一，8 处来历，1 事实，4 委托字段，原文版本摘要各一，
+        # 3 处资料，1 个授权上限，2 次列举。实收无权决定其中任何一项。
+        for key in ("grant", "material"):
+            self.assertEqual(m1.obligations(SPEC, [{**raw, key: "absent"}], None, []), {"raw": 34})
+        missing = self.judge(lambda f: (f["cases"].pop(), f["owed"].popitem()))
+        metric = missing["metrics"]["1 必要输入、输出和来源可追溯"]
+        self.assertEqual((metric["all"], metric["state"]), (None, "lack"))
+
     def test_a_denominator_counted_two_ways_must_agree(self):
         """应有的照原件数，和这次运行数出来的不一样，说明数法错了。"""
         self.assertEqual(self.judge(lambda found: found["owed"].update(raw=2))["A"], "fail")
@@ -335,6 +345,22 @@ class Counterexample(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.verdict(broken), want)
 
+    def test_another_number_type_direction_stage_or_crash_never_counts(self):
+        for before, after in ((3, 14), (3, 40), (3, 4.0), (3, "4"), (4, 3), (13, 4)):
+            wrong = m1.finding("goal.count", "要几套", before, after, "实际 4")
+            self.assertEqual(self.verdict([self.result(4, told=[wrong])]), ("说的不是它", False))
+        right = m1.finding("goal.count", "要几套", 3, 4, "套数")
+        wrong = self.result(4)
+        wrong["stages"]["交接"].append(right)
+        self.assertEqual(self.verdict([wrong]), ("说的不是它", False))
+        self.assertEqual(self.verdict([self.result(4.0, told=[right])]), ("不是指定的错误", False))
+        self.assertEqual(self.verdict([self.result(4, told=[right], crash="无关异常", at="交接")]), ("其他异常", False))
+
+    def test_reversing_the_diagnosis_does_not_change_the_actual_effect(self):
+        for id_ in ("E20", "E25", "E27", "E29", "E44", "E49"):
+            target = next(e["target"] for e in SPEC["errors"] if e["id"] == id_)
+            self.assertNotEqual(m1.told(target), m1.told({**target, "want": target["got"], "got": target["want"]}))
+
     def test_what_really_changed_is_said(self):
         """多了哪条、少了哪条，要写得出来，不能只给两列开头一样的字。"""
         one, two = [{"text": "甲"}, {"text": "乙"}], [{"text": "甲"}, {"text": "丙"}]
@@ -363,6 +389,51 @@ class Told(unittest.TestCase):
             m1.context(self.asked(*more), {**self.given, **given}, wrong)
             with self.subTest(more=more):
                 self.assertEqual([(item["field"], item["object"], item["sure"]) for item in wrong], want)
+
+    def test_roles_counts_and_retry_boundaries(self):
+        sent = self.asked()
+        given = copy.deepcopy(self.given)
+        given["commission"]["facts"].append({"id": "also", "text": given["commission"]["text"]})
+        first = sent[0]
+        first["sent_text"] = first["sent_text"].replace("底平", "底平\n事实：" + given["commission"]["text"])
+        wrong = []
+        m1.context(sent, given, wrong)
+        self.assertFalse(wrong)
+        for tag in ("委托", "必须保持"):
+            wrong = []
+            m1.context([{**first, "sent_text": first["sent_text"].replace("事实：", tag + "：", 1)}], given, wrong)
+            self.assertEqual([w["field"] for w in wrong], ["context.role"])
+        answer = {"requirements": json.dumps([{"quote": "别处的要求"}], ensure_ascii=False)}
+        first["raw"] = json.dumps([answer])
+        reason = "- “别处的要求”不是委托里的原话，须逐字照抄"
+        previous = json.dumps(answer, ensure_ascii=False)
+        block = "\n".join([m1.AGAIN, reason, "只交回要改的栏，每栏写完整。不用改的栏整栏只写“照旧”两个字，程序沿用上一次的。", "上一次的回答：", previous])
+        end = (m1.CASES / "asked.txt").read_text(encoding="utf-8").splitlines()[-3]
+        for change, field in ((block, None), (block.replace(reason, ""), "context.retry"),
+                              (block.replace(previous, ""), "context.previous"), (block.replace(reason, reason + "\n引入上一季样片"), "context.retry")):
+            wrong = []
+            retry = {"position": "requirements-1/a2", "sent_text": first["sent_text"].replace(end, change + "\n" + end)}
+            m1.context([first, retry], given, wrong)
+            if field is None:
+                self.assertFalse(wrong)
+            else:
+                self.assertIn(field, [w["field"] for w in wrong])
+
+    def test_short_quotes_belong_to_a_claim_and_version(self):
+        supports = m1.checker["supports"]
+        source = "只换外壳或只换贴纸不算不同"
+        claim = {"in": source, "on": ["外壳"]}
+        for quote in (source, "只换外壳"):
+            self.assertTrue(supports(claim, quote, source))
+        for quote in ("只换贴纸不算不同", "算不同", "只换"):
+            self.assertFalse(supports(claim, quote, source))
+        self.assertFalse(supports(claim, "只换外壳", "只换贴纸不算不同"))
+
+    def test_strength_is_about_the_entire_open_clause(self):
+        row = {"force": "prefer", "text": "最好能折叠"}
+        for lead, valid in (("偏好，并不是必须做到，可以不照", True), ("偏好，不是必须，可以不照，但至少一款必须有", False),
+                            ("这项偏好不是必须每款都遵守，但必须做到一次", False), ("偏好，不是必须，可以不照", True)):
+            self.assertEqual(m1.opened_as(row, lead + "：" + row["text"]), valid)
 
     def test_a_missing_line_of_the_question_is_seen(self):
         wrong, line = [], (m1.CASES / "asked.txt").read_text(encoding="utf-8").splitlines()[2]
@@ -415,7 +486,7 @@ class Shell(unittest.TestCase):
         named = {case["name"] for case in SPEC["cases"]}
         self.assertEqual(named, {name for duty in SPEC["duties"] if duty["id"].startswith("N") for name in duty["cases"]})
         for item in SPEC["errors"]:
-            self.assertTrue(set(item["cases"]) <= named and item["target"]["field"] and item["target"]["object"] and item["target"]["got"] and item["effect"], item["id"])
+            self.assertTrue(set(item["cases"]) <= named and item["target"]["field"] and item["target"]["object"] and {"want", "got"} <= item["target"].keys() and item["effect"], item["id"])
             self.assertEqual({len(each) for each in item["effect"]}, {3}, f"{item['id']} 要写明每一处从什么变成什么")
         ids = {item["id"] for item in SPEC["errors"]}
         self.assertEqual({name for item in SPEC["requirements"] for name in item["errors"]} - ids, set())

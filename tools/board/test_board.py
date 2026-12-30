@@ -620,6 +620,10 @@ class AcceptedTest(unittest.TestCase):
         found = board.accepted(self.root, self.folder)
         self.assertEqual((found["mark"], found["fresh"], found["unread"]), ("m", True, ["m1.json"]))
 
+        self.assertIn("当前结果不可核", found["standing"])
+        self.assertTrue(found["interrupted"])
+        self.assertFalse(self.put(at=2.0)["interrupted"])
+
     def test_the_standing_line_follows_what_is_there(self):
         """首页那一句跟着证据变：撤掉一件就写失效，放回来就恢复。"""
         said = self.put()["standing"]
