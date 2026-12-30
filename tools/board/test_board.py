@@ -179,6 +179,13 @@ class StateTest(BoardCase):
         self.put("src/a.py", "a = 3\n")
         self.assertEqual(self.states()["a"], "none", "又改了，登记过的通过也不再算数")
 
+    def test_a_note_dated_ahead_is_told_not_dropped(self):
+        """登记时间写到了以后，查实的不符会一直不显示。要当成读不出来报出来。"""
+        self.checked()
+        self.recorded("可控", self.commit("probe"), ["a"], result="fail", at=time.time() + 3600)
+        self.states()
+        self.assertIn("还没有到", str(self.now["broken"]))
+
     def test_a_requirement_added_later_is_not_met_by_older_results(self):
         """甲是后来才定的要求：之前的通过和审查不抵它，之前查实的不符照留。乙不受影响。早先的版本上不列甲。"""
         item, = (one for one in PLAN["indicator"] if one["id"] == "a")

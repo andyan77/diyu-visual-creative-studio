@@ -126,6 +126,8 @@ class Evidence:
                         raise Unreadable(f"报告审的是 {named[:7]}，登记成了 {item['commit'][:7]}")
                 elif not quote or quote not in text:
                     raise Unreadable("引用的那句话不在原件里")
+                if _stamp(item["at"]) > time.time() + 60:
+                    raise Unreadable("登记的时间还没有到。这样写会一直不生效，查实的不符也显示不出来")
                 files = committed_files(self.root, item["commit"]) if item.get("commit") else {}
                 yield {**item, "result": result, "quote": quote, "files": files, "at": _stamp(item["at"])}
             except (OSError, ValueError, KeyError, Unreadable, subprocess.CalledProcessError) as error:
