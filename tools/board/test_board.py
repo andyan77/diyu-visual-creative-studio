@@ -559,88 +559,52 @@ class PageTest(unittest.TestCase):
 
 
 class AcceptedTest(unittest.TestCase):
-    """M1 验收的结果原样收进来。旧判据写的、依据变过的、只看公开案例的和没有的，都不会被当成现在通过。"""
+    """M1 验收的结果原样收进来。以前的范围写的、依据变过的、写坏的和没有的，都不会被当成现在通过。"""
 
     def setUp(self):
         place = tempfile.TemporaryDirectory()
         self.addCleanup(place.cleanup)
-        self.root, self.folder, self.private = (Path(place.name) / name for name in ("code", "evidence", "private"))
+        self.root, self.folder = (Path(place.name) / name for name in ("code", "evidence"))
         (self.root / "build").mkdir(parents=True)
-        self.private.mkdir()
-        # 这里只看收哪一份、算不算数。逐格显示由 tests/m1 用真的页面脚本和浏览器核。
-        self.addCleanup(setattr, board.m1, "sheets", board.m1.sheets)
-        board.m1.sheets = lambda result: {"tables": [], "cases": []}
-        (self.private / "cases.json").write_text('{"cases": []}', encoding="utf-8")
 
-    def put(self, at=1.0, public=False, **more):
-        spec = board.m1.read(board.m1.CASES / "acceptance.json")
-        files = board.m1.basis() | ({} if public else board.m1.stock(self.private, spec)["files"] | {"独立复验": board.m1.reviewed(self.private)["ref"]})
-        made = {"schema": board.m1.SCHEMA, "own": "lack", "review": {"state": "lack"}, "needs": {}, "lost": [], "at": at, "public": public, "evidence": str(self.private), "commit": "abcdef1", "changed": [], "mark": "m", "files": files, "tests": {}, "A": "pass", **more}
-        (self.root / "build" / ("m1-public.json" if public else "m1.json")).write_text(json.dumps(made), encoding="utf-8")
-        return board.accepted(self.root, self.folder)
+    def put(self, at=1.0, state="pass", **more):
+        """一份只有版本、没有实测的结果。它写着什么结论都应当被认出不可信，所以这里另把重算换掉，只看收哪一份。"""
+        made = {"schema": board.m1.SCHEMA, "at": at, "commit": "abcdef1", "files": board.m1.basis(board.m1.read(board.m1.FROZEN)), "rows": [], "state": state, **more}
+        (self.root / "build" / "m1.json").write_text(json.dumps(made), encoding="utf-8")
+        with mock.patch.object(board.m1, "concluded", lambda found, spec: (found["rows"], found["state"])):
+            return board.accepted(self.root, self.folder)
 
     def test_nothing_run_is_nothing_passed(self):
         self.assertIsNone(board.accepted(self.root, self.folder))
 
-    def test_public_cases_alone_are_not_the_conclusion(self):
-        self.assertIsNone(self.put(public=True))
-        found = self.put(at=2.0, A="lack")
-        self.assertEqual((found["A"], found["public_only"]["A"]), ("lack", "pass"))
-
     def test_what_was_run_on_other_code_is_marked_old(self):
-        self.assertTrue(self.put()["fresh"])
-        found = self.put(at=2.0, files={"src/studio/accept.py": "旧"})
-        self.assertFalse(found["fresh"])
-        self.assertIn("src/studio/accept.py", found["moved"])
+        self.assertEqual(self.put()["stale"], [])
+        found = self.put(at=90000.0, files={"src/studio/accept.py": "旧"})
+        self.assertTrue(any("accept.py" in line for line in found["stale"]) and "已失效" in found["standing"], found)
 
-    def test_a_private_paper_that_changed_makes_it_old_and_putting_it_back_restores(self):
-        self.assertTrue(self.put()["fresh"])
-        kept = (self.private / "cases.json").read_bytes()
-        (self.private / "cases.json").write_text('{"cases": [], "x": 1}', encoding="utf-8")
-        found = board.accepted(self.root, self.folder)
-        self.assertEqual((found["fresh"], found["moved"]), (False, ["私有/cases.json"]))
-        (self.private / "cases.json").unlink()
-        self.assertFalse(board.accepted(self.root, self.folder)["fresh"])
-        (self.private / "cases.json").write_bytes(kept)
-        self.assertTrue(board.accepted(self.root, self.folder)["fresh"])
+    def test_a_conclusion_that_does_not_follow_is_not_taken(self):
+        self.put()
+        self.assertEqual(board.accepted(self.root, self.folder)["stale"], ["结果残缺，没有办法重算"])
+        self.put(at=90000.0, cases=[], errors=[], trials=[])
+        self.assertEqual(board.accepted(self.root, self.folder)["stale"], ["写着的结论和照实测重算的不一样"])
 
-    def test_the_former_rule_s_pass_is_withdrawn(self):
-        """旧判据写的通过只留在历次里，不显示成结论。"""
-        found = self.put(schema="m1/1")
-        self.assertEqual((found["withdrawn"], found["fresh"], "metrics" in found), (True, False, False))
-        found = self.put(at=90000.0, A="lack")
-        self.assertEqual((found["withdrawn"], found["A"], [item["withdrawn"] for item in found["past"]]), (False, "lack", [False, True]))
+    def test_the_former_scope_is_only_history(self):
+        found = self.put(schema="m1/6")
+        self.assertEqual((found["result"], [item["old"] for item in found["past"]]), (None, [True]))
+        found = self.put(at=90000.0, state="lack")
+        self.assertEqual((found["result"]["state"], [item["old"] for item in found["past"]]), ("lack", [False, True]))
 
     def test_a_late_old_result_does_not_take_the_place(self):
-        """后来的已经收下，更早的那一份才送到，只进历次。"""
-        self.put(at=90000.0, A="fail", mark="n")
-        found = self.put(at=2.0, mark="m")
-        self.assertEqual((found["mark"], found["A"], [item["mark"] for item in found["past"]]), ("n", "fail", ["n", "m"]))
+        self.put(at=90000.0, state="fail")
+        found = self.put(at=2.0)
+        self.assertEqual((found["result"]["state"], len(found["past"])), ("fail", 2))
 
-    def test_a_result_cut_short_is_skipped_and_named(self):
-        self.put(mark="m")
-        (self.root / "build" / "m1.json").write_text('{"schema": "m1/3", "at": 9', encoding="utf-8")
-        found = board.accepted(self.root, self.folder)
-        self.assertEqual((found["mark"], found["fresh"], found["unread"]), ("m", True, ["m1.json"]))
-
-        self.assertIn("当前结果不可核", found["standing"])
-        self.assertTrue(found["interrupted"])
-        self.assertFalse(self.put(at=2.0)["interrupted"])
-
-    def test_the_standing_line_follows_what_is_there(self):
-        """首页那一句跟着证据变：撤掉一件就写失效，放回来就恢复。"""
-        said = self.put()["standing"]
-        self.assertIn("A 通过", said)
-        (self.private / "cases.json").write_text("{", encoding="utf-8")
-        found = board.accepted(self.root, self.folder)
-        self.assertTrue(not found["fresh"] and "已失效" in found["standing"], found["standing"])
-        (self.private / "cases.json").write_text('{"cases": []}', encoding="utf-8")
-        self.assertEqual(board.accepted(self.root, self.folder)["standing"], said)
-
-    def test_the_latest_is_shown_and_a_failure_stays_a_failure(self):
+    def test_a_result_cut_short_is_not_current(self):
         self.put()
-        found = self.put(at=90000.0, A="fail", mark="n")
-        self.assertEqual((found["A"], found["mark"], found["times"]), ("fail", "n", 2))
+        (self.root / "build" / "m1.json").write_text('{"schema": "m1/7", "at": 9', encoding="utf-8")
+        with mock.patch.object(board.m1, "concluded", lambda found, spec: (found["rows"], found["state"])):
+            found = board.accepted(self.root, self.folder)
+        self.assertEqual((found["result"]["state"], found["stale"]), ("pass", ["最近一次的结果读不出来"]))
 
 
 if __name__ == "__main__":

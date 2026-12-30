@@ -216,11 +216,10 @@ def main() -> int:
             for _, _, kept in done:
                 each |= kept
             report(f"{names[group]}：{sum(ran for _, ran, _ in done)} 项", problems)
-    # M1 的验收与终端是同一条命令，这里只判公开案例。真实委托和商品原件不入库，由本机带私有证据另跑。
-    result = m1.accept(None, True)
+    # M1 前置验收与终端是同一条命令、同一份清单。
+    result = m1.accept()
     m1.save(result)
-    report(f"M1 验收，只看公开案例：{result['mark']}", m1.reasons(result))
-    steps[-1]["m1"] = result["mark"]
+    report(f"M1 前置验收，{len(result['rows'])} 项", m1.reasons(result))
     report("公开仓库检查", check_public_files())
     write_record(steps, manifest, each, files)
     print("全部通过" if not failed else "未通过：" + "、".join(failed))

@@ -22,7 +22,7 @@ from studio.intake import freeze
 
 HERE, HAND = CASES / "intake", CASES / "exchange"
 check = runpy.run_path(str(HERE / "check.py"))["check"]
-KNOWN = json.loads((HERE / "acceptance.json").read_text(encoding="utf-8"))["known"]
+KNOWN = json.loads((HERE / "known.json").read_text(encoding="utf-8"))
 
 
 def held(name, run, grant, former=None):
@@ -32,7 +32,7 @@ def held(name, run, grant, former=None):
 
 
 def odd(name, got, grant, former=None):
-    """对着手写的预期核一遍，去掉已经登记的缺陷，返回剩下的不符，说不准的也算。登记见 acceptance.json 的 known，验收照样会报。"""
+    """对着手写的预期核一遍，去掉已经登记的缺陷，返回剩下的不符，说不准的也算。登记见 known.json。"""
     booked = [(item["finding"]["field"], item["finding"]["object"], item["finding"].get("got")) for item in KNOWN if item.get("finding") and name in (item["finding"]["case"], *item.get("also", ()))]
     return [item["say"] for item in check(load(HERE, f"{name}.expected"), got, held(name, got["run"], grant, former)) if (item["field"], item["object"], item["got"]) not in booked]
 

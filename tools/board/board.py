@@ -407,44 +407,33 @@ def collect(root: Path, folder: Path) -> str | None:
 
 
 def accepted(root: Path, folder: Path) -> dict | None:
-    """M1 验收命令写下的结果，原样给网页看，这里不另判。连私有证据一起判的才算数，公开组只另列一行。
+    """M1 验收命令写下的结果，原样给网页看，这里不另判。代码或案例变过的标成失效。
 
-    代码、案例或私有原件变过的，写明是哪几件，标成失效。旧判据写下的只留在历次里，不再当成结论。
-    当前结果按验收的时间定：迟到的旧结果只进历次，盖不掉后来的。写坏的一份跳过，另写明是哪一份。
+    以前的验收范围写下的只留在历次里，不当成结论。当前结果按验收的时间定，迟到的旧结果盖不掉后来的。
     """
-    unread: list[str] = []
+    place, made = folder / "m1", root / "build" / "m1.json"
 
     def loaded(path: Path) -> dict | None:
         try:
             found = json.loads(path.read_text(encoding="utf-8"))
-            return found if {"mark", "at", "commit", "A", "schema", "public", "files"} <= found.keys() else unread.append(path.name)
+            return found if {"at", "commit", "schema"} <= found.keys() else None
         except (OSError, ValueError, AttributeError):
-            unread.append(path.name)
-
-    def kept(made: Path, public: bool) -> list[tuple[Path, dict]]:
-        place = folder / ("m1-public" if public else "m1")
-        if made.exists() and (found := loaded(made)) and found["public"] == public:
-            target = place / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(found['at']))}-{found['commit'][:7]}.json"
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(made.read_bytes())
-        return sorted(((path, found) for path in place.glob("*.json") if (found := loaded(path)) and found["public"] == public), key=lambda pair: pair[1]["at"])
-    whole, part = kept(root / "build" / "m1.json", False), kept(root / "build" / "m1-public.json", True)
-    if not whole:
+            return None
+    if found := loaded(made):
+        target = place / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(found['at']))}-{found['commit'][:7]}.json"
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(made.read_bytes())
+    kept = sorted(((path, found) for path in place.glob("*.json") if (found := loaded(path))), key=lambda pair: pair[1]["at"], reverse=True)
+    if not kept:
         return None
-    past = [found for _, found in whole]
-    last, moved = past[-1], m1.stale(past[-1])
-    found = {"mark": last["mark"], "fresh": not moved, "moved": moved, "withdrawn": last["schema"] != m1.SCHEMA, "path": str(whole[-1][0]), "unread": sorted(set(unread)), "times": len(whole), "at": last["at"], "commit": last["commit"], "A": last["A"],
-             "past": [{"at": item["at"], "commit": item["commit"], "mark": item["mark"], "A": item["A"], "withdrawn": item["schema"] != m1.SCHEMA} for item in reversed(past)], "public_only": None}
-    if part:
-        only = part[-1][1]
-        found["public_only"] = {**{name: only[name] for name in ("mark", "at", "commit", "A")}, "fresh": not m1.stale(only)}
-    # 首页和脱敏摘要都用这一句，跟着证据变，不靠人改。
-    found["standing"] = "M1 前置：还没有用现在的判据跑过" if found["withdrawn"] else m1.standing(last, moved)
-    found["interrupted"] = "m1.json" in unread or not (root / "build" / "m1.json").exists()
-    if found["interrupted"]:
-        found["standing"] = f"M1 前置：当前结果不可核，最后可读 {last['mark']}，待恢复"
-    return found if found["withdrawn"] else {**found, "changed": last["changed"], "sheets": m1.sheets(last)}
+    past = [{"at": item["at"], "commit": item["commit"], "old": item["schema"] != m1.SCHEMA, "state": item.get("state")} for _, item in kept]
+    path, last = kept[0]
+    if last["schema"] != m1.SCHEMA:
+        return {"result": None, "path": "", "stale": [], "past": past, "standing": "M1 前置：还没有用现在的范围跑过"}
+    # 最近一次没有写成或读不出来的，旧结果照留，但不当成现在的。
+    stale = m1.confirm(last, m1.read(m1.FROZEN)) or ([] if loaded(made) else ["最近一次的结果读不出来"])
+    return {"result": last, "path": str(path), "stale": stale, "past": past, "standing": m1.standing(last, stale)}
 
 
 def inside_repository(place: Path) -> bool:
@@ -506,7 +495,7 @@ def main(words=None) -> int:
     print(f"已写出 {page}\n检查记录 {taken or '没有新的'}，指标 " + "，".join(f"{STATES[state][0]} {counted[state]}" for state in STATES if state in counted))
     print(f"可上传的摘要：{content['share']['why']}" + (f"，快照 {content['share']['snapshot']}，{content['share']['bytes'] // 1024} KB" if "snapshot" in content["share"] else ""))
     if content["m1"]:
-        print(f"M1 验收 {content['m1']['mark']}{'' if content['m1']['fresh'] else '，已失效：' + '、'.join(content['m1']['moved'][:5])}")
+        print(content["m1"]["standing"])
     for item in content["broken"]:
         print(f"读不出：{item['what']}，{item['why']}")
     return code
