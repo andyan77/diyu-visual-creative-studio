@@ -346,6 +346,7 @@ def build(evidence: Evidence, plan: dict, head: dict) -> dict:
         "made": head["at"], "stages": [list(item) for item in ledger.STAGES], "committed": head["committed"], "views": views, "trail": past, "plan": plan, "broken": evidence.broken, "states": STATES,
         "works": evidence.sources.get("work", []), "steps": evidence.sources.get("step", []), "asks": evidence.sources.get("ask", []), "tracks": evidence.sources.get("track", []),
         "about": evidence.sources.get("about", {}), "records": [told(record, plan, head["files"]) for record in evidence.records], "stray": stray(plan, evidence.checks),
+        "standings": cases.standings(evidence.runs, evidence.records),
         "cases": [{"key": run["key"], "no": run["no"], "stages": ledger.stages(run["case"]), "nature": run["nature"], "commit": run.get("commit"), "note": run.get("note", ""), "facts": run["facts"], "funnel": share.funnel(run["case"]), **run["case"]} for run in evidence.runs],
         "checks": [{
             "id": check["id"], "at": check["at"], "commit": check["commit"], "changed": check["changed"], "steps": check["steps"], "tests": len(check["tests"]),

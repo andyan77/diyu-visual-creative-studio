@@ -10,7 +10,9 @@ from itertools import combinations
 
 import ledger
 
-USES = {"open": "打开", "limited": "受限", "fixed": "固定", "none": "这次用不上", "unclear": "说不清"}
+USES = {"open": "打开", "limited": "受限", "fixed": "固定", "none": "这次用不上", "unclear": "说不清", "idle": "有资格没用到"}
+# 交换声明的规则各是什么情形，照求值结果的开头认。
+RULED = {"成立": "成立", "可以走": "条件随任务送到", "待证": "待证", "不成立": "不成立", "没有触发": "没有触发", "成果出来": "成果出来再核", "本次停用": "本次停用"}
 RESPONSES = {"full": "做到", "partial": "部分做到", "none": "没有做到", "unknown": "说不清"}
 
 
@@ -81,7 +83,13 @@ def own(case: dict) -> dict[str, dict]:
         found["专业去向"] = {"text": f"{len(use)} 条专业资料：" + "，".join(f"{USES.get(name, name)} {count}" for name, count in told.most_common()) + f"。{len(case['adapted']['variables'])} 个变量进了矩阵"}
     if told := case["adapted"].get("declared"):
         laws, assist = told["laws"], told["assist"]
-        found["程序求值"] = {"text": f"{'合成声明，不是正式资料。' if told['confirmed']['stand_in'] else ''}{len(laws)} 条专业约束：生效 {sum(item['result'] == '生效' for item in laws)}，确证不成立的取法 {sum(len(item.get('barred', [])) for item in laws)} 处，待证 {sum(len(item.get('pending', [])) for item in laws)} 处。还说不清的 {len(told['unresolved'])} 处，请模型看了 {len(assist['asked'])} 处，采纳 {len(assist['used'])} 处"}
+        helped = f"还说不清的 {len(told['unresolved'])} 处，请模型看了 {len(assist['asked'])} 处，采纳 {len(assist['used'])} 处"
+        if told["confirmed"].get("draft"):
+            # 结果写成“成立……”“可以走……”这样的句子，头一种情形就是这条规则的情形。
+            kinds = Counter(next((name for name in RULED if item["result"].startswith(name)), "其他") for item in laws)
+            found["程序求值"] = {"text": f"候选声明，没有正式采用。{len(laws)} 条规则：" + "，".join(f"{RULED.get(name, name)} {count}" for name, count in kinds.most_common()) + f"。{helped}"}
+        else:
+            found["程序求值"] = {"text": f"{'合成声明，不是正式资料。' if told['confirmed']['stand_in'] else ''}{len(laws)} 条专业约束：生效 {sum(item['result'] == '生效' for item in laws)}，确证不成立的取法 {sum(len(item.get('barred', [])) for item in laws)} 处，待证 {sum(len(item.get('pending', [])) for item in laws)} 处。{helped}"}
     if amounts:
         found["缩减"] = {"text": f"可行的组合 {amounts['combinations']} 种（{'逐一核过' if amounts.get('counted') else '只是上界，没有逐一核'}），进备选 {plan['pool']} 项，超出备选上限没有比较的 {plan['truncated']} 项"}
     if plan["rows"]:
@@ -91,6 +99,28 @@ def own(case: dict) -> dict[str, dict]:
         told = Counter(RESPONSES.get(item["observations"][-1].get("response"), "说不清") if item["observations"] else "还没有核" for item in case["candidates"].values())
         found["响应"] = {"text": "各份方案对本行任务：" + "，".join(f"{name} {count}" for name, count in told.most_common())}
     return found
+
+
+def standings(runs: list[dict], records: list[dict]) -> list[dict]:
+    """专业资料各验证到哪里，一种一行，互不代签。只从登记的运行和记录里数，没有就写没有。
+
+    runs 每项有 no、nature 和 case。
+    """
+    kinds = {"合成声明的工程验证": [], "原版 PCM 验证": [], "候选版 PCM 接入验证": []}
+    for run in runs:
+        told, case = run["case"]["adapted"].get("declared"), run["case"]
+        if case["adapted"].get("why"):
+            continue
+        kinds["原版 PCM 验证" if not told else "合成声明的工程验证" if told["confirmed"]["stand_in"] else "候选版 PCM 接入验证" if told["confirmed"].get("draft") else "原版 PCM 验证"].append(run)
+    rows = []
+    for name, mine in kinds.items():
+        got = [f"{run['no']}（{run['nature']}）派 {len(run['case']['plan']['rows'])} 行，可证实收 {sum(request['visibility'] == 'confirmed' for request in run['case']['requests'])} 份" for run in mine]
+        rows.append({"name": name, "state": "part" if mine else "none", "text": "；".join(got) if got else "没有登记对得上的运行"})
+    judged = [record for record in records if record.get("kind") == "专业评判"]
+    rows.append({"name": "真实专业效果", "state": "part" if judged else "none", "text": f"{len(judged)} 份独立专业评判" if judged else "没有独立专业评判的记录，工程走通不说明创意有增益"})
+    taken = [record for record in records if record.get("kind") == "用户决定" and record.get("adopts")]
+    rows.append({"name": "正式采用", "state": "pass" if taken else "none", "text": f"用户已采用：{taken[-1]['adopts']}" if taken else "没有用户采用新版的决定"})
+    return rows
 
 
 def _asked(requests: list[dict]) -> list[dict]:

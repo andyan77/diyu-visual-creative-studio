@@ -458,6 +458,16 @@ class RunTest(VisualCase):
         self.assertNotIn("专业去向", case["own"], "没有登记适配，写未知，不编")
         self.assertIn("2 条专业资料：打开 1，这次用不上 1。1 个变量", cases.own({**case, "adapted": seen})["专业去向"]["text"])
 
+    def test_each_kind_of_material_signs_only_for_itself(self):
+        """合成、原版、候选分开数，候选走通不算专业效果，也不算采用。对不上适配的运行一样也不算。"""
+        run = lambda no, told, **adapted: {"no": no, "nature": "可控", "case": {"adapted": {"declared": told, **adapted}, "plan": {"rows": [1, 2]}, "requests": [{"visibility": "confirmed"}, {"visibility": None}]}}
+        draft = {"confirmed": {"stand_in": False, "draft": True}}
+        told = {item["name"]: item for item in cases.standings([run("s", {"confirmed": {"stand_in": True}}), run("d", draft), run("x", draft, why="对不上")], [{"kind": "用户决定"}])}
+        self.assertEqual({name: item["state"] for name, item in told.items()}, {
+            "合成声明的工程验证": "part", "原版 PCM 验证": "none", "候选版 PCM 接入验证": "part", "真实专业效果": "none", "正式采用": "none"})
+        self.assertEqual(told["候选版 PCM 接入验证"]["text"], "d（可控）派 2 行，可证实收 1 份")
+        self.assertEqual(cases.standings([], [{"kind": "用户决定", "adopts": "1.3.2"}])[-1]["state"], "pass")
+
     def test_a_lost_or_altered_original_is_told(self):
         """图的原件被换过：不拿它展示，版本那一项记为不符。"""
         run, = self.read().runs
