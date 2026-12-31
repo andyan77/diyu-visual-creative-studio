@@ -6,7 +6,7 @@
     "count": 4,
     "rule": "exact"
   },
-  "separate": true,
+  "separate": null,
   "requirements": [
     {
       "name": "4 种明显不同",
@@ -131,8 +131,12 @@
       "竹篮口径 26 厘米，提手是整根竹条弯的"
     ]
   },
-  "loose": [],
-  "points": [],
+  "loose": [
+    "做好两种就先交两种"
+  ],
+  "points": [
+    "loose"
+  ],
   "changes": [],
   "things": [
     "旧照片"

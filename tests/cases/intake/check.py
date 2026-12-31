@@ -490,7 +490,6 @@ def due(want: dict, given: dict) -> list[tuple[str, str]]:
     commission = given["commission"]
     found = [("requirement.quote", item["name"]) for item in want["requirements"]]
     found += [("goal.quote", "要几套")] if want["goal"] else []
-    found += [("separate.quote", "能不能分开交")] if want["separate"] is not None and commission.get("separate") is None else []
     found += [("origins", name) for name in NUMBERS] + [("facts", f"事实 {item['id']}") for item in commission.get("facts", ())]
     found += [(f"commission.{name}", f"委托的 {name}") for name in commission if name not in ("text", "version", "facts")] + [("commission.text", "委托原文"), ("commission.version", "委托版本"), ("commission_ref", "委托摘要")]
     found += [("material", name) for name in ("name", "version", "ref")] + [("limits", name) for name in given["grant"]["limits"]]
@@ -543,7 +542,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     def note(*args, **kwargs):
         wrong.append(finding(*args, **kwargs))
 
-    for key in ("goal", "separate"):
+    for key in ("goal",):
         if got.get(key) is not None and not isinstance(got[key], dict):
             note(key, key, "对象或空", got[key], f"{key} 类型错误")
     for key in ("changes", "points", "requirements", "origins"):
@@ -552,7 +551,7 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
     if wrong:
         return wrong
     commission, rows, source, former = got["commission"], got["requirements"], given["commission"], given.get("former")
-    told = got["separate"]["apart"] if got["separate"] else commission.get("separate")
+    told = commission.get("separate")
     spare = want.get("background", [])  # 背景句，引不引都行
     facts: dict[str, list[str]] = {}
     for item in commission["facts"]:
@@ -588,20 +587,13 @@ def check(want: dict, got: dict, given: dict) -> list[dict]:
         right = quote == source["goal"].get("quote") if source.get("goal") else bool(quote) and quote in want["text"] and "。" not in quote.rstrip("。") and any(quote in place or place in quote for place in places) and any(amounts(quote) == amounts(place) and amounts(quote) for place in places if quote in place or place in quote)
         if not right:
             note("goal.quote", "要几套", source["goal"].get("quote") if source.get("goal") else places, quote, f"要几套引的不是说这个数的那一句，引的是“{quote}”")
-    quote = got["separate"] and got["separate"]["quote"]
-    if want["separate"] is not None and source.get("separate") is None:
-        places = uncovered(want)
-        if not quote or quote not in want["text"] or not any(quote.strip("。") == place.strip("。") for place in places):
-            note("separate.quote", "能不能分开交", places, quote, f"能不能分开交引的不是说这件事的那一句，引的是“{quote}”")
-    elif got["separate"] is not None:
-        note("separate.quote", "能不能分开交", None, quote, "委托没有在原话里说，或已经写成字段，却另记了一句")
     by = {item["field"]: item for item in got["origins"]}
     if [item["field"] for item in got["origins"]] != list(NUMBERS):
         note("origins", "八项数目", list(NUMBERS), [item["field"] for item in got["origins"]], "八项数目没有各写明一次是谁给的")
-    read = {"goal": bool(want["goal"]), "distinct": _least(want) is not None and not source.get("goal"), "separate": want["separate"] is not None}
+    read = {"goal": bool(want["goal"]), "distinct": _least(want) is not None and not source.get("goal")}
     for name in NUMBERS:
         one = "user" if source.get(name) is not None else "words" if read.get(name) else "none"
-        quotes = {"goal": [goal.get("quote")], "separate": [quote], "distinct": [None, goal.get("quote")]}.get(name, [None]) if one == "words" else [source["goal"].get("quote") if one == "user" and name == "goal" else None]
+        quotes = {"goal": [goal.get("quote")], "distinct": [None, goal.get("quote")]}.get(name, [None]) if one == "words" else [source["goal"].get("quote") if one == "user" and name == "goal" else None]
         two = by.get(name, {})
         if two.get("by") != one or two.get("quote") not in quotes:
             note("origins", name, {"by": one, "quote": quotes[-1]}, {"by": two.get("by"), "quote": two.get("quote")}, f"{name} 是谁给的：应为 {one}{f'，引“{quotes[-1]}”' if quotes[-1] else ''}，实际 {two.get('by')}，引“{two.get('quote')}”")

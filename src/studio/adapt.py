@@ -1,7 +1,7 @@
 """专业适配：读一份委托和一份专业资料，交出本次使用表、生效委托和矩阵，后两样直接交给 run。原委托和资料都不动。
 
 走五步，每步是一次或几次互不相见的模型请求，都经 Harness 独用运行发出，所以授权、去重、对账和恢复与别的请求一样：
-条目清单（同一版资料做一次，只是引文）→ 两次各列一遍要求（只给委托）→ 写使用表 → 没参与起草的一次拿原文对照，查可能性有没有被压缩
+条目清单（同一版资料做一次，只是引文）→ 列一遍要求（只给委托）→ 写使用表 → 没参与起草的一次拿原文对照，查可能性有没有被压缩
 → 带着疑点补一次，再问哪几条还有分歧。
 
 资料另有专业声明的，走 _computed：由程序逐案求值，只把声明里没有、又挡住了什么的几条拿去问一次，其余一次也不问。
@@ -25,7 +25,7 @@ from studio import accept, declared, experts, pcm, table
 from studio.express import given, segments
 from studio.intake import chances
 from studio.review import UNCONFIRMED, untold
-from studio.table import Asked, Checked, Fate, Inventory, Item, Permit, Said, Table, Unsure
+from studio.table import Asked, Checked, Fate, Inventory, Item, Table, Unsure
 
 USE = "text_task"
 AGAIN = "上一次的回答没有通过核对，照下面的问题逐条改正："
@@ -118,7 +118,7 @@ REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条�
 一条只写一件能单独判断做没做到的事。一句话里有两件事就列成两条，例如“要甲和乙”是甲一条、乙一条。
 要什么、给谁、要几样、用什么、不能怎样、交成什么样，都算要求。明说留给创作者定的、只是偏好的、只作参考的，也各列一条，强度照原话写，不加重也不放宽。
 背景介绍和商品事实不算。已经写在“必须保持”里的不用再列。
-另外把委托里说怎样交的话逐句写进 separate，不写进要求。先交、分批交、最后不够也能结清是三件事，说了哪件写哪件，不互相推断。只认委托明说的。
+什么时候交、分几次交不算要求，不用列。
 最后看委托自己有没有没说清的地方，写进 unsure：两处说法没法同时照做，或一共要几套没有定成一个数。随附的事实和“必须保持”里的话也要对着看。只写明摆着的，不替用户判断该听哪一处。"""
 
 USAGE = """你是这份委托的专业主责。逐条判断专业资料里的条目这一次怎么用，把真正有选择余地的展开成变量，排出搜索方向。
@@ -249,13 +249,13 @@ class Adapter:
             return self._stopped("条目清单没有列好", wrong)
         if wrong := table.adjusted(inventory, self.material.adjustments):
             return self._stopped("临时调整写得不对", wrong)
-        requirements, agreed, count = heard.requirements, heard.separate, heard.count
+        requirements, count = heard.requirements, heard.count
         wanted = self._materials(inventory, requirements, count)
 
         def read(answer: dict):
             made, wrong = _table(answer)
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
-            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, agreed, count) if made else None
+            checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, count) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.mixed, *checked.vague,
                 *(f"试排的结果：{line}" for line in checked.short)] if checked else []
@@ -307,11 +307,11 @@ class Adapter:
         got, stopped = self._accepted()
         if stopped:
             return stopped
-        requirements, said, count = got.requirements, got.separate, got.count
+        requirements, count = got.requirements, got.count
 
         def worked(source, **helps):
             found = kit.work(source, self.commission, requirements, inventory, self.material, **({} if listed_ else {"expert": self.expert}), **helps)
-            checked = None if found.wrong else table.check(found.table, inventory, self.material, self.commission, requirements, self.expert, said, count)
+            checked = None if found.wrong else table.check(found.table, inventory, self.material, self.commission, requirements, self.expert, count)
             return found, checked, found.wrong or list(checked.wrong)
         found, checked, wrong = worked(made)
         helped = {"asked": [], "used": [], "refused": [], "proposed": [], "note": None}
@@ -352,13 +352,13 @@ class Adapter:
         """委托接收，两条路都只走这一处。返回（收下的，停下的结果）。收下的存进运行，随时能重新读出来。"""
         if wrong := accept.misfit(self.commission):
             return None, self._stopped("委托写成字段的内容对不上", wrong)
-        first = second = None
+        asks, unsure = None, ()
         if self.commission.asks is None or not self.declared:
-            with ThreadPoolExecutor(max_workers=max(min(self.grant.concurrency, 2), 1)) as pool:
-                (first, bad), (second, worse) = _all([pool.submit(self._listed, 1), pool.submit(self._listed, 2)])
-            if wrong := [*bad, *worse]:
+            heard, wrong = self._listed()
+            if wrong:
                 return None, self._stopped("要求没有列好", wrong)
-        got = accept.accepted(self.run_id, self.commission, self.material, self.grant, first, second, self.before)
+            asks, unsure = heard
+        got = accept.accepted(self.run_id, self.commission, self.material, self.grant, asks, unsure, self.before)
         self.harness.record(self.run_id, "intake", "intake", got, revise=True)
         return got, None
 
@@ -488,24 +488,14 @@ class Adapter:
             self.harness.record(self.run_id, "inventory", self.material.ref, made)
         return made, wrong
 
-    def _listed(self, number: int):
-        """只凭委托列一遍要求。两次内容相同，互不相见。"""
+    def _listed(self):
+        """只凭委托列一遍要求。换版之前发出的照当时的正文收，那时的分交一栏不再读。"""
         def read(answer: dict):
             wrong: list[str] = []
-            found = _items(Asked, answer["requirements"], "requirements", wrong)
-            said, unsure = (() if (answer.get(name) or "").strip().strip("。") in ("无", "null", "") else _loaded(answer[name], name, wrong) for name in ("separate", "unsure"))
-            if isinstance(said, dict):
-                # 换版之前发出的请求按当时的格式答：只有一句，只说能不能分开交，也没有 unsure。
-                old = _one(Said, said, "separate", wrong)
-                said = (Permit(old.quote, "apart" if old.apart else "together"),) if old else ()
-            else:
-                said = _items(Permit, answer["separate"], "separate", wrong) if said else ()
-            unsure = _items(Unsure, answer["unsure"], "unsure", wrong) if unsure else ()
-            return accept.Heard(found, said, unsure), [
-                *wrong, *table.misquoted(self.commission, (*found, *said)), *table.miscounted(found)], accept.unfounded(self.commission, unsure)
-        return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
+            found, unsure = _items(Asked, answer["requirements"], "requirements", wrong), _items(Unsure, answer.get("unsure"), "unsure", wrong)
+            return (found, unsure), [*wrong, *table.misquoted(self.commission, found), *table.miscounted(found), *accept.misplaced(self.commission, unsure)], []
+        return self._ask("requirements-1", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
             "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂，不添原话没有的人、用途和倾向"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，或只说可以、允许，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
-            "separate": '[{"quote":"原话，连同条件逐字照抄","kind":"early"}]，没有说就写 []。kind：early 做好的可以先交，batch 凑够约定的一批才能交，short 最后不够也可以结清，together 须齐了一起交',
             "unsure": '[{"kind":"clash","quotes":["一处原话，逐字照抄","另一处原话"],"why":"一句话说清为什么没法同时照做"}]，没有就写 []。kind：clash 两处说法没法同时照做，quotes 两处都写；count 一共要几套没有定成一个数，如“两三套”“3 到 5 套”，quotes 写那一句。写了一个数目的（如“给我 3 套”“约 20 套”“至少 5 套”）不算。能同时照做的、留给创作者定的、委托没有提到的，都不写'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:

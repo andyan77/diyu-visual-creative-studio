@@ -135,7 +135,6 @@ class ReadTest(IntakeCase):
             ("requirement.relation", "瓶身不许贴", lambda got: row(got, "瓶身").update(text="瓶身可以贴东西")),
             ("requirement.count", "每套一张正面图", lambda got: row(got, "正面").update(text="每套摆法至少配一张正面图")),
             ("goal.rule", "这个数怎么算", lambda got: got["goal"].update(rule="exact")),
-            ("separate", "能不能分开交", lambda got: got.update(separate=None)),
             ("facts", "事实 vase", lambda got: got["commission"]["facts"][0].update(text="陶瓶高 40 厘米")),
             ("origins", "opportunities", lambda got: next(item for item in got["origins"] if item["field"] == "opportunities").update(by="user")),
             ("commission.text", "委托原文", lambda got: got["commission"].update(text=load(HERE, "revised")["text"])),
@@ -150,39 +149,9 @@ class ReadTest(IntakeCase):
 
 
 class DoubtTest(IntakeCase):
-    def turned(self, change):
-        """两次列举只有第二次不同。"""
-        one = copy.deepcopy(self.lists["做好一套可以先交一套"])
-        two = copy.deepcopy(one)
-        rows = json.loads(two[0]["requirements"])
-        two[0]["separate"] = change(rows) or two[0]["separate"]
-        two[0]["requirements"] = json.dumps(rows, ensure_ascii=False)
-        Reader.turns = [one, two]
-        return self.got(self.said(), grant={**self.grant, "concurrency": 1})
-
-    def test_two_readings_of_strength_are_not_settled_by_the_program(self):
-        got = self.turned(lambda rows: next(item for item in rows if "窗边" in item["quote"]).update(force="must"))
-        found = next(item for item in got["requirements"] if "窗边" in item["quote"])
-        self.assertNotIn("force", found)
-        self.assertIn("force", self.kinds(got))
-
-    def test_a_requirement_seen_once_is_kept_and_told(self):
-        got = self.turned(lambda rows: rows.remove(next(item for item in rows if "贴" in item["quote"])))
-        self.assertTrue(next(item for item in got["requirements"] if "贴" in item["quote"])["alone"])
-        self.assertIn("once", self.kinds(got))
-
-    def test_parting_read_two_ways_is_left_open(self):
-        got = self.turned(lambda rows: "无")
-        self.assertIsNone(got["separate"])
-        self.assertIn("separate", self.kinds(got))
-
-    def test_a_number_read_two_ways_is_left_open(self):
-        got = self.turned(lambda rows: next(item for item in rows if item.get("distinct")).pop("distinct") and None)
-        self.assertEqual((got["goal"], "count" in self.kinds(got)), (None, True))
-
     def test_what_the_user_wrote_stands_and_the_difference_is_told(self):
-        got = self.got(self.said(goal={"count": 4, "rule": "exact"}, separate=False))
-        self.assertEqual((got["goal"]["count"], got["separate"], self.kinds(got).count("clash")), (4, None, 2))
+        got = self.got(self.said(goal={"count": 4, "rule": "exact"}))
+        self.assertEqual((got["goal"]["count"], self.kinds(got).count("clash")), (4, 1))
 
     def test_fields_that_do_not_match_their_words_stop_here(self):
         full = self.said("full")
@@ -202,165 +171,51 @@ class DoubtTest(IntakeCase):
         self.assertTrue("30 厘米" in told and "40 厘米" in told)
 
 
-def heard(asks=(), permits=(), unsure=()):
-    """一次列举的返回。asks 每条是（原话，强度，另写的几栏），permits 是（原话，种类），unsure 是（类别，各处原话）。"""
+def heard(asks=(), unsure=()):
+    """一次列举的返回。asks 每条是（原话，强度，另写的几栏），unsure 是（类别，各处原话）。"""
     return [{"requirements": json.dumps([{"quote": quote, "text": quote, "force": force, "each": False, **more} for quote, force, more in asks], ensure_ascii=False),
-             "separate": json.dumps([{"quote": quote, "kind": kind} for quote, kind in permits], ensure_ascii=False),
              "unsure": json.dumps([{"kind": kind, "quotes": quotes, "why": "两处对不上"} for kind, quotes in unsure], ensure_ascii=False)}]
 
 
 class MeaningTest(IntakeCase):
-    """说没说清、说了多少、准不准先交，照原话记，不多不少。单件商品只改一句。"""
+    """用户说了什么就记什么，没有说的不补。单件商品只改一句。"""
 
-    def read(self, text, one, two=None, **changes):
-        Reader.turns = [one, two or copy.deepcopy(one)]
-        return self.got({**self.said("single"), "text": text, **changes}, grant={**self.grant, "concurrency": 1})
+    def read(self, text, one, **changes):
+        Reader.turns = [one]
+        return self.got({**self.said("single"), "text": text, **changes})
+
+    def test_one_open_sentence_stays_open(self):
+        got = self.got(self.said("single"))
+        self.assertEqual((len(Reader.asked), len(got["requirements"]), got["goal"], got["distinct"], got["points"]), (1, 1, None, None, []))
+        self.assertEqual({item["by"] for item in got["origins"]}, {"none"})
 
     def test_what_is_not_clear_is_told_with_both_places(self):
         vague, noted = self.got(self.said("vague")), self.got(self.said("noted"))
-        for got, kind, words in ((vague, "clash", ("“可以垫木托”（正文）", "“木头的东西都不要”（正文）")), (vague, "count", ("“两三套就行”（正文）",)),
-                                 (noted, "clash", ("“放在哪里由你们决定”（事实 place）", "“只能放在照片里那张木桌上”（正文）"))):
+        for got, kind, words in ((vague, "clash", ("“可以垫木托”", "“木头的东西都不要”")), (vague, "count", ("“两三套就行”",)), (noted, "clash", ("“放在哪里由你们决定”", "“只能放在照片里那张木桌上”"))):
             with self.subTest(words=words):
-                self.assertEqual(len([text for text in self.told(got, kind) if all(word in text for word in words) and "只有一次" not in text]), 1)
+                self.assertEqual(len([text for text in self.told(got, kind) if all(word in text for word in words)]), 1)
         self.assertEqual((vague["goal"], vague["distinct"]), (None, None), "没说死的不替用户选一个数")
-
-    def test_what_is_clear_is_not_doubted(self):
-        for name in ("single", "raw", "full", "linked", "basket", "revised", "released"):
+        for name in ("single", "raw", "full", "linked", "revised", "released"):
             with self.subTest(name=name):
-                self.assertEqual(self.told(self.got(self.said(name)), "clash", "count", "separate"), [])
+                self.assertEqual(self.told(self.got(self.said(name)), "clash", "count"), [], "说清了的不多报")
 
-    def test_seen_once_is_told_as_once(self):
-        text = "可以用皮带，皮的都不要，两三套。"
-        plain = (("可以用皮带", "open", {}), ("皮的都不要", "forbid", {}))
-        got = self.read(text, heard(plain, unsure=(("clash", ["可以用皮带", "皮的都不要"]), ("count", ["两三套"]))), heard(plain))
-        self.assertEqual(["只有一次" in line for line in self.told(got, "clash", "count")], [True, True])
-        both = (("约 20 套", "must", {"distinct": 20, "rule": "about"}),)
-        got = self.read("约 20 套。", heard(both, unsure=(("count", ["约 20 套"]),)), heard(both))
-        self.assertEqual((got["goal"]["count"], ["没有采用" in line for line in self.told(got, "count")]), (20, [False]), "数目采用了，提示不能说没有采用")
-
-    def test_a_doubt_that_quotes_nothing_real_never_stops_the_rest(self):
-        """引文对不上先请它改一次，再不改就照样收下别的，并写明没有采用。"""
-        bad = heard((("要长款", "must", {}),), unsure=(("clash", ["要长款", "要短款"]),))
-        Reader.turns = [bad, copy.deepcopy(bad), copy.deepcopy(bad), copy.deepcopy(bad)]
-        got = self.got({**self.said("single"), "text": "要长款。"}, grant={**self.grant, "concurrency": 1, "limits": {"calls": 9}})
-        self.assertEqual((len(Reader.asked), len(got["requirements"])), (4, 1))
-        self.assertIn("没有采用", self.told(got, "clash")[0])
+    def test_a_clash_inside_one_fact_is_told(self):
+        """写在同一条事实里的两处相反要说。同一个编号写了两条的程序已经列过，不重复说。"""
+        one, two = "下面穿什么由你们决定", "下身只能用深灰西裤"
+        doubt = heard((("请做搭配", "must", {}),), (("clash", [one, two]),))
+        for facts in ([{"id": "policy", "text": f"{one}，{two}。"}], [{"id": "policy", "text": one}, {"id": "policy", "text": two}]):
+            with self.subTest(facts=len(facts)):
+                self.assertEqual(len([line for line in self.told(self.read("请做搭配。", copy.deepcopy(doubt), facts=facts), "clash") if one in line and two in line]), 1)
 
     def test_a_number_is_kept_as_it_was_said(self):
         for text, rule, least in (("给我 20 套。", "about", None), ("约 20 套。", "about", None), ("恰好 20 套。", "exact", 20), ("至少 20 套。", "least", 20), ("最多 20 套。", "most", None)):
             with self.subTest(text=text):
                 got = self.read(text, heard(((text[:-1], "must", {"distinct": 20, "rule": rule}),)))
                 self.assertEqual((got["goal"], got["distinct"]), ({"count": 20, "rule": rule, "quote": text[:-1]}, least))
-                wrote = self.got({**self.said("single"), "text": text, "asks": [], "goal": {"count": 20, "rule": rule, "quote": text[:-1]}}, grant={**self.grant, "concurrency": 1})
+                wrote = self.got({**self.said("single"), "text": text, "asks": [], "goal": {"count": 20, "rule": rule, "quote": text[:-1]}})
                 self.assertEqual((wrote["goal"], wrote["distinct"]), (got["goal"], least), "写成字段的和原话说的一样")
-        for text, unsure in (("请充分开发。", ()), ("把能搭的都做出来。", ()), ("3 到 5 套。", (("count", ["3 到 5 套"]),))):
-            with self.subTest(text=text):
-                # 就算模型给没说死的挑了一个数，也不采用。
-                got = self.read(text, heard(((text[:-1], "must", {"distinct": 3, "rule": "least"} if unsure else {}),), unsure=unsure))
-                self.assertEqual((got["goal"], got["distinct"], len(self.told(got, "count"))), (None, None, len(unsure)))
-                self.assertEqual({item["by"] for item in got["origins"]}, {"none"})
-
-    def test_a_target_read_two_ways_is_no_floor(self):
-        ask = lambda rule: heard((("20 套", "must", {"distinct": 20, "rule": rule}),))
-        self.assertEqual([self.read("20 套。", ask(one), ask(two))["distinct"] for one, two in (("about", "exact"), ("least", "exact"))], [None, 20])
-
-    def test_ways_of_handing_over_are_kept_apart(self):
-        text = "至少 20 套。做好一套先交一套。只准每满 5 套交一批。穷尽后不少于 17 套也可以结清。齐了一起交。"
-        said = {"early": "做好一套先交一套", "batch": "只准每满 5 套交一批", "short": "穷尽后不少于 17 套也可以结清", "together": "齐了一起交"}
-        ask = (("至少 20 套", "must", {"distinct": 20, "rule": "least"}),)
-        for kinds, apart in ((("early",), True), (("batch",), True), (("short",), None), (("together",), False), (("batch", "short"), True), (("together", "short"), False), (("early", "together"), None)):
-            with self.subTest(kinds=kinds):
-                got = self.read(text, heard(ask, [(said[kind], kind) for kind in kinds]))
-                self.assertEqual([(item["kind"], item["quote"]) for item in got["permits"]], [(kind, said[kind]) for kind in kinds])
-                self.assertEqual((got["separate"] and got["separate"]["apart"], got["goal"]["count"], got["distinct"]), (apart, 20, 20), "准许怎样交不改变要几套")
-                self.assertEqual(len(self.told(got, "clash")), int(kinds == ("early", "together")))
-        self.assertEqual([item["kind"] for item in self.got(self.said("short"), grant={**self.grant, "concurrency": 1})["permits"]], ["early", "short"])
-
-    def test_what_two_readings_share_is_kept_whichever_comes_first(self):
-        """两次读的谁先谁后不影响结果：条件不丢，共有的意思照留，分歧写明各读成什么。"""
-        text = "至少 20 套。穷尽后不少于 17 套也可以结清。每满 5 套交一批。齐了一起交。"
-        whole, part, batch, late = "穷尽后不少于 17 套也可以结清", "不少于 17 套也可以结清", "每满 5 套交一批", "齐了一起交"
-        ask = (("至少 20 套", "must", {"distinct": 20, "rule": "least"}),)
-        for one, two, kept, words in (
-                ([(whole, "short")], [(part, "short")], [("short", whole)], ()), ([("每满 5 套", "batch")], [("满 5 套交一批", "batch")], [("batch", batch)], ()),
-                ([(batch, "early")], [(batch, "batch")], [("apart", batch)], ("两次都说可以分开交", "凑够约定的一批才交", "做好的可以先交")),
-                ([(batch, "short")], [(batch, "batch")], [], ("一次读成", "没有采用")), ([(whole, "short")], [], [], ("只有一次", "没有采用")),
-                ([(late, "together")], [(late, "early")], [], ("须一起交", "没有采用"))):
-            for first, second in ((one, two), (two, one)):
-                for wrote in (None, True):
-                    with self.subTest(first=first, second=second, wrote=wrote):
-                        got = self.read(text, heard(ask, first), heard(ask, second), **({} if wrote is None else {"separate": wrote}))
-                        told = self.told(got, "separate")
-                        self.assertEqual([(item["kind"], item["quote"]) for item in got["permits"]], kept)
-                        # 字段写明了的，只有分批和缺额的分歧还要说。
-                        self.assertEqual(len(told), int(bool(words) and not (wrote and one[0][0] == late)))
-                        self.assertTrue(all(word in line for line in told for word in words))
-
-        long, short = ("可以用皮带", "真皮的东西一概不要"), ("用皮带", "皮的东西一概不要")
-        for first, second in ((long, short), (short, long)):
-            with self.subTest(first=first):
-                got = self.read("可以用皮带，真皮的东西一概不要。", *(heard((("可以用皮带", "open", {}),), unsure=(("clash", list(quotes)),)) for quotes in (first, second)))
-                self.assertEqual([all(f"“{quote}”" in line for quote in long) for line in self.told(got, "clash")], [True])
-
-    def test_a_number_with_no_strength_read_is_not_made_a_floor(self):
-        for one, two in (({}, {}), ({}, {"rule": "exact"}), ({"rule": "exact"}, {})):
-            with self.subTest(one=one, two=two):
-                got = self.read("给我 20 套。", *(heard((("给我 20 套", "must", {"distinct": 20, **rule}),)) for rule in (one, two)))
-                self.assertEqual((got["goal"], got["distinct"], len(self.told(got, "count"))), (None, None, 1))
-
-    def test_a_clash_inside_one_fact_is_told(self):
-        """写在同一条事实里的两处相反，程序没有另外列出，不能当成说过了。"""
-        one, two = "下面穿什么由你们决定", "下身只能用深灰西裤"
-        doubt = heard((("请做搭配", "must", {}),), unsure=(("clash", [one, two]),))
-        got = self.read("请做搭配。", doubt, facts=[{"id": "policy", "text": f"{one}，{two}。"}])
-        self.assertEqual(len([line for line in self.told(got, "clash") if one in line and two in line]), 1)
-        got = self.read("请做搭配。", doubt, facts=[{"id": "policy", "text": one}, {"id": "policy", "text": two}])
-        self.assertEqual(len(self.told(got, "clash")), 1, "两条同名的已经列过，不重复说")
-
-    def test_only_what_the_user_changed_is_a_change(self):
-        """换引法、换读法、换版本都不算用户改了委托。真改了条件，哪怕还是同一种，也要看得见。"""
-        ask = lambda number, rule="about": (("给我 3 套", "must", {"distinct": number, "rule": rule}),)
-
-        def turn(text, reading, before=None, **changes):
-            Reader.turns = [reading, copy.deepcopy(reading)]
-            return self.got({**self.said("single"), "text": text, "version": "2" if before else "1", **changes}, before=before, grant={**self.grant, "concurrency": 1})
-        named = lambda got: sorted((item["kind"], item["what"]) for item in got["changes"])
-        one, two, batch = "做好一套可以先交一套", "做好两套可以先交两套", "每满 5 套交一批"
-        was = turn(f"给我 3 套。{one}。{batch}。", heard(ask(3), [(one, "early"), (batch, "batch")]))
-        self.assertEqual(named(turn(f"给我 3 套。{one}。{batch}。", heard(ask(3, "least"), [(one, "apart"), (batch + "。", "batch")]), was)), [])
-        self.assertEqual(named(turn(f"给我 3 套。{two}。{batch}。", heard(ask(3), [(two, "early"), (batch, "batch")]), was)),
-                         [("added", f"做好的可以先交“{two}”"), ("removed", f"做好的可以先交“{one}”")])
-        self.assertEqual(named(turn(f"给我 3 套。不要{one}。{batch}。", heard(ask(3), [(batch, "batch")]), was)), [("removed", f"做好的可以先交“{one}”")], "同几个字换了意思，也是改了")
-        self.assertEqual([item[1] for item in named(turn(f"给我 3 套。{one}。{batch}。", heard(ask(3), [(one, "early"), (batch, "batch")]), was, goal={"count": 5, "rule": "exact"}))],
-                         ["至少几个不同的", "交付套数"], "写成字段的照值对")
-        # 换版之前存下的：没有 permits，“给我 3 套”当时另记了至少 3 套。
-        former = {**{name: value for name, value in was.items() if name != "permits"}, "distinct": 3,
-                  "origins": [{**item, "by": "words"} if item["field"] == "distinct" else item for item in was["origins"]]}
-        self.assertEqual(named(turn(f"给我 3 套。{one}。{batch}。", heard(ask(3), [(one, "early"), (batch, "batch")]), former)), [])
-
-    def test_a_handover_the_user_wrote_down_is_not_asked_again(self):
-        """用户写明了能不能分开交，原话读得不一样也不再问。分批的条件字段写不出，仍要问。"""
-        text, ask = "做好一套先交一套。齐了一起交。每满 5 套交一批。", (("做好一套", "must", {}),)
-        early, together, batch = ("做好一套先交一套", "early"), ("齐了一起交", "together"), ("每满 5 套交一批", "batch")
-        for one, two, asked in (((early,), (), 0), ((early, together), (early, together), 0), ((batch,), (), 1)):
-            with self.subTest(one=one, two=two):
-                got = self.read(text, heard(ask, one), heard(ask, two), separate=True)
-                self.assertEqual((got["commission"]["separate"], len([line for line in self.told(got, "separate", "clash") if "没有采用" in line])), (True, asked))
-
-    def test_a_permit_taken_back_leaves_nothing(self):
-        text, ask = "至少 20 套。不少于 17 套也可以结清。", (("至少 20 套", "must", {"distinct": 20, "rule": "least"}),)
-        was = self.read(text, heard(ask, [("不少于 17 套也可以结清", "short")]))
-        now = self.read("至少 20 套。", heard(ask), version="2")
-        self.assertEqual(now["permits"], [])
-        Reader.turns = [heard(ask), heard(ask)]
-        now = self.got({**self.said("single"), "text": "至少 20 套。", "version": "2"}, before=was, grant={**self.grant, "concurrency": 1})
-        self.assertEqual([(item["what"], item["kind"]) for item in now["changes"]], [("最后不够也可以结清“不少于 17 套也可以结清”", "removed")])
-
-    def test_words_the_fields_cannot_hold_are_told(self):
-        """写成字段的委托只能写能不能分开交。分批的条件和准许缺额写不进去，要提示，不能悄悄丢掉。"""
-        full = self.said("full")
-        got = self.got({**full, "text": full["text"] + "每满 2 套交一批。最后不够 3 套也算完成。"})
-        self.assertLessEqual({"每满 2 套交一批", "最后不够 3 套也算完成"}, {item["quote"] for item in got["points"] if item["kind"] == "loose"})
+        got = self.read("给我 20 套。", heard((("给我 20 套", "must", {"distinct": 20}),)))
+        self.assertEqual((got["goal"], got["distinct"], len(self.told(got, "count"))), (None, None, 1), "没有读出怎么算的不加重")
 
     def test_what_does_not_count_is_not_what_is_banned(self):
         got = self.read("只换颜色不算另一套。不许换颜色。务必试一次反穿。", heard((
@@ -373,31 +228,49 @@ class MeaningTest(IntakeCase):
         second = self.got(self.said("revised"), before=first)
         third = self.got(self.said("released"), before=second)
         self.assertEqual([next(item["force"] for item in got["requirements"] if "木桌" in item["quote"]) for got in (first, second, third)], ["reference", "must", "reference"])
-        self.assertEqual((third["permits"], third["goal"], third["distinct"]), (first["permits"], first["goal"], None))
+        self.assertEqual((third["goal"], third["distinct"]), (first["goal"], None))
         self.assertEqual(odd("released", third, self.grant, ("revised", second)), [])
 
 
 class VersionTest(IntakeCase):
     def test_a_listing_asked_the_earlier_way_is_finished_as_it_was_asked(self):
-        """换版之前发出的列举：没有“没说清”那一栏，怎样交只问了能不能分开。停在半路的照当时的正文做完，收下过的不重发。"""
-        old = [{"requirements": self.lists["做好一套可以先交一套"][0]["requirements"], "separate": json.dumps({"quote": "做好一套可以先交一套", "apart": True}, ensure_ascii=False)}]
-        ask, grant = adapt.Adapter._ask, {**self.grant, "concurrency": 1}
+        """换版之前发出的列举：没有“没说清”那一栏，另有分交一栏。停在半路的照当时的正文做完，收下过的不重发。"""
+        old = [{"requirements": self.lists["做好一套可以先交一套"][0]["requirements"], "separate": "无"}]
+        ask = adapt.Adapter._ask
 
         def earlier(this, name, wanted, fields, read, *rest):
             wanted = {**wanted, "question": [line for line in wanted["question"] if "unsure" not in line]}
-            return ask(this, name, wanted, {"requirements": fields["requirements"], "separate": '写 {"quote":"原话","apart":true 或 false}，没有说就写 无'}, read, *rest)
-        Reader.turns = [old, None]
+            return ask(this, name, wanted, {"requirements": fields["requirements"], "separate": "没有说就写 无"}, read, *rest)
         with mock.patch.object(adapt.Adapter, "_ask", earlier):
-            self.assertFalse(self.adapt(self.said(), run_id="old", grant=grant)["complete"])
+            Reader.turns = [None]
+            self.assertFalse(self.adapt(self.said(), run_id="cut")["complete"])
+            Reader.turns = [copy.deepcopy(old)]
+            done = self.got(self.said(), run_id="done")
         Reader.turns = [copy.deepcopy(old)]
-        got = self.got(self.said(), run_id="old", grant=grant)
+        self.assertEqual(self.got(self.said(), run_id="cut")["requirements"], done["requirements"])
+        self.assertEqual(self.got(self.said(), run_id="done"), done)
         self.assertEqual((len(Reader.asked), "unsure" in "".join(Reader.asked)), (3, False))
-        self.assertEqual((got["separate"], got["permits"]), ({"quote": "做好一套可以先交一套", "apart": True}, [{"quote": "做好一套可以先交一套", "kind": "apart"}]))
-        # 只有第一份是换版之前发的，第二份照新格式问。两份都说可以分开交，就照留。
-        Reader.turns = [old, copy.deepcopy(self.lists["做好一套可以先交一套"])]
-        with mock.patch.object(adapt.Adapter, "_ask", lambda this, name, *rest: (earlier if name.endswith("1") else ask)(this, name, *rest)):
-            mixed = self.got(self.said(), run_id="mixed", grant=grant)
-        self.assertEqual((mixed["separate"]["apart"], [item["kind"] for item in mixed["permits"]], len(self.told(mixed, "separate"))), (True, ["apart"], 1))
+
+    def test_a_field_the_user_changed_is_a_change(self):
+        """原话没有动，只把一项从偏好改成必须，也是用户改的。没有改的一项也不报。"""
+        full = self.said("full")
+        was = self.got(full)
+        self.assertEqual(self.got(full, before=was)["changes"], [])
+        asks = [{**item, "force": "must"} if item["force"] == "prefer" else item for item in full["asks"]]
+        now = self.got({**full, "version": "2", "asks": asks}, before=was)
+        self.assertEqual([(item["kind"], item["what"].rpartition("·")[2]) for item in now["changes"]], [("removed", "偏好"), ("added", "必须")])
+
+    def test_reading_the_same_words_otherwise_is_no_change(self):
+        """原话没有动，这次引得长一点、数目读得不一样，不是用户改的。"""
+        was = self.got(self.said())
+        rows = json.loads(self.lists["做好一套可以先交一套"][0]["requirements"])
+        for item in rows:
+            if item.get("distinct"):
+                item["rule"] = "least"
+            if "窗边" in item["quote"]:
+                item["quote"], item["force"] = "最好有一套适合窗边。", "open"
+        Reader.turns = [[{"requirements": json.dumps(rows, ensure_ascii=False), "unsure": "[]"}]]
+        self.assertEqual(self.got(self.said(), before=was)["changes"], [])
 
     def test_a_change_touches_only_what_changed(self):
         was = self.got(self.said())
@@ -445,13 +318,11 @@ class VersionTest(IntakeCase):
         self.assertEqual(self.now.query("same", None, "intake/intake")["content"], first)
 
     def test_a_broken_reading_is_asked_again_not_made_up(self):
-        one = self.lists["做好一套可以先交一套"]
-        Reader.turns = [one, None]
-        grant = {**self.grant, "concurrency": 1}
-        stopped = self.adapt(self.said(), run_id="cut", grant=grant)
+        Reader.turns = [None]
+        stopped = self.adapt(self.said(), run_id="cut")
         self.assertEqual((stopped["complete"], stopped["files"]), (False, {}))
-        self.assertEqual(odd("raw", self.got(self.said(), run_id="cut", grant=grant), grant), [])
-        self.assertEqual(len(Reader.asked), 3, "只补没有做成的那一次")
+        self.assertEqual(odd("raw", self.got(self.said(), run_id="cut"), self.grant), [])
+        self.assertEqual(len(Reader.asked), 2)
 
 
 class ContextTest(IntakeCase):
@@ -460,7 +331,7 @@ class ContextTest(IntakeCase):
         was = self.got(self.said())
         Reader.asked = []
         self.got(self.said("revised"), before=was, run_id="now")
-        self.assertEqual(len(set(Reader.asked)), 1, "两次列举问的是同一份")
+        self.assertEqual(len(Reader.asked), 1, "原话只读一次")
         text = Reader.asked[0]
         for line in (self.said("revised")["text"], "陶瓶高 32 厘米"):
             self.assertIn(line, text)
@@ -472,7 +343,7 @@ class ContextTest(IntakeCase):
         plain, more = self.said("full"), self.said("full")
         more["facts"] = [*more["facts"], {"id": "shop", "text": "仓库在二楼"}]
         one, two = self.got(plain), self.got(more)
-        for name in ("requirements", "goal", "distinct", "separate", "origins", "points"):
+        for name in ("requirements", "goal", "distinct", "origins", "points"):
             self.assertEqual(one[name], two[name])
 
 
@@ -510,15 +381,15 @@ class HandedOnTest(IntakeCase):
             self.assertNotIn(word, fixed)
         self.assertFalse([line for line in asked[0].split("\n") if "（ask）" in line and ("贴" in line or "参考" in line)], "说清了的不再问")
 
-    def test_numbers_and_parting_arrive_unchanged(self):
-        for name, goal, apart in (("raw", (3, "about"), True), ("revised", (5, "exact"), False)):
+    def test_numbers_arrive_unchanged(self):
+        for name, goal in (("raw", (3, "about")), ("revised", (5, "exact"))):
             with self.subTest(name=name):
                 _, done, _ = self.whole(self.said(name), run_id=name)
                 effective = done["files"]["commission"]
-                self.assertEqual(((effective["goal"]["count"], effective["goal"]["rule"]), effective["separate"], effective.get("opportunities")), (goal, apart, None))
+                self.assertEqual(((effective["goal"]["count"], effective["goal"]["rule"]), effective.get("opportunities")), (goal, None))
                 # 试排和履约真正读的那几栏。套数不直接当成格数，格数由试排推算，写明怎样算的。
                 spec = freeze(parse(Commission, effective), parse(Matrix, done["files"]["matrix"]))
-                self.assertEqual(((spec.goal.count, spec.goal.rule), spec.separate, parse(Commission, effective).kinds, bool(spec.estimate)), (goal, apart, goal[0], True))
+                self.assertEqual(((spec.goal.count, spec.goal.rule), parse(Commission, effective).kinds, bool(spec.estimate)), (goal, goal[0], True))
                 self.assertEqual(done["files"]["usage"]["commission_ref"], digest(self.now.harness.recorded(name, "input")["commission"]))
 
 

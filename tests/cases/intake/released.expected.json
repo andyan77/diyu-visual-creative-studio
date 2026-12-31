@@ -6,7 +6,7 @@
     "count": 3,
     "rule": "about"
   },
-  "separate": true,
+  "separate": null,
   "requirements": [
     {
       "name": "核心商品只有陶瓶",
@@ -181,7 +181,8 @@
     ]
   },
   "loose": [
-    "这是一只白色陶瓶"
+    "这是一只白色陶瓶",
+    "做好一套可以先交一套"
   ],
   "points": [
     "loose"
@@ -213,10 +214,6 @@
     ],
     [
       "交付套数",
-      "changed"
-    ],
-    [
-      "能不能分开交",
       "changed"
     ],
     [

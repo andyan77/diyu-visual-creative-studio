@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import difflib
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -239,26 +238,6 @@ class Asked:
 
 
 @dataclass(frozen=True)
-class Said:
-    """委托里说各项能不能分开交的那句原话，和它说的是可以（apart 为真）还是须一起。"""
-
-    quote: str
-    apart: bool
-
-
-@dataclass(frozen=True)
-class Permit:
-    """委托里关于怎样交的一句话。条件留在原话里，不另拆。
-
-    early 做好的可以先交，batch 凑够约定的一批才交，short 最后不够也可以结清，together 须齐了一起交。前三种是三件事，不互相推出。
-    apart 只来自旧格式的回答：说了可以分开交，当时没有问是哪一种。
-    """
-
-    quote: str
-    kind: Literal["early", "batch", "short", "together", "apart"]
-
-
-@dataclass(frozen=True)
 class Unsure:
     """委托自己没有说清的一处。clash 是两处说法不能同时照做，count 是一共要几套没有说死。quotes 是涉及的各处原话。"""
 
@@ -326,28 +305,23 @@ class Count:
         return f"至少 {self.distinct} 个明显不同的方案" if self.distinct else None
 
 
-def counted(commission: Commission, requirements: tuple[Requirement, ...], listed: tuple[Asked, ...]) -> tuple[Count, str | None]:
-    """委托约定要交几套，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。
+def counted(commission: Commission, requirements: tuple[Requirement, ...]) -> tuple[Count, str | None]:
+    """委托要几套，和没有采用时要请用户说清的话。用户自己写成字段的为准。
 
-    只说了一个数目的（about）是近似目标，最多几套是上限，都不是至少要做到的数，不进 distinct。
-    数目一致、怎么算读得不一样的，不据此推算安排几次。两种读法都要求做到这个数的才按至少核，没有读出怎么算的不替用户加重。
+    只说了一个数目的（about）是近似目标，最多几套是上限，都不是至少要做到的数，不进 distinct。没有读出怎么算的、不止一处写了数目的不采用。
     """
-    if commission.goal or commission.distinct is not None:
-        goal = commission.goal
-        return Count(commission.distinct if goal and goal.rule == "about" else commission.kinds, goal), None
-    said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {(item.distinct, item.rule, item.quote) for item in requirements if item.distinct}
-    if len({number for number, *_ in agreed}) == 1:
-        (number, rule, quote), rules = min(agreed, key=str), {rule for _, rule, _ in agreed}
-        if len(rules) > 1 or not rule:
-            read = {item.rule for item in listed if item.distinct}
-            floor = read <= {"exact", "least"}
-            return Count(number if floor else None), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，{'两次都没有读出来' if read == {None} else '两次读法不一致'}，{'先按至少核' if floor else '没有当成至少要做到的数'}，没有据此推算安排几次。请在委托写明 goal"
-        return Count(None if rule in ("about", "most") else number, Goal(number, rule, quote)), None
-    why = "不止一处写了数目" if agreed else "两次读法不一致"
-    return Count(), f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None
+    if goal := commission.goal:
+        return Count(commission.distinct if goal.rule == "about" else commission.kinds, goal), None
+    if commission.distinct is not None:
+        return Count(commission.distinct), None
+    said = [item for item in requirements if item.distinct]
+    if len({item.distinct for item in said}) == 1 and (one := said[0]).rule:
+        return Count(one.distinct if one.rule in ("exact", "least") else None, Goal(one.distinct, one.rule, one.quote)), None
+    why = "不止一处写了数目" if len({item.distinct for item in said}) > 1 else "没有读出是恰好、至少、最多还是大概"
+    return Count(), f"委托里{'、'.join(f'“{item.quote}”' for item in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 goal" if said else None
 
 
-def misquoted(commission: Commission, items: tuple[Asked | Said, ...]) -> list[str]:
+def misquoted(commission: Commission, items: tuple[Asked, ...]) -> list[str]:
     return [f"“{item.quote}”不是委托里的原话，须逐字照抄" for item in items if _spot(commission, item.quote) is None]
 
 
@@ -359,39 +333,10 @@ def _spot(commission: Commission, quote: str) -> tuple[int, int, int] | None:
     return None
 
 
-def merged(commission: Commission, first: tuple[Asked, ...], second: tuple[Asked, ...]) -> tuple[Requirement, ...]:
-    """两次互不相见的列举取合并，按原话的先后编号。引的是同一处原话的配成一条，只是部分重叠的还要意思相近，两种说法都留着。
-
-    同一处原话各列了几条的，用字最像的先配，不看引文长短和字的先后：“是否搭配包由你定”配“由你定是否搭配包”，不配“由你定是否搭配配饰”。只有一次列出的标 alone。配不上的各算一条，宁可重复也不丢。
-    """
-    def near(a: Asked, b: Asked) -> float:
-        (i, start, end), (j, begin, stop) = _spot(commission, a.quote), _spot(commission, b.quote)
-        shared = min(end, stop) - max(start, begin)
-        alike = difflib.SequenceMatcher(None, a.text, b.text, autojunk=False).ratio()
-        if i != j or shared * 2 < min(end - start, stop - begin):
-            return 0
-        same = shared * 5 >= max(end - start, stop - begin) * 4
-        if not same and alike < 0.5:
-            return 0
-        both = Counter(a.text) & Counter(b.text)
-        return 2 * both.total() / (len(a.text) + len(b.text)) + (0.01 if same else 0) or 0.001
-
-    first, second = tuple(dict.fromkeys(first)), tuple(dict.fromkeys(second))
-    pairs = sorted(((near(a, b), i, j) for i, a in enumerate(first) for j, b in enumerate(second)), key=lambda item: (-item[0], item[1:]))
-    mate: dict[int, int] = {}
-    for score, i, j in pairs:
-        if score and i not in mate and j not in mate.values():
-            mate[i] = j
-    found = [(item, second[mate[i]] if i in mate else None) for i, item in enumerate(first)]
-    found += [(item, None) for j, item in enumerate(second) if j not in mate.values()]
-    found.sort(key=lambda pair: (_spot(commission, pair[0].quote), pair[0].text))
-    return tuple(
-        Requirement(
-            f"R{number}", item.quote, item.text if not other or other.text == item.text else f"{item.text.rstrip('。')}（另一次列成：{other.text}）", other is None,
-            distinct=item.distinct if other and other.distinct == item.distinct else None,
-            rule=item.rule if other and (other.distinct, other.rule) == (item.distinct, item.rule) else None,
-            force=item.force if other and other.force == item.force else None, each=item.each if other and other.each == item.each else None)
-        for number, (item, other) in enumerate(found, 1))
+def numbered(commission: Commission, asks: tuple[Asked, ...]) -> tuple[Requirement, ...]:
+    """列出的要求按原话的先后编号，一模一样的只留一条。"""
+    found = sorted(dict.fromkeys(asks), key=lambda item: (_spot(commission, item.quote), item.text))
+    return tuple(Requirement(f"R{n}", item.quote, item.text, distinct=item.distinct, rule=item.rule, force=item.force, each=item.each) for n, item in enumerate(found, 1))
 
 
 # ---- 拼成矩阵和生效委托 ----
@@ -432,11 +377,11 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
 
 
 def settle(
-    commission: Commission, requirements: tuple[Requirement, ...], table: Table, separate: Said | None = None, count: Count = Count(),
+    commission: Commission, requirements: tuple[Requirement, ...], table: Table, count: Count = Count(),
 ) -> Commission:
     """生效委托：原委托加上落实后的固定条件、必保任务、约定作用和开放项，写明来自哪份委托、每条要求去了哪里。用户已写明的一字不改。
 
-    separate 是委托里说各项能不能分开交的原话和它的意思，用户已在委托里写明的以那个为准。count 是约定要交几套，见 counted。
+    count 是约定要交几套，见 counted。
     """
     fates, found, fixed, required, opened = {item.id: item for item in table.requirements}, [], [], [(None, task) for task in commission.required], list(commission.open)
     wanted = {(item.relation, item.effect): item for item in commission.wanted}
@@ -457,8 +402,8 @@ def settle(
                              why=None if item.distinct and count.said else fate.why))
     return replace(
         commission, fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
-        distinct=count.distinct, goal=count.goal, separate=commission.separate if commission.separate is not None or not separate else separate.apart,
-        prepared=Prepared(digest(commission), tuple(found), separate=separate.quote if separate and commission.separate is None else None))
+        distinct=count.distinct, goal=count.goal,
+        prepared=Prepared(digest(commission), tuple(found)))
 
 
 def _gathered(named) -> tuple[RequiredTask, ...]:
@@ -483,7 +428,7 @@ def _gathered(named) -> tuple[RequiredTask, ...]:
 
 def check(
     table: Table, inventory: Inventory, material: Material, commission: Commission, requirements: tuple[Requirement, ...], expert: str,
-    separate: Said | None = None, count: Count = Count(),
+    count: Count = Count(),
 ) -> Checked:
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
@@ -493,7 +438,7 @@ def check(
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
     try:
-        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, separate, count)
+        matrix, effective = compose(table, inventory, material, expert), settle(commission, requirements, table, count)
         estimate, needs, (result, opened) = _tried(effective, matrix)
         held, pinned, late = _pinned(effective, matrix, result.plan, opened.plan)
         if held:
@@ -846,7 +791,7 @@ def downward(checked: Checked, table: Table) -> list[dict]:
     """每条要求落到了哪里：固定条件、开放项，或哪几项任务、出哪几张图、进哪个交付方向。"""
     lines, told = [], aimed(checked.plan, checked.commission.wanted)
     for item in checked.commission.prepared.requirements:
-        line = {"id": item.id, "quote": item.quote, "text": item.text, **({"listed_once": True} if item.alone else {})}
+        line = {"id": item.id, "quote": item.quote, "text": item.text}
         if item.fixed:
             line["fixed"] = item.fixed
         if item.distinct:

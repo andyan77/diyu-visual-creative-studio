@@ -27,7 +27,7 @@ class DirectTest(PackingCase):
         """同一句话要两种场合：两项都成了必保，够两次机会就都排上，只够一次就先报缺。"""
         done = self.made()
         self.assertTrue(done["complete"])
-        self.assertEqual(sorted(self.steps()), ["inventory", "requirements", "requirements", "space", "usage"])
+        self.assertEqual(sorted(self.steps()), ["inventory", "requirements", "space", "usage"])
         commission = done["files"]["commission"]
         self.assertEqual([item["states"] for item in commission["required"]], [[{"dimension": "use", "state": "meeting"}], [{"dimension": "use", "state": "hike"}]])
         self.assertEqual((commission["text"], commission["facts"]), (self.commission["text"], self.commission["facts"]))
@@ -173,14 +173,6 @@ class DirectTest(PackingCase):
 
 
 class ListedTest(PackingCase):
-    def test_one_listing_missing_a_requirement_is_marked_and_still_met(self):
-        short = self.changed("requirements", lambda found: found["requirements"].pop(1))
-        Scribe.script["requirements"] = [short, self.good["requirements"]]
-        done = self.made()
-        self.assertEqual([item["quote"] for item in done["requirements"] if item.get("listed_once")], [HIKE])
-        self.assertIn("只有一次列举列出它", str(done["notices"]))
-        self.assertTrue(next(item for item in done["requirements"] if item["quote"] == HIKE)["tasks"])
-
     def test_ideation_is_told_to_write_the_scheme_as_one_text(self):
         """执行端允许把一栏分成几段返回，候选只收整段。由 prepare 写出的矩阵写明这一句，手写的矩阵正文不变。"""
         from studio.express import WHOLE
@@ -193,25 +185,8 @@ class ListedTest(PackingCase):
             self.assertTrue(texts)
             self.assertEqual({WHOLE in text for text in texts}, {told})
 
-    def test_the_same_words_put_differently_are_one_requirement(self):
-        """引的是同一处原话，说法差得再远也是一条，两种说法都留着。同一处原话里有两件事的，各配各的。"""
-        def other(found):
-            found["requirements"][1]["text"] = "走山路时背着顺手"
-        Scribe.script["requirements"] = [self.changed("requirements", other), self.good["requirements"]]
-        done = self.made()["requirements"]
-        hike, = [item for item in done if item["quote"] == HIKE]
-        self.assertNotIn("listed_once", hike)
-        for text in ("走山路时背着顺手", "要有适合徒步的装法"):
-            self.assertIn(text, hike["text"])
-        from contracts.codec import parse
-        from contracts.search import Commission
-        from studio.table import Asked, merged
-        whole = "既要适合开会，也要适合徒步"
-        found = merged(parse(Commission, self.commission), (Asked(whole, "要有开会的装法"), Asked(whole, "要有徒步的装法")), (Asked(whole, "徒步的装法要有"), Asked(whole, "开会的装法要有")))
-        self.assertEqual([(item.alone, "开会" in item.text, "徒步" in item.text) for item in found], [(False, True, False), (False, False, True)])
-
-    def test_both_missing_it_never_reads_as_all_covered(self):
-        """两次都漏了，程序查不出来：从适配到交付，处处写着没有确认列全。"""
+    def test_missing_it_never_reads_as_all_covered(self):
+        """列漏了，程序查不出来：从适配到交付，处处写着没有确认列全。"""
         Scribe.script["requirements"] = [self.changed("requirements", lambda found: found["requirements"].pop(1))]
 
         def fewer(found):
@@ -239,19 +214,6 @@ class ListedTest(PackingCase):
         self.assertEqual(self.adapt(studio, confirm="演练", stand_in=True)["status"], "CONFLICT")
         self.assertEqual(self.made(studio=studio)["files"]["commission"]["prepared"]["confirmed"]["basis"], "逐句看过")
         self.assertEqual(len(Scribe.asked), asked, "确认不再问模型")
-
-    def test_whether_items_may_come_separately_is_only_quoted(self):
-        said = {"quote": "也要适合徒步", "apart": True}
-        both = self.changed("requirements", lambda found: found.update(separate=said))
-        Scribe.script["requirements"] = [both]
-        done = self.made()["files"]["commission"]
-        self.assertEqual((done["separate"], done["prepared"]["separate"]), (True, said["quote"]))
-        Scribe.script["requirements"] = [both, self.good["requirements"]]
-        done = self.made(run_id="a2")
-        self.assertNotIn("separate", done["files"]["commission"])
-        self.assertIn("只有一次列举读成可以分开交，没有采用", str(done["notices"]))
-        Scribe.script["requirements"] = [self.changed("requirements", lambda found: found.update(separate={"quote": "做好一样先交一样", "apart": True})), *[self.good["requirements"]] * 2]
-        self.assertNotIn("separate", self.made(run_id="a3")["files"]["commission"])
 
 
 class CheckedTest(PackingCase):
@@ -944,7 +906,7 @@ class InterruptedTest(PackingCase):
     def test_repeating_takes_back_what_is_there(self):
         first = self.made()
         self.assertEqual(self.made(), first)
-        self.assertEqual(len(self.executor.ledger()), 5)
+        self.assertEqual(len(self.executor.ledger()), 4)
         self.assertEqual(self.adapt(commission={**self.commission, "text": "换一份"})["status"], "CONFLICT")
 
     def test_a_list_given_by_the_owner_is_used_as_it_is(self):

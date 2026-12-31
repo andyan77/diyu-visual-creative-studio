@@ -96,7 +96,7 @@ def observe(src: str, case: dict) -> dict:
         def seen(*args, **kwargs):
             if watching[0]:
                 bound = shape.bind(*args, **kwargs).arguments
-                got = {key: dump(bound[key]) for key in ("requirements", "count", "separate") if key in bound}
+                got = {key: dump(bound[key]) for key in ("requirements", "count") if key in bound}
                 if got not in reads.setdefault(label, []):
                     reads[label].append(got)
             return call(*args, **kwargs)
@@ -231,7 +231,7 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
     kept = {name: value for name, value in read(HAND / "inventory.json").items() if name != "unassigned"}
     found += both(AT[0], "登记的", "input", {"expert": "搭配专家", "adjust": [], "inventory": kept, "declared": read(HAND / "declarations.json"), "before": seen["former"]}, {name: value for name, value in seen["input"].items() if name not in given})
     # 2 模型收到 3 模型返回
-    due = [f"requirements-{n}/a1" for n in (1, 2)] if case["reply"] else []
+    due = [f"requirements-{n}/a1" for n in (1,)] if case["reply"] else []
     found += [finding(AT[1], place, "多问了一次", None, item["sent"]) for place, item in seen["asked"].items() if place not in due]
     lines = [f"委托：{source['text']}", *(f"事实：{item['text']}" for item in source.get("facts", ())), *(INTAKE / "asked.txt").read_text(encoding="utf-8").splitlines()]
     for n, place in enumerate(due, 1):
@@ -254,10 +254,10 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
     found += both(AT[3], "交出的", "intake", {"material": {"name": "样例手册", "version": "1", "ref": sha(HAND / "material.md")}, "limits": given["grant"]["limits"], "schema": "intake/1", "run": "m1", "commission_ref": summed(seen["input"]["commission"]), "parent": (seen["former"] or {}).get("commission_ref")},
                   {name: got.get(name) for name in ("material", "limits", "schema", "run", "commission_ref", "parent")})
     found += listed(AT[3], "", want["requirements"], got["requirements"])
-    for name, label in (("goal", "要几套"), ("distinct", "至少几个不同的"), ("separate", "能不能分开交"), ("structured", "是不是用户写成字段的")):
+    for name, label in (("goal", "要几套"), ("distinct", "至少几个不同的"), ("structured", "是不是用户写成字段的")):
         if want[name] != got[name]:
             found.append(finding(AT[3], label, name, want[name], got[name]))
-    by, words = {item["field"]: item for item in got["origins"]}, {name: (want[name] or {}).get("quote") for name in ("goal", "separate")}
+    by, words = {item["field"]: item for item in got["origins"]}, {"goal": (want["goal"] or {}).get("quote")}
     for name in dict.fromkeys((*NUMBERS, *by)):
         due, real = want["said"].get(name, "none"), by.get(name, {})
         found += [finding(AT[3], f"{name} 是谁给的", "origins", due, real.get("by"))] if real.get("by") != due else []
@@ -273,16 +273,15 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
             found.append(finding(AT[4], label, "实际读取", "有", None, True))
         for call in calls or ():
             found += listed(AT[4], f"{label}.", want["requirements"], call["requirements"])
-            for name, value in (("count", count), ("separate", want["separate"])):
-                if name in call and call[name] != value and bare(call[name] or {}) != bare(value or {}):
-                    found.append(finding(AT[4], {"count": "要几套", "separate": "能不能分开交"}[name], f"{label}.{name}", value, call[name]))
+            if "count" in call and bare(call["count"] or {}) != bare(count):
+                found.append(finding(AT[4], "要几套", f"{label}.count", count, call["count"]))
     if real := m2.get("effective"):
         # 固定条件和开放项在下面逐条比，来历里的要求在这里比，其余整份两头比。
         apart = ("fixed", "open", "prepared")
         due = {**asked, "goal": want["goal"], **{name: value for name, value in want["m2"].items() if name != "draft"}}
         found += both(AT[4], "生效委托", "effective", *({name: value for name, value in item.items() if name not in apart} for item in (due, real)))
         found += listed(AT[4], "生效委托.", want["requirements"], real["prepared"]["requirements"], FATES)
-        found += both(AT[4], "生效委托的来历", "prepared", {"commission_ref": summed(seen["input"]["commission"]), "separate": words["separate"]}, {name: value for name, value in real["prepared"].items() if name != "requirements"})
+        found += both(AT[4], "生效委托的来历", "prepared", {"commission_ref": summed(seen["input"]["commission"])}, {name: value for name, value in real["prepared"].items() if name != "requirements"})
         numbered = {item["text"]: {"id": f"req-{item['id']}", "text": item["text"]} for item in want["requirements"]}
         found += [finding(AT[4], item["text"], "生效的固定条件", numbered[item["text"]], bare(item)) for item in real["fixed"] if item["text"] in numbered and bare(item) != numbered[item["text"]]]
         for name, label, rows in (("fixed", "生效的固定条件", [item["text"] for item in real["fixed"]]), ("open", "生效的开放项", list(real["open"]))):
@@ -491,7 +490,7 @@ def alone(change=None) -> list[str]:
         if call("query", "--run", "m1", "--record", "intake/intake")[1].get("content") != json.loads(written):
             wrong.append("从运行记录重读出来的不是同一份")
         prepare("m1")
-        if made.read_bytes() != written or len(call("query", "--run", "m1")[1]["positions"]) != 2:
+        if made.read_bytes() != written or len(call("query", "--run", "m1")[1]["positions"]) != 1:
             wrong.append("再执行一次，结果变了或又问了一遍")
         wrong += [f"没有给{name}，却照样跑出了结果" for name in ("commission", "grant") if not prepare(f"no-{name}", name)[0] or (folder / f"out-no-{name}").exists()]
         own = tuple(map(str, (app / "", given, folder / "data", folder / "out-", Path(sys.base_prefix).resolve(), Path(sys.prefix).resolve(), "/dev/", "/proc/", "/etc/", "/usr/")))

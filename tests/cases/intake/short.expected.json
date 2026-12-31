@@ -6,7 +6,7 @@
     "count": 3,
     "rule": "about"
   },
-  "separate": true,
+  "separate": null,
   "requirements": [
     {
       "name": "3 套明显不同",
@@ -46,7 +46,12 @@
       "陶瓶高 30 厘米，口窄，底平"
     ]
   },
-  "loose": [],
-  "points": [],
+  "loose": [
+    "做好一套可以先交一套",
+    "最后不够 3 套也算完成"
+  ],
+  "points": [
+    "loose"
+  ],
   "changes": []
 }

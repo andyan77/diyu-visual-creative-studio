@@ -27,7 +27,6 @@
     ],
     "goal": null,
     "distinct": null,
-    "separate": null,
     "said": {},
     "points": [],
     "changes": [],
@@ -154,7 +153,6 @@
      "quote": "给我 3 套明显不同的摆法"
     },
     "distinct": null,
-    "separate": null,
     "said": {
      "goal": "user",
      "separate": "user"
@@ -218,7 +216,6 @@
     ],
     "goal": null,
     "distinct": null,
-    "separate": null,
     "said": {},
     "points": [
      {
@@ -359,20 +356,21 @@
      "quote": "给我恰好 5 套明显不同的摆法"
     },
     "distinct": 5,
-    "separate": {
-     "quote": "5 套要一起交",
-     "apart": false
-    },
     "said": {
      "goal": "words",
-     "distinct": "words",
-     "separate": "words"
+     "distinct": "words"
     },
     "points": [
      {
       "kind": "loose",
       "has": [
        "这是一只白色陶瓶"
+      ]
+     },
+     {
+      "kind": "loose",
+      "has": [
+       "5 套要一起交"
       ]
      }
     ],
@@ -429,17 +427,10 @@
        "至少几个不同的",
        "5"
       ]
-     },
-     {
-      "kind": "changed",
-      "has": [
-       "能不能分开交"
-      ]
      }
     ],
     "m2": {
-     "distinct": 5,
-     "separate": false
+     "distinct": 5
     }
    },
    "known": [],
@@ -452,8 +443,8 @@
    "case": "开放单品",
    "text": "擅自限定搭档和通勤场景",
    "file": "studio/accept.py",
-   "old": "        requirements = table.merged(commission, one, two)\n",
-   "new": "        requirements = table.merged(commission, one, two)\n        requirements += (Requirement('R99', '搭配', '只做职业通勤搭配', force='must', each=True),)\n",
+   "old": "        requirements = table.numbered(commission, asks)\n",
+   "new": "        requirements = table.numbered(commission, asks)\n        requirements += (Requirement('R99', '搭配', '只做职业通勤搭配', force='must', each=True),)\n",
    "want": [
     {
      "at": "M1 输出",
@@ -516,8 +507,8 @@
    "case": "开放单品",
    "text": "没有给的商品事实（面料）被当成可以自由决定",
    "file": "studio/accept.py",
-   "old": "        requirements = table.merged(commission, one, two)\n",
-   "new": "        requirements = table.merged(commission, one, two)\n        requirements += (Requirement('R99', '这件商品', '面料成分由创作者决定', force='open', each=True),)\n",
+   "old": "        requirements = table.numbered(commission, asks)\n",
+   "new": "        requirements = table.numbered(commission, asks)\n        requirements += (Requirement('R99', '这件商品', '面料成分由创作者决定', force='open', each=True),)\n",
    "want": [
     {
      "at": "M1 输出",
@@ -544,13 +535,6 @@
     {
      "at": "模型收到",
      "object": "第 1 次列举",
-     "field": "多出一行",
-     "due": null,
-     "got": "事实：另一个项目只做婚礼礼服"
-    },
-    {
-     "at": "模型收到",
-     "object": "第 2 次列举",
      "field": "多出一行",
      "due": null,
      "got": "事实：另一个项目只做婚礼礼服"
@@ -675,8 +659,8 @@
    "case": "改版",
    "text": "已撤回的“瓶身不能贴东西”重新生效",
    "file": "studio/accept.py",
-   "old": "        requirements = table.merged(commission, one, two)\n",
-   "new": "        requirements = table.merged(commission, one, two)\n        requirements += tuple(Requirement('R99', item['quote'], item['text'], force=item['force'], each=item['each']) for item in (earlier(before)['requirements'] if before else ()) if item['force'] == 'forbid')\n",
+   "old": "        requirements = table.numbered(commission, asks)\n",
+   "new": "        requirements = table.numbered(commission, asks)\n        requirements += tuple(Requirement('R99', item['quote'], item['text'], force=item['force'], each=item['each']) for item in (earlier(before)['requirements'] if before else ()) if item['force'] == 'forbid')\n",
    "want": [
     {
      "at": "M1 输出",
@@ -721,8 +705,8 @@
   "tests/cases/intake/vague.json": "f7fdc801aed9bcb16ad19313dc5d15ad8c16e9f28d358c8be214d8926c340952",
   "tests/cases/intake/revised.json": "4b3cc2b3ab1d6fffa59c64009c516976add45c08327b874099a3a213f043a1ad",
   "tests/cases/intake/raw.json": "23df3fd528e4fcfec2a9ad75f8788b4eed71adffe58436c24387e21d9b5e91ae",
-  "tests/cases/intake/replies.json": "2c8a316508c6baac38c23f5a98b6bfe998fddff23d5e81cca442209f7dd6cc11",
-  "tests/cases/intake/asked.txt": "2109fdc3de223a4a291fe7d2ed6a9799799f5fc680e918b0ffe8b8157cc41f16",
+  "tests/cases/intake/replies.json": "d461d2020cac5439422c4175f2a367154e0ec13281f72ba5ebcc49fb5d360633",
+  "tests/cases/intake/asked.txt": "7e4aa5671bf2e629eab2f047b7f36313ea89727392d53c66f5be57d37cd70863",
   "tests/cases/exchange/material.md": "d7409742ef93bec8e6c23a9de9bb755e647af1fa6bce5ea0ed4931eb84912ac8",
   "tests/cases/exchange/inventory.json": "a41ebf8159d6f25ddabdbcf2dad02ebbe260d4d4244583a4d2ea9f2e76f04dd6",
   "tests/cases/exchange/declarations.json": "74dca2560eaef7732bb70549cf0438ca38de84f3ffc921a003ba72874b9e2e3b",

@@ -324,7 +324,7 @@ class SameEffectTest(DistinctCase):
 
 
 class WordsTest(PackingCase):
-    """prepare 只取原话里的数目，读法不一致的不采用。"""
+    """prepare 只取原话里的数目，没有读出怎么算的不采用。"""
 
     ASKED = "给出三套明显不同的装法"
 
@@ -377,12 +377,6 @@ class WordsTest(PackingCase):
         self.assertIn("最多凑得出 14 套，差 10 套：可行的不同命题一共 13 个，另有开放发现 1 项", done["reasons"][0])
         self.assertNotIn("opportunities 写大", str(done["notices"]))
 
-    def test_two_readings_of_how_it_counts_do_not_decide(self):
-        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3, rule="exact"), self.listed(3, rule="least")], [self.placed()]
-        done = self.made()
-        self.assertEqual((done["files"]["commission"]["distinct"], "goal" in done["files"]["commission"]), (3, False))
-        self.assertIn("两次读法不一致，先按至少核", str(done["notices"]))
-
     def test_numbers_are_read_as_people_write_them(self):
         for text, number in (("给我 1,000 套", 1000), ("一千套", 1000), ("一千零五十套", 1050), ("两万套", 20000), ("2 千套", 2000), ("二十三套", 23), ("十二套", 12), ("一百二十套", 120)):
             self.assertIn(number, table.numbers(text), text)
@@ -393,11 +387,11 @@ class WordsTest(PackingCase):
         self.assertEqual(self.made()["files"]["commission"]["distinct"], 3)
         self.assertIn("里没有写要 4 个", str(Scribe.asked))
 
-    def test_only_one_reading_is_not_used(self):
-        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3), self.listed(None)], [self.placed(open="装法几套")]
+    def test_a_number_with_no_strength_is_not_used(self):
+        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3)], [self.placed(open="装法几套")]
         done = self.made()
         self.assertNotIn("distinct", done["files"]["commission"])
-        self.assertIn("两次读法不一致，没有采用。请在委托写明 distinct", str(done["notices"]))
+        self.assertIn("没有读出是恰好、至少、最多还是大概，没有采用", str(done["notices"]))
 
     def test_nothing_said_nothing_written(self):
         self.commission["text"] = self.commission["text"].replace(self.ASKED + "。", "")
