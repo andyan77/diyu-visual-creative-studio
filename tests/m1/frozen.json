@@ -722,7 +722,7 @@
   "tests/cases/intake/revised.json": "4b3cc2b3ab1d6fffa59c64009c516976add45c08327b874099a3a213f043a1ad",
   "tests/cases/intake/raw.json": "23df3fd528e4fcfec2a9ad75f8788b4eed71adffe58436c24387e21d9b5e91ae",
   "tests/cases/intake/replies.json": "2c8a316508c6baac38c23f5a98b6bfe998fddff23d5e81cca442209f7dd6cc11",
-  "tests/cases/intake/asked.txt": "62a73b8282152ffb826a83cb6a28c0baf13872f73a62ffe350d88dbd45874439",
+  "tests/cases/intake/asked.txt": "2109fdc3de223a4a291fe7d2ed6a9799799f5fc680e918b0ffe8b8157cc41f16",
   "tests/cases/exchange/material.md": "d7409742ef93bec8e6c23a9de9bb755e647af1fa6bce5ea0ed4931eb84912ac8",
   "tests/cases/exchange/inventory.json": "a41ebf8159d6f25ddabdbcf2dad02ebbe260d4d4244583a4d2ea9f2e76f04dd6",
   "tests/cases/exchange/declarations.json": "74dca2560eaef7732bb70549cf0438ca38de84f3ffc921a003ba72874b9e2e3b",

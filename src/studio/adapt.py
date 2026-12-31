@@ -504,7 +504,7 @@ class Adapter:
             return accept.Heard(found, said, unsure), [
                 *wrong, *table.misquoted(self.commission, (*found, *said)), *table.miscounted(found)], accept.unfounded(self.commission, unsure)
         return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂，不添原话没有的人、用途和倾向"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，或只说可以、允许，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
             "separate": '[{"quote":"原话，连同条件逐字照抄","kind":"early"}]，没有说就写 []。kind：early 做好的可以先交，batch 凑够约定的一批才能交，short 最后不够也可以结清，together 须齐了一起交',
             "unsure": '[{"kind":"clash","quotes":["一处原话，逐字照抄","另一处原话"],"why":"一句话说清为什么没法同时照做"}]，没有就写 []。kind：clash 两处说法没法同时照做，quotes 两处都写；count 一共要几套没有定成一个数，如“两三套”“3 到 5 套”，quotes 写那一句。写了一个数目的（如“给我 3 套”“约 20 套”“至少 5 套”）不算。能同时照做的、留给创作者定的、委托没有提到的，都不写'}, read)
 

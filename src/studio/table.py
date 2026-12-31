@@ -330,7 +330,7 @@ def counted(commission: Commission, requirements: tuple[Requirement, ...], liste
     """委托约定要交几套，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。
 
     只说了一个数目的（about）是近似目标，最多几套是上限，都不是至少要做到的数，不进 distinct。
-    数目一致、怎么算读得不一样的，不据此推算安排几次。两种读法都要求做到这个数的才按至少核。
+    数目一致、怎么算读得不一样的，不据此推算安排几次。两种读法都要求做到这个数的才按至少核，没有读出怎么算的不替用户加重。
     """
     if commission.goal or commission.distinct is not None:
         goal = commission.goal
@@ -340,8 +340,8 @@ def counted(commission: Commission, requirements: tuple[Requirement, ...], liste
         (number, rule, quote), rules = min(agreed, key=str), {rule for _, rule, _ in agreed}
         if len(rules) > 1 or not rule:
             read = {item.rule for item in listed if item.distinct}
-            floor = not read & {"about", "most"}
-            return Count(number if floor else None), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，两次读法不一致，{'先按至少核' if floor else '没有当成至少要做到的数'}，没有据此推算安排几次。请在委托写明 goal" if len(read) > 1 else None
+            floor = read <= {"exact", "least"}
+            return Count(number if floor else None), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，{'两次都没有读出来' if read == {None} else '两次读法不一致'}，{'先按至少核' if floor else '没有当成至少要做到的数'}，没有据此推算安排几次。请在委托写明 goal"
         return Count(None if rule in ("about", "most") else number, Goal(number, rule, quote)), None
     why = "不止一处写了数目" if agreed else "两次读法不一致"
     return Count(), f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None

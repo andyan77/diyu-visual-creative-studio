@@ -344,7 +344,7 @@ class WordsTest(PackingCase):
         return self.changed("usage", change)
 
     def test_the_number_comes_from_the_words(self):
-        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3)], [self.placed()]
+        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(3, rule="least")], [self.placed()]
         done = self.made()
         commission = done["files"]["commission"]
         self.assertEqual((commission["distinct"], commission.get("opportunities")), (3, self.commission.get("opportunities")), "机会数不因此改变")
@@ -389,7 +389,7 @@ class WordsTest(PackingCase):
         self.assertEqual(table.numbers("一百二"), set(), "说不清是一百二十还是一百零二，不猜")
 
     def test_a_number_not_in_the_words_is_sent_back(self):
-        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(4), self.listed(3)], [self.placed()]
+        Scribe.script["requirements"], Scribe.script["usage"] = [self.listed(4, rule="least"), self.listed(3, rule="least")], [self.placed()]
         self.assertEqual(self.made()["files"]["commission"]["distinct"], 3)
         self.assertIn("里没有写要 4 个", str(Scribe.asked))
 

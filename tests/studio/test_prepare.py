@@ -249,7 +249,7 @@ class ListedTest(PackingCase):
         Scribe.script["requirements"] = [both, self.good["requirements"]]
         done = self.made(run_id="a2")
         self.assertNotIn("separate", done["files"]["commission"])
-        self.assertIn("两次读法不一致", str(done["notices"]))
+        self.assertIn("只有一次列举读成可以分开交，没有采用", str(done["notices"]))
         Scribe.script["requirements"] = [self.changed("requirements", lambda found: found.update(separate={"quote": "做好一样先交一样", "apart": True})), *[self.good["requirements"]] * 2]
         self.assertNotIn("separate", self.made(run_id="a3")["files"]["commission"])
 
