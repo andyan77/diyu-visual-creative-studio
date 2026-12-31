@@ -11,7 +11,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
-from contracts.codec import digest, dump
+from contracts.codec import canonical, digest, dump
 from contracts.execution import Grant
 from contracts.search import Commission, Goal, Material, Requirement
 from studio import table
@@ -193,43 +193,53 @@ def changes(old: dict, commission: Commission, structured: bool, requirements, c
             side |= asks
     else:
         for side, rows, other in ((was, old["requirements"], commission.text), (now, dump(requirements), old["commission"]["text"])):
-            side |= {_named(item): item["quote"] for item in rows if item["quote"] not in other}
+            side |= {_named(item): (item["quote"], item["quote"]) for item in rows if item["quote"] not in other}
     same = all(old["commission"].get(name) == mine.get(name) for name in ("text", "goal", "distinct"))
+    none = (None, None)
     return tuple(
-        Changed(name, "added" if name not in was else "removed" if name not in now else "changed", was.get(name), now.get(name))
-        for name in dict.fromkeys((*was, *now)) if was.get(name) != now.get(name) and not (same and name in ("交付套数", "至少几个不同的")))
+        Changed(name, "added" if name not in was else "removed" if name not in now else "changed", was.get(name, none)[1], now.get(name, none)[1])
+        for name in dict.fromkeys((*was, *now)) if was.get(name, none)[0] != now.get(name, none)[0] and not (same and name in ("交付套数", "至少几个不同的")))
 
 
 def _named(item: dict) -> str:
     return f"要求“{item['quote']}”·{FORCES.get(item.get('force'), '没有定强度')}"
 
 
-def _told(item: dict, *skip: str) -> str:
-    """一件东西除编号以外写了什么。没有写和写成空有区别的两栏，写成空的也列出来。"""
-    return "；".join(f"{name}={value}" for name, value in sorted(item.items()) if name not in (*skip, "id") and value is not None and (value not in ([], ()) or name in ("parts", "minor")))
+def _value(value):
+    """拿来比的值。字段和列表里各项的先后都不算内容，存下再读出来会变。只有图片的先后有意义，另写成第几张。"""
+    if isinstance(value, dict):
+        return {name: _value(item) for name, item in value.items()}
+    return sorted(map(_value, value), key=canonical) if isinstance(value, (list, tuple)) else value
 
 
-def _asks(was, now) -> tuple[dict[str, str], dict[str, str]]:
+def _told(item: dict, *skip: str) -> tuple:
+    """一件东西除编号以外写了什么：（拿来比的值，给人看的字）。没有写和写成空有区别的两栏，写成空的也算写了。"""
+    kept = {name: value for name, value in sorted(item.items()) if name not in (*skip, "id") and value is not None and (value not in ([], ()) or name in ("parts", "minor"))}
+    return _value(kept), "；".join(f"{name}={value}" for name, value in kept.items())
+
+
+def _asks(was, now) -> tuple[dict[str, tuple], dict[str, tuple]]:
     """两版写成字段的要求，各按编号和强度列出全部字段。只是换了编号、别的一点没变的，两边都不列。"""
     was, now = ({f"要求 {item['id']}·{FORCES[item['force']]}": _told(item, "quote") for item in rows} for rows in (was, now))
-    for name in [name for name in was if was[name] != now.get(name)]:
-        if other := next((key for key in now if now[key] == was[name] and was.get(key) != now[key]), None):
+    left, came = ([name for name in mine if name not in other or mine[name][0] != other[name][0]] for mine, other in ((was, now), (now, was)))
+    for name in left:
+        if other := next((key for key in came if key in now and now[key][0] == was[name][0]), None):
             del was[name], now[other]
     return was, now
 
 
-def _parts(commission: dict, goal, distinct) -> dict[str, str]:
-    """一版委托除要求以外，拆成能逐处对照的小件。图片的次序也算内容。同一个编号写了几条的合在一起比。"""
-    found: dict[str, str] = {}
+def _parts(commission: dict, goal, distinct) -> dict[str, tuple]:
+    """一版委托除要求以外，拆成能逐处对照的小件，每件是（拿来比的值，给人看的字）。同一个编号写了几条的合在一起比。"""
+    found: dict[str, tuple] = {}
     for what, name in (("事实", "facts"), ("固定条件", "fixed"), ("东西", "things")):
+        rows: dict[str, list] = {}
         for item in commission.get(name) or ():
-            key = f"{what} {item['id']}"
-            found[key] = f"{found[key]}；另写 {_told(item)}" if key in found else _told(item)
-    found |= {f"开放项 {item}": item for item in commission.get("open") or ()}
-    found |= {f"图片 {item['source']}": f"第 {n} 张；{_told(item, 'source')}" for n, item in enumerate(commission.get("images") or (), 1)}
-    found |= {name: str(value) for name in NUMBERS[3:] if (value := commission.get(name)) is not None}
-    found |= {what: str(value) for what, name in (("必保任务", "required"), ("约定作用", "wanted")) if (value := commission.get(name))}
-    for name, value in (("交付套数", goal and f"{goal['rule']} {goal['count']}"), ("至少几个不同的", distinct), ("能不能分开交", commission.get("separate"))):
-        if value is not None:
-            found[name] = str(value)
-    return found
+            rows.setdefault(f"{what} {item['id']}", []).append(_told(item))
+        found |= {key: (_value([value for value, _ in several]), "；另写 ".join(text for _, text in several)) for key, several in rows.items()}
+    found |= {f"开放项 {item}": (item, item) for item in commission.get("open") or ()}
+    for n, item in enumerate(commission.get("images") or (), 1):
+        value, text = _told(item, "source")
+        found[f"图片 {item['source']}"] = (n, value), f"第 {n} 张；{text}"
+    plain = {name: commission.get(name) for name in NUMBERS[3:]} | {"必保任务": commission.get("required") or None, "约定作用": commission.get("wanted") or None}
+    plain |= {"交付套数": goal and f"{goal['rule']} {goal['count']}", "至少几个不同的": distinct, "能不能分开交": commission.get("separate")}
+    return found | {name: (_value(value), str(value)) for name, value in plain.items() if value is not None}

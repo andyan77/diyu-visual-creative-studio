@@ -306,6 +306,30 @@ class VersionTest(IntakeCase):
                     self.assertEqual([(item["id"], item["quote"], item["text"]) for item in got["requirements"]], [(item["id"], item["quote"], item["text"]) for item in now["asks"]])
         self.assertEqual(Reader.asked, [])
 
+    def test_only_the_values_count_not_how_they_are_laid_out(self):
+        """每一种嵌套字段都写上：原样升版、存下再读、先后全部倒过来，都不算改。真改了其中一个值，只报那一处。图片的先后是内容。"""
+        def turned(value):
+            return {key: turned(value[key]) for key in reversed(value)} if isinstance(value, dict) else [turned(item) for item in reversed(value)] if isinstance(value, list) else value
+        full, want = self.said("full"), [{"relation": "relation-6", "effect": "calm", "count": 1}, {"relation": "relation-7", "effect": "busy", "count": 2}]
+        task, place = [{"direction": "d1", "operator": "Vary", "states": [{"dimension": "a", "state": "1"}, {"dimension": "b", "state": "2"}]}, {"direction": "d2"}], [{"dimension": "place", "state": "window"}, {"dimension": "place", "state": "table"}]
+        rich = {**full, "wanted": want, "required": task, "facts": [{"id": "vase", "text": "高 30 厘米"}, {"id": "vase", "text": "口窄"}], "fixed": [{"id": "f", "text": "固定", "locks": ["x", "y"]}],
+                "things": [{**full["things"][0], "slots": ["s1", "s2"], "states": place, "parts": [{"id": "p1", "can": "turn", "holds": "yes"}, {"id": "p2", "can": "lift"}]}],
+                "asks": [{**item, **({"states": place, "wanted": want, "required": task, "between": ["r1", "r2"], "minor": ["r3", "r4"]} if item["id"] == "R9" else {})} for item in full["asks"]]}
+
+        def asks(name, **by):
+            return {"asks": [{**item, **(by if item["id"] == name else {})} for item in rich["asks"]]}
+        more, thing = [want[0], {**want[1], "count": 3}], rich["things"][0]
+        for declared in (load(HAND, "declarations"), None):
+            was = self.got(rich, declared=declared)
+            for name, now, due in (
+                    ("原样", rich, []), ("升版", {**rich, "version": "2"}, []), ("倒过来", {**turned(rich), "version": "2"}, []), ("只动引文", asks("R9", quote="每套配一张正面图。"), []),
+                    ("要求里的作用", asks("R9", wanted=more), ["要求 R9·必须"]), ("要求里的必保", asks("R9", required=task[:1]), ["要求 R9·必须"]), ("要求里的状态", asks("R9", states=place[:1]), ["要求 R9·必须"]),
+                    ("约定作用", {"wanted": more}, ["约定作用"]), ("必保任务", {"required": task[1:]}, ["必保任务"]), ("部位", {"things": [{**thing, "parts": thing["parts"][:1]}]}, ["东西 vase"]),
+                    ("固定条件", {"fixed": [{"id": "f", "text": "固定", "locks": ["x"]}]}, ["固定条件 f"])):
+                with self.subTest(name=name, declared=bool(declared)):
+                    self.assertEqual([item["what"] for item in self.got({**rich, "version": "2", **now}, declared=declared, before=was)["changes"]], due)
+        self.assertEqual(Reader.asked, [])
+
     def test_two_facts_under_one_name_and_what_is_written_empty(self):
         """同一编号写了两条的，撤回一条要记。没有提供部位和确认没有部位不是一回事。直接写明的约定作用也算委托的内容。"""
         full = self.said("full")
