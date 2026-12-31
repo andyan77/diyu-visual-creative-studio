@@ -281,6 +281,42 @@ class VersionTest(IntakeCase):
         now = self.got({**full, "version": "2", "asks": asks}, before=was)
         self.assertEqual([(item["kind"], item["what"].rpartition("·")[2]) for item in now["changes"]], [("removed", "偏好"), ("added", "必须")])
 
+    def test_each_field_written_requirement_is_told_on_its_own(self):
+        """R3、R4 引的是同一句、强度也相同，仍是两条。改了内容或范围要记，只动引文或编号不算。有没有专业声明都一样。"""
+        full = self.said("full")
+
+        def edited(**by):
+            return {**full, "version": "2", "asks": [{**item, **by.get(item["id"], {})} for item in full["asks"] if by.get(item["id"], {}) is not None]}
+        left = edited(R4=None)
+        moved = {**left, "asks": [{**item, "id": f"R{n}"} for n, item in enumerate(left["asks"], 1)]}
+        told = "说的是几份之间怎样才算不同"
+        for declared in (load(HAND, "declarations"), None):
+            was = self.got(full, declared=declared)
+            for name, now, due in (
+                    ("撤回", left, [(f"要求 R4·{told}", "removed", "只换朝向", None)]),
+                    ("改内容", edited(R4={"text": "只换背景，不算另一套"}), [(f"要求 R4·{told}", "changed", "只换朝向", "只换背景")]),
+                    ("改范围", edited(R4={"minor": ["R2"]}), [(f"要求 R4·{told}", "changed", "minor=[]", "minor=['R2']")]),
+                    ("引文加句号", edited(R6={"quote": "瓶身不能贴东西。"}, R3={"quote": "只换颜色"}), []),
+                    ("撤回后顺次重编号", moved, [(f"要求 R4·{told}", "removed", "只换朝向", None)])):
+                with self.subTest(name=name, declared=bool(declared)):
+                    got = self.got(now, declared=declared, before=was)
+                    self.assertEqual([(item["what"], item["kind"]) for item in got["changes"]], [row[:2] for row in due])
+                    for item, (_, _, before, after) in zip(got["changes"], due):
+                        self.assertTrue((before in item["was"]) and (after is None and item["now"] is None or after in item["now"]), item)
+                    self.assertEqual([(item["id"], item["quote"], item["text"]) for item in got["requirements"]], [(item["id"], item["quote"], item["text"]) for item in now["asks"]])
+        self.assertEqual(Reader.asked, [])
+
+    def test_two_facts_under_one_name_and_what_is_written_empty(self):
+        """同一编号写了两条的，撤回一条要记。没有提供部位和确认没有部位不是一回事。直接写明的约定作用也算委托的内容。"""
+        full = self.said("full")
+        two = [{"id": "vase", "text": "陶瓶高 30 厘米"}, {"id": "vase", "text": "口窄，底平"}]
+        for name, was, now in (
+                ("事实 vase", {"facts": two}, {"facts": two[1:]}), ("东西 vase", {}, {"things": [{**full["things"][0], "parts": []}]}),
+                ("约定作用", {}, {"wanted": [{"relation": "relation-6", "effect": "calm"}]})):
+            with self.subTest(name=name):
+                got = self.got({**full, **was, **now, "version": "2"}, before=self.got({**full, **was}))
+                self.assertEqual([item["what"] for item in got["changes"]], [name])
+
     def test_reading_the_same_words_otherwise_is_no_change(self):
         """原话没有动，这次引得长一点、数目读得不一样，不是用户改的。"""
         was = self.got(self.said())

@@ -183,13 +183,17 @@ def earlier(before: dict) -> dict | None:
 
 
 def changes(old: dict, commission: Commission, structured: bool, requirements, count: table.Count) -> tuple[Changed, ...]:
-    """逐处对照两版委托。写成字段的照值对。从原话读出来的只看原话：引的那几个字两版都有，就算没有变，读法每次会有出入，不是用户改的。"""
+    """逐处对照两版委托。要求两版都写成字段的，照编号逐条对全部字段，引文只是依据，不算改动。
+    从原话读出来的只看原话：引的那几个字两版都有，就算没有变，读法每次会有出入，不是用户改的。
+    """
     mine = dump(commission)
-    was, now = _parts(old["commission"], old["requirements"], old["goal"], old["distinct"]), _parts(mine, dump(requirements), dump(count.goal), count.distinct)
-    if not (structured and old["structured"]):
+    was, now = _parts(old["commission"], old["goal"], old["distinct"]), _parts(mine, dump(count.goal), count.distinct)
+    if structured and old["structured"]:
+        for side, asks in zip((was, now), _asks(old["commission"]["asks"], mine["asks"])):
+            side |= asks
+    else:
         for side, rows, other in ((was, old["requirements"], commission.text), (now, dump(requirements), old["commission"]["text"])):
-            for name in {_named(item) for item in rows if item["quote"] in other}:
-                side.pop(name, None)
+            side |= {_named(item): item["quote"] for item in rows if item["quote"] not in other}
     same = all(old["commission"].get(name) == mine.get(name) for name in ("text", "goal", "distinct"))
     return tuple(
         Changed(name, "added" if name not in was else "removed" if name not in now else "changed", was.get(name), now.get(name))
@@ -200,15 +204,31 @@ def _named(item: dict) -> str:
     return f"要求“{item['quote']}”·{FORCES.get(item.get('force'), '没有定强度')}"
 
 
-def _parts(commission: dict, requirements, goal, distinct) -> dict[str, str]:
-    """一版委托拆成能逐处对照的小件。图片的次序也算内容。"""
-    def told(item: dict, *skip: str) -> str:
-        return "；".join(f"{name}={value}" for name, value in sorted(item.items()) if name not in (*skip, "id") and value not in (None, [], ()))
-    found = {f"{what} {item['id']}": told(item) for what, name in (("事实", "facts"), ("固定条件", "fixed"), ("东西", "things")) for item in commission.get(name) or ()}
+def _told(item: dict, *skip: str) -> str:
+    """一件东西除编号以外写了什么。没有写和写成空有区别的两栏，写成空的也列出来。"""
+    return "；".join(f"{name}={value}" for name, value in sorted(item.items()) if name not in (*skip, "id") and value is not None and (value not in ([], ()) or name in ("parts", "minor")))
+
+
+def _asks(was, now) -> tuple[dict[str, str], dict[str, str]]:
+    """两版写成字段的要求，各按编号和强度列出全部字段。只是换了编号、别的一点没变的，两边都不列。"""
+    was, now = ({f"要求 {item['id']}·{FORCES[item['force']]}": _told(item, "quote") for item in rows} for rows in (was, now))
+    for name in [name for name in was if was[name] != now.get(name)]:
+        if other := next((key for key in now if now[key] == was[name] and was.get(key) != now[key]), None):
+            del was[name], now[other]
+    return was, now
+
+
+def _parts(commission: dict, goal, distinct) -> dict[str, str]:
+    """一版委托除要求以外，拆成能逐处对照的小件。图片的次序也算内容。同一个编号写了几条的合在一起比。"""
+    found: dict[str, str] = {}
+    for what, name in (("事实", "facts"), ("固定条件", "fixed"), ("东西", "things")):
+        for item in commission.get(name) or ():
+            key = f"{what} {item['id']}"
+            found[key] = f"{found[key]}；另写 {_told(item)}" if key in found else _told(item)
     found |= {f"开放项 {item}": item for item in commission.get("open") or ()}
-    found |= {f"图片 {item['source']}": f"第 {n} 张；{told(item, 'source')}" for n, item in enumerate(commission.get("images") or (), 1)}
-    found |= {_named(item): item["quote"] for item in requirements}
+    found |= {f"图片 {item['source']}": f"第 {n} 张；{_told(item, 'source')}" for n, item in enumerate(commission.get("images") or (), 1)}
     found |= {name: str(value) for name in NUMBERS[3:] if (value := commission.get(name)) is not None}
+    found |= {what: str(value) for what, name in (("必保任务", "required"), ("约定作用", "wanted")) if (value := commission.get(name))}
     for name, value in (("交付套数", goal and f"{goal['rule']} {goal['count']}"), ("至少几个不同的", distinct), ("能不能分开交", commission.get("separate"))):
         if value is not None:
             found[name] = str(value)
