@@ -296,6 +296,12 @@ class MeaningTest(IntakeCase):
                         self.assertEqual(len(told), int(bool(words) and not (wrote and one[0][0] == late)))
                         self.assertTrue(all(word in line for line in told for word in words))
 
+        long, short = ("可以用皮带", "真皮的东西一概不要"), ("用皮带", "皮的东西一概不要")
+        for first, second in ((long, short), (short, long)):
+            with self.subTest(first=first):
+                got = self.read("可以用皮带，真皮的东西一概不要。", *(heard((("可以用皮带", "open", {}),), unsure=(("clash", list(quotes)),)) for quotes in (first, second)))
+                self.assertEqual([all(f"“{quote}”" in line for quote in long) for line in self.told(got, "clash")], [True])
+
     def test_a_number_with_no_strength_read_is_not_made_a_floor(self):
         for one, two in (({}, {}), ({}, {"rule": "exact"}), ({"rule": "exact"}, {})):
             with self.subTest(one=one, two=two):

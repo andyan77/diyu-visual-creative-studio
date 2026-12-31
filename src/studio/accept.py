@@ -229,7 +229,9 @@ def _unsure(commission: Commission, one, two) -> tuple[list[Unsure], list[Point]
     odd = [item for item in dict.fromkeys((*one, *two)) if unfounded(commission, [item])]
     settled = commission.goal or commission.distinct is not None
     one, two = ([item for item in each if item not in odd and not known(item) and not (settled and item.kind == "count")] for each in (one, two))
-    both = [item for item in one if beside(item, two)]
+    # 两次引的长短不一样，取合起来的，不看谁先谁后。
+    both = list(dict.fromkeys(replace(item, quotes=tuple(next(filter(None, (_joined(commission, quote, each) for each in other.quotes)), quote) for quote in item.quotes))
+                              for item in one for other in two if beside(item, (other,))))
     single = [item for mine, others in ((one, two), (two, one)) for item in mine if not beside(item, others)]
     return both, [*(told(item, True) for item in both), *(told(item, False) for item in single), *(
         Point(item.kind, f"列举说委托可能有一处没有说清，引的话却对不上原文，没有采用：{item.why}。请看一眼") for item in odd)]
