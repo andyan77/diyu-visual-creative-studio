@@ -133,8 +133,9 @@ def accepted(
                for item in requirements if not item.alone and _split(item, listed)]
     if vague:
         points.append(Point("count", vague))
-    points += [Point("separate", f"委托里“{item.quote}”是不是说{PERMITS[item.kind]}，两次读法不一致，没有采用。请写明怎样交", item.quote) for item in unread]
-    if parted and whole:
+    points += [Point("separate", f"委托里“{item.quote}”是不是说{PERMITS[item.kind]}，两次读法不一致，没有采用。请写明怎样交", item.quote)
+               for item in unread if commission.separate is None or item.kind in ("batch", "short")]
+    if parted and whole and commission.separate is None:
         points.append(Point("clash", f"委托里“{parted[0].quote}”说可以分开交，“{whole[0].quote}”说须一起交，没有采用。请写明以哪一处为准", parted[0].quote))
     points += [*_clash(commission, requirements, agreed), *doubts]
     quotes = [*(item.quote for item in (*requirements, *listed, *heard[0].permits, *heard[1].permits)), *([commission.goal.quote] if commission.goal and commission.goal.quote else []),
@@ -192,9 +193,10 @@ def _unsure(commission: Commission, one, two) -> tuple[list[Unsure], list[Point]
         return item.kind == "clash" and bool(set.intersection(*places))
 
     def told(item: Unsure, twice: bool) -> Point:
+        # 只有一次提到的，另一次可能读出了一个数，不能写成没有采用。
         named = [f"“{quote}”（{_spots(commission, quote)[0][0].partition(' 第 ')[0]}）" for quote in item.quotes]
         text = (f"委托里{'和'.join(named)}没法同时照做：{item.why.rstrip('。')}。各处都照原样留着，没有替你选，请写明以哪一处为准" if item.kind == "clash" else
-                f"委托里{'、'.join(named)}没有定下一共要几套，没有采用，也没有替你选一个数。请写明 goal")
+                f"委托里{'、'.join(named)}没有定下一共要几套，没有采用，也没有替你选一个数。请写明 goal" if twice else f"委托里{'、'.join(named)}可能没有定下一共要几套")
         return Point(item.kind, text + ("" if twice else "。这一处只有一次列举提到，请看一眼"), next((quote for quote in item.quotes if quote in commission.text), None))
     # 引文对不上的不采用，也不悄悄丢掉。用户自己写明了套数的，以写明的为准。
     odd = [item for item in dict.fromkeys((*one, *two)) if unfounded(commission, [item])]

@@ -234,6 +234,9 @@ class MeaningTest(IntakeCase):
         plain = (("可以用皮带", "open", {}), ("皮的都不要", "forbid", {}))
         got = self.read(text, heard(plain, unsure=(("clash", ["可以用皮带", "皮的都不要"]), ("count", ["两三套"]))), heard(plain))
         self.assertEqual(["只有一次" in line for line in self.told(got, "clash", "count")], [True, True])
+        both = (("约 20 套", "must", {"distinct": 20, "rule": "about"}),)
+        got = self.read("约 20 套。", heard(both, unsure=(("count", ["约 20 套"]),)), heard(both))
+        self.assertEqual((got["goal"]["count"], ["没有采用" in line for line in self.told(got, "count")]), (20, [False]), "数目采用了，提示不能说没有采用")
 
     def test_a_doubt_that_quotes_nothing_real_never_stops_the_rest(self):
         """引文对不上先请它改一次，再不改就照样收下别的，并写明没有采用。"""
@@ -273,6 +276,15 @@ class MeaningTest(IntakeCase):
                 self.assertEqual(len(self.told(got, "clash")), int(kinds == ("early", "together")))
         got = self.read(text, heard(ask, [(said["batch"], "batch")]), heard(ask, [(said["batch"], "early")]))
         self.assertEqual((got["permits"], got["separate"], len(self.told(got, "separate"))), ([], None, 1), "两次读成不同的种类就不采用")
+
+    def test_a_handover_the_user_wrote_down_is_not_asked_again(self):
+        """用户写明了能不能分开交，原话读得不一样也不再问。分批的条件字段写不出，仍要问。"""
+        text, ask = "做好一套先交一套。齐了一起交。每满 5 套交一批。", (("做好一套", "must", {}),)
+        early, together, batch = ("做好一套先交一套", "early"), ("齐了一起交", "together"), ("每满 5 套交一批", "batch")
+        for one, two, asked in (((early,), (), 0), ((early, together), (early, together), 0), ((batch,), (), 1)):
+            with self.subTest(one=one, two=two):
+                got = self.read(text, heard(ask, one), heard(ask, two), separate=True)
+                self.assertEqual((got["commission"]["separate"], len([line for line in self.told(got, "separate", "clash") if "没有采用" in line])), (True, asked))
 
     def test_a_permit_taken_back_leaves_nothing(self):
         text, ask = "至少 20 套。不少于 17 套也可以结清。", (("至少 20 套", "must", {"distinct": 20, "rule": "least"}),)
