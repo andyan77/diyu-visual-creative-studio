@@ -384,7 +384,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **谁核什么。** 程序核引文逐字相同、条目不漏不多、每条要求都有去向、每项任务都说得出依据，再按正常入口试排一遍，不派发。写错了带着原因再问一次，仍不过就返回 `GAP` 列给人，不写委托和矩阵。每项任务只指定几个起决定作用的变量，同一关系里其余的留给创作者定，资料原文照样附给他，输出里每项任务的 `left` 列出是哪几个。资料里的可能性有没有被压缩，程序核不了，由一次没有参与起草的请求拿原文对照，只提疑点，补过一次还有分歧的写进 `notices` 交主责定。
 
-**要求有没有列全，由人说了算。** 原话按需读取一次，完整字段应直接读取，无声明路径的已知限制见下文。未归入的原话须核对，不能当成已落实。`--confirm 依据` 是用户或主责看过之后的一句确认，演练时加 `--rehearse`。没有确认的，`run`、`query`、`resume`、`deliver` 的 `requirements` 和清单的说明里一直写着。
+**要求有没有列全，由人说了算。** 原话按需读取一次，写成字段的要求直接读取，不论有没有专业声明都不再问模型。未归入的原话须核对，不能当成已落实。`--confirm 依据` 是用户或主责看过之后的一句确认，演练时加 `--rehearse`。没有确认的，`run`、`query`、`resume`、`deliver` 的 `requirements` 和清单的说明里一直写着。
 
 **单品搭配不需要先约定交付批次。** 当前委托接收不从原话提取分交或准许缺额，原文保留。已有明确字段 `separate` 的旧委托按原约处理。现有规划在未填该字段且一项不可行时仍可能整份暂停，属已知限制。选定已有作品和要求再看新一批分开处理，见[目标流程](CIE架构设计稿.md#open-outfit)。
 
@@ -403,7 +403,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **备选上限（`max_candidates`）至少要装得下必保任务。** 每项必保各要一行，装不下时在派发前报 `GAP`，写明要几行。没有写就按机会数自动定，一般够用。
 
-**先看委托读得对不对，加 `--intake`。** 只列出每条要求的原话、强度、每份都要还是整批里有就行，明确给出的套数和还没有澄清的，写出 `intake.json` 就停，不碰专业资料的内容。两处说法相反、数目没有定下来的，会指出是哪几句，不替你选。看过之后去掉它再执行同一条命令，接着往下做，问过的不再问。完整的 `asks` 应在这一步零调用直传。**已知限制（`292f04c`）** 未提供 `--declared` 时仍会重读并可能覆盖已有要求。修复前不能据此确认字段已保留。M2 的专业适配另计。`--before` 给上一版的 `intake.json`，会逐处列出委托改了什么。
+**先看委托读得对不对，加 `--intake`。** 只列出每条要求的原话、强度、每份都要还是整批里有就行，明确给出的套数和还没有澄清的，写出 `intake.json` 就停，不碰专业资料的内容。两处说法相反、数目没有定下来的，会指出是哪几句，不替你选。看过之后去掉它再执行同一条命令，接着往下做，问过的不再问。写了 `asks` 的在这一步零调用直传，给不给 `--declared` 都一样，空清单也算写了。`292f04c` 及更早的开发版没有给 `--declared` 时会重读并可能盖掉已有要求，那时存下的要重新接收一次。M2 的专业适配另计，可能调用模型。`--before` 给上一版的 `intake.json`，会逐处列出委托改了什么。
 
 ```bash
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/intake/replies.json prepare --intake --run demo-14 --commission tests/cases/intake/raw.json --material tests/cases/exchange/material.md --inventory tests/cases/exchange/inventory.json --declared tests/cases/exchange/declarations.json --grant tests/cases/exchange/grant.json --expert 搭配专家 --out READ
