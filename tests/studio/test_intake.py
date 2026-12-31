@@ -330,6 +330,42 @@ class VersionTest(IntakeCase):
                     self.assertEqual([item["what"] for item in self.got({**rich, "version": "2", **now}, declared=declared, before=was)["changes"]], due)
         self.assertEqual(Reader.asked, [])
 
+    def test_whatever_the_commission_says_is_compared(self):
+        """委托的每一栏改了都要记，只有写明不比的几栏例外。加了新字段，这里要么给一个改法，要么写进不比的那几栏。"""
+        from dataclasses import fields
+        from studio.accept import UNCOMPARED
+        picture = {"source": "参考", "version": "1", "role": "reference", "media_type": "image/png", "ref": "a" * 64}
+        full = self.said("full", images=[picture], shown=["参考"], wanted=[{"relation": "relation-6", "effect": "calm"}], required=[{"direction": "d1"}], mode="FEEDBACK_REASSIGN", wait_s=60)
+        ways = {
+            "project": ("another", "项目"), "lead": ("新主责", "主责"), "shown": ([], "可以给用户看的图"), "mode": ("PREPLAN", "改派方式"), "wait_s": (120, "改派最多等几秒"), "separate": (False, "能不能分开交"),
+            "required": ([], "必保任务"), "wanted": ([], "约定作用"), "opportunities": (6, "opportunities"), "opportunity_limit": (9, "opportunity_limit"), "max_outputs": (8, "max_outputs"), "max_candidates": (50, "max_candidates"),
+            "discovery": (0, "discovery"), "distinct": (2, "至少几个不同的"), "goal": ({**full["goal"], "rule": "exact"}, "交付套数"), "open": (["鲜花"], "开放项 鲜花"), "facts": ([], "事实 vase"), "things": ([], "东西 vase"),
+            "fixed": ([{"id": "f", "text": "固定"}], "固定条件 f"), "images": ([{**picture, "ref": "b" * 64}], "图片 参考"), "asks": (full["asks"][:-1], "要求 R9·必须")}
+        self.assertEqual({item.name for item in fields(Commission)}, {*ways, *UNCOMPARED})
+        from contracts.codec import dump
+        from contracts.execution import Grant
+        from contracts.search import Material
+        from studio.accept import accepted
+
+        def made(commission, before=None):
+            return json.loads(json.dumps(dump(accepted("r", parse(Commission, commission), Material("手册", "1", "0" * 64), parse(Grant, self.grant), before=before)), ensure_ascii=False))
+        was = made(full)
+        self.assertEqual(made({**full, "version": "2", "seed": 7}, was)["changes"], [])
+        for name, (value, told) in ways.items():
+            with self.subTest(name=name):
+                found = [item["what"] for item in made({**full, "version": "2", name: value}, was)["changes"]]
+                self.assertEqual([what for what in found if what != "至少几个不同的" or name != "goal"], [told])
+
+    def test_two_facts_under_one_name_are_asked_about_not_judged(self):
+        """程序不判两条合不合得来：都留着，请人核对，不说成有冲突、不要求二选一。"""
+        for texts in (("陶瓶高 30 厘米", "口窄，底平"), ("陶瓶高 30 厘米", "陶瓶高 40 厘米")):
+            for declared in (load(HAND, "declarations"), None):
+                with self.subTest(texts=texts, declared=bool(declared)):
+                    got = self.got(self.said("full", facts=[{"id": "vase", "text": text} for text in texts]), declared=declared)
+                    told, = self.told(got, "clash")
+                    self.assertTrue(all(text in told for text in texts) and "各用一个编号" in told and "以哪一条为准" in told and "冲突" not in told, told)
+                    self.assertEqual([item["text"] for item in got["commission"]["facts"]], list(texts))
+
     def test_two_facts_under_one_name_and_what_is_written_empty(self):
         """同一编号写了两条的，撤回一条要记。没有提供部位和确认没有部位不是一回事。直接写明的约定作用也算委托的内容。"""
         full = self.said("full")

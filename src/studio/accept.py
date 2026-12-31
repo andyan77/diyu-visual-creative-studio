@@ -21,6 +21,11 @@ CLAUSE = re.compile(r"[，。；！？,;!?\n]+")
 FORCES = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference": "只作参考", "open": "留给创作者定", "differ": "说的是几份之间怎样才算不同"}
 # 委托里可以写成字段的数目和约定。没有写的不补，由后面推算或照未说明处理。
 NUMBERS = ("goal", "distinct", "separate", "opportunities", "opportunity_limit", "max_outputs", "max_candidates", "discovery")
+# 两版对照时不比的几栏：认委托用的、原话本身（看要求和引文）、程序写的来历，和只用来打散次序的种子。此外写了什么都比，新加的字段也一样。
+UNCOMPARED = ("schema", "id", "version", "text", "prepared", "seed")
+# 对照里给人看的名字，没有列的照字段名写。
+NAMES = {
+    "project": "项目", "lead": "主责", "required": "必保任务", "wanted": "约定作用", "separate": "能不能分开交", "shown": "可以给用户看的图", "mode": "改派方式", "wait_s": "改派最多等几秒"}
 
 
 @dataclass(frozen=True)
@@ -34,7 +39,9 @@ class Origin:
 
 @dataclass(frozen=True)
 class Point:
-    """还没有澄清的一处。loose 是没有归入任何要求的原话，可能是背景，也可能是漏了。"""
+    """还没有澄清的一处。clash 是要人核对的：两处说反了，或同一个编号写了几条，程序不判几条合不合得来。
+    loose 是没有归入任何要求的原话，可能是背景，也可能是漏了。
+    """
 
     kind: Literal["count", "clash", "loose", "version"]
     text: str
@@ -159,9 +166,9 @@ def unplaced(text: str, quotes) -> list[str]:
 
 
 def _clash(commission: Commission, requirements) -> list[Point]:
-    """同一个编号写了两条的，和用户写成字段的套数与原话不一样的。字段照用，差别留着给人看。"""
+    """同一个编号写了几条的，和用户写成字段的套数与原话不一样的。字段照用，差别留着给人看。"""
     found = [
-        Point("clash", f"{what} {name} 写了不止一次：{'；'.join(texts)}。两条都照样送到，按有冲突处理，请写明以哪一条为准")
+        Point("clash", f"{what} {name} 写了不止一次：{'；'.join(texts)}。几条都照样送到。都对的话请各用一个编号，说法不一的话请写明以哪一条为准")
         for what, items in (("事实", commission.facts), ("固定条件", commission.fixed)) for name in dict.fromkeys(item.id for item in items)
         if len(texts := [item.text for item in items if item.id == name]) > 1]
     said = {item.distinct: item.quote for item in requirements if item.distinct}
@@ -240,6 +247,7 @@ def _parts(commission: dict, goal, distinct) -> dict[str, tuple]:
     for n, item in enumerate(commission.get("images") or (), 1):
         value, text = _told(item, "source")
         found[f"图片 {item['source']}"] = (n, value), f"第 {n} 张；{text}"
-    plain = {name: commission.get(name) for name in NUMBERS[3:]} | {"必保任务": commission.get("required") or None, "约定作用": commission.get("wanted") or None}
-    plain |= {"交付套数": goal and f"{goal['rule']} {goal['count']}", "至少几个不同的": distinct, "能不能分开交": commission.get("separate")}
-    return found | {name: (_value(value), str(value)) for name, value in plain.items() if value is not None}
+    apart = (*UNCOMPARED, "facts", "fixed", "things", "open", "images", "asks", "goal", "distinct")
+    plain = {NAMES.get(name, name): value for name, value in commission.items() if name not in apart}
+    plain |= {"交付套数": goal and f"{goal['rule']} {goal['count']}", "至少几个不同的": distinct}
+    return found | {name: (_value(value), str(value)) for name, value in plain.items() if value not in (None, [], ())}
