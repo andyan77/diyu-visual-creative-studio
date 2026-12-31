@@ -25,7 +25,7 @@ from studio import accept, declared, experts, pcm, table
 from studio.express import given, segments
 from studio.intake import chances
 from studio.review import UNCONFIRMED, untold
-from studio.table import Asked, Checked, Fate, Inventory, Item, Said, Table
+from studio.table import Asked, Checked, Fate, Inventory, Item, Permit, Said, Table, Unsure
 
 USE = "text_task"
 AGAIN = "上一次的回答没有通过核对，照下面的问题逐条改正："
@@ -118,7 +118,8 @@ REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条�
 一条只写一件能单独判断做没做到的事。一句话里有两件事就列成两条，例如“要甲和乙”是甲一条、乙一条。
 要什么、给谁、要几样、用什么、不能怎样、交成什么样，都算要求。明说留给创作者定的、只是偏好的、只作参考的，也各列一条，强度照原话写，不加重也不放宽。
 背景介绍和商品事实不算。已经写在“必须保持”里的不用再列。
-另外看委托有没有说各项能不能分开交，例如“做好一样先交一样”或“要一起交”。只认委托明说的，没有说就写无，不要推断。"""
+另外把委托里说怎样交的话逐句写进 separate，不写进要求。先交、分批交、最后不够也能结清是三件事，说了哪件写哪件，不互相推断。只认委托明说的。
+最后看委托自己有没有没说清的地方，写进 unsure：两处说法没法同时照做，或一共要几套没有定成一个数。随附的事实和“必须保持”里的话也要对着看。只写明摆着的，不替用户判断该听哪一处。"""
 
 USAGE = """你是这份委托的专业主责。逐条判断专业资料里的条目这一次怎么用，把真正有选择余地的展开成变量，排出搜索方向。
 程序会照这张表组合出一项项任务，每项交给一位互不相见的创作者。所以这里只写改什么、从什么变成什么、在哪里看，不写方案，也不写哪个更好。
@@ -492,13 +493,20 @@ class Adapter:
         def read(answer: dict):
             wrong: list[str] = []
             found = _items(Asked, answer["requirements"], "requirements", wrong)
-            said = _loaded(answer["separate"], "separate", wrong) if answer["separate"].strip().strip("。") not in ("无", "null", "") else None
+            said, unsure = (() if (answer.get(name) or "").strip().strip("。") in ("无", "null", "") else _loaded(answer[name], name, wrong) for name in ("separate", "unsure"))
             if isinstance(said, dict):
-                said = _one(Said, said, "separate", wrong)
-            return (found, said), [*wrong, *table.misquoted(self.commission, (*found, *([said] if said else ()))), *table.miscounted(found)], []
+                # 换版之前发出的请求按当时的格式答：只有一句，只说能不能分开交，也没有 unsure。
+                old = _one(Said, said, "separate", wrong)
+                said = (Permit(old.quote, "apart" if old.apart else "together"),) if old else ()
+            else:
+                said = _items(Permit, answer["separate"], "separate", wrong) if said else ()
+            unsure = _items(Unsure, answer["unsure"], "unsure", wrong) if unsure else ()
+            return accept.Heard(found, said, unsure), [
+                *wrong, *table.misquoted(self.commission, (*found, *said)), *table.miscounted(found)], accept.unfounded(self.commission, unsure)
         return self._ask(f"requirements-{number}", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目、没有说死。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
-            "separate": '委托明说各项可以分开交，或须一起交的，写 {"quote":"原话，逐字照抄","apart":true 或 false}，true 是可以分开。没有说就写 无'}, read)
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
+            "separate": '[{"quote":"原话，连同条件逐字照抄","kind":"early"}]，没有说就写 []。kind：early 做好的可以先交，batch 凑够约定的一批才能交，short 最后不够也可以结清，together 须齐了一起交',
+            "unsure": '[{"kind":"clash","quotes":["一处原话，逐字照抄","另一处原话"],"why":"一句话说清为什么没法同时照做"}]，没有就写 []。kind：clash 两处说法没法同时照做，quotes 两处都写；count 一共要几套没有定成一个数，如“两三套”“3 到 5 套”，quotes 写那一句。写了一个数目的（如“给我 3 套”“约 20 套”“至少 5 套”）不算。能同时照做的、留给创作者定的、委托没有提到的，都不写'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:
         """没有参与起草的一次，只查可能性、条件和关系有没有被压缩。引文对不上的再问一次，仍对不上的不采用，写明有几条。"""

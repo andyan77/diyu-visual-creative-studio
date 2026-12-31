@@ -522,7 +522,8 @@ def _changed(item: dict, former: dict, want: dict, commission: dict) -> list | N
 
 
 def _least(want: dict) -> int | None:
-    return want["goal"]["count"] if want["goal"] and want["goal"]["rule"] != "most" else None
+    """至少要做到的数。只说了一个数目的是近似目标，最多几套是上限，都不算。"""
+    return want["goal"]["count"] if want["goal"] and want["goal"]["rule"] in ("exact", "least") else None
 
 
 def finding(field: str, name: str, one, two, say: str = "", sure: bool = True) -> dict:

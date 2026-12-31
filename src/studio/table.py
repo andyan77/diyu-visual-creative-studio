@@ -246,6 +246,27 @@ class Said:
     apart: bool
 
 
+@dataclass(frozen=True)
+class Permit:
+    """委托里关于怎样交的一句话。条件留在原话里，不另拆。
+
+    early 做好的可以先交，batch 凑够约定的一批才交，short 最后不够也可以结清，together 须齐了一起交。前三种是三件事，不互相推出。
+    apart 只来自旧格式的回答：说了可以分开交，当时没有问是哪一种。
+    """
+
+    quote: str
+    kind: Literal["early", "batch", "short", "together", "apart"]
+
+
+@dataclass(frozen=True)
+class Unsure:
+    """委托自己没有说清的一处。clash 是两处说法不能同时照做，count 是一共要几套没有说死。quotes 是涉及的各处原话。"""
+
+    kind: Literal["clash", "count"]
+    quotes: tuple[str, ...]
+    why: str
+
+
 NUMBER = re.compile(r"(\d+(?:[,，]\d{3})*)\s*([百千万]?)|([零一二两三四五六七八九十百千万]+)")
 UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10_000}
 DIGITS = {**{name: n for n, name in enumerate("零一二三四五六七八九")}, "两": 2}
@@ -308,18 +329,20 @@ class Count:
 def counted(commission: Commission, requirements: tuple[Requirement, ...], listed: tuple[Asked, ...]) -> tuple[Count, str | None]:
     """委托约定要交几套，和没有采用时要请用户说清的话。用户自己写明的为准，只有一次列举读到或两处数目不同的都不采用。
 
-    最多几套不是至少要做到的数，不进 distinct。数目一致、怎么算读得不一样的，只按至少核，不据此推算安排几次。
+    只说了一个数目的（about）是近似目标，最多几套是上限，都不是至少要做到的数，不进 distinct。
+    数目一致、怎么算读得不一样的，不据此推算安排几次。两种读法都要求做到这个数的才按至少核。
     """
     if commission.goal or commission.distinct is not None:
         goal = commission.goal
-        return Count(commission.kinds, goal), None
+        return Count(commission.distinct if goal and goal.rule == "about" else commission.kinds, goal), None
     said, agreed = dict.fromkeys(item.quote for item in listed if item.distinct), {(item.distinct, item.rule, item.quote) for item in requirements if item.distinct}
     if len({number for number, *_ in agreed}) == 1:
         (number, rule, quote), rules = min(agreed, key=str), {rule for _, rule, _ in agreed}
         if len(rules) > 1 or not rule:
             read = {item.rule for item in listed if item.distinct}
-            return Count(number), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，两次读法不一致，先按至少核，没有据此推算安排几次。请在委托写明 goal" if len(read) > 1 else None
-        return Count(None if rule == "most" else number, Goal(number, rule, quote)), None
+            floor = not read & {"about", "most"}
+            return Count(number if floor else None), f"委托里“{quote}”这个数是恰好、至少、最多还是大概，两次读法不一致，{'先按至少核' if floor else '没有当成至少要做到的数'}，没有据此推算安排几次。请在委托写明 goal" if len(read) > 1 else None
+        return Count(None if rule in ("about", "most") else number, Goal(number, rule, quote)), None
     why = "不止一处写了数目" if agreed else "两次读法不一致"
     return Count(), f"委托里{'、'.join(f'“{quote}”' for quote in said)}是不是约定了几个明显不同的方案，{why}，没有采用。请在委托写明 distinct" if said else None
 

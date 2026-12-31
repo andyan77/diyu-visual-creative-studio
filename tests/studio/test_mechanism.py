@@ -33,7 +33,7 @@ class MechanismCase(PackingCase):
             **self.commission, "text": "为一只双肩包给出两种不同的改法，不要另外购置配件。", "opportunities": 2, "max_outputs": 2, "max_candidates": 12, "discovery": 0, "seed": 1}
         Scribe.script.update(
             inventory=[{"entries": [{"id": f"F{n}", "name": name, "start": n + 2, "end": n + 2} for n, name in enumerate(("开口", "外袋", "独立层"), 1)]}],
-            requirements=[{"requirements": [{"quote": "不要另外购置配件", "text": "不另外购置配件"}], "separate": "无"}], usage=[self.usage()])
+            requirements=[{"requirements": [{"quote": "不要另外购置配件", "text": "不另外购置配件"}], "separate": "无", "unsure": []}], usage=[self.usage()])
 
     @staticmethod
     def usage(kinds=KINDS, given=RIGHT, goals=True):

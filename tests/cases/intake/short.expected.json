@@ -24,26 +24,6 @@
       "force": "differ",
       "distinct": 3,
       "rule": "about"
-    },
-    {
-      "name": "不够 3 套也算完成",
-      "in": "最后不够 3 套也算完成",
-      "on": [
-        "不够|不足|不到|少于",
-        "完成"
-      ],
-      "means": [
-        "当:不够|不足|不到|少于",
-        "是:完成"
-      ],
-      "count": [
-        "3 套|少于 3 套"
-      ],
-      "force": [
-        "open",
-        "must"
-      ],
-      "each": false
     }
   ],
   "absent": [
@@ -68,6 +48,5 @@
   },
   "loose": [],
   "points": [],
-  "changes": [],
-  "shortfall": "不够 3 套也算完成"
+  "changes": []
 }

@@ -364,7 +364,7 @@ class WordsTest(PackingCase):
                 done = self.made()
                 commission = done["files"]["commission"]
                 self.assertEqual(commission["goal"], {"count": number, "rule": rule, "quote": words})
-                self.assertEqual(commission.get("distinct"), None if rule == "most" else number)
+                self.assertEqual(commission.get("distinct"), number if rule in ("exact", "least") else None, "只说了一个数目的是近似目标，不是至少")
                 self.assertIn(f"定为 {rows} 次", done["estimate"])
 
     def test_more_than_there_are_is_told_before_anything_goes_out(self):

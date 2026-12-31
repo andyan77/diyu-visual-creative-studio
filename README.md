@@ -403,7 +403,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **备选上限（`max_candidates`）至少要装得下必保任务。** 每项必保各要一行，装不下时在派发前报 `GAP`，写明要几行。没有写就按机会数自动定，一般够用。
 
-**先看委托读得对不对，加 `--intake`。** 只列出每条要求的原话、强度、每份都要还是整批里有就行，要几套、能不能分开交，和还没有澄清的，写出 `intake.json` 就停，不碰专业资料的内容。看过之后去掉它再执行同一条命令，接着往下做，问过的不再问。要求已经写成字段（`asks`）的，这一步一次模型也不用。`--before` 给上一版的 `intake.json`，会逐处列出委托改了什么。
+**先看委托读得对不对，加 `--intake`。** 只列出每条要求的原话、强度、每份都要还是整批里有就行，要几套、怎样交（先交、分批、最后不够也能结清、须一起交，逐句列原话），和还没有澄清的，写出 `intake.json` 就停，不碰专业资料的内容。两处说法相反、数目没有定下来的，会指出是哪几句，不替你选。看过之后去掉它再执行同一条命令，接着往下做，问过的不再问。要求已经写成字段（`asks`）的，这一步一次模型也不用。`--before` 给上一版的 `intake.json`，会逐处列出委托改了什么。
 
 ```bash
 PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio --replies tests/cases/intake/replies.json prepare --intake --run demo-14 --commission tests/cases/intake/raw.json --material tests/cases/exchange/material.md --inventory tests/cases/exchange/inventory.json --declared tests/cases/exchange/declarations.json --grant tests/cases/exchange/grant.json --expert 搭配专家 --out READ
@@ -413,7 +413,7 @@ PYTHONPATH=src uv run --no-cache --offline --no-project --python 3.12 -m studio 
 
 **写成字段却漏了一句，会提示。** 委托里有一句原话没有被任何要求引到，`notices` 会列出来，可能是背景，也可能是漏了。程序不替你补字段。
 
-**要几个明显不同的方案，写 `distinct`。** 例如 `"distinct": 3`，意思是至少 3 个合格、而且互相不能替代的。已经确认可以互换的只算一个，说不清的不报交齐。约定某类作用要两个以上的，也这样数。它不增加探索次数，次数不够时派发前会写明最多能做到几个。`prepare` 只从委托原话里取这个数目，没有说就不写。
+**要几个明显不同的方案，写 `distinct`。** 例如 `"distinct": 3`，意思是至少 3 个合格、而且互相不能替代的。已经确认可以互换的只算一个，说不清的不报交齐。约定某类作用要两个以上的，也这样数。它不增加探索次数，次数不够时派发前会写明最多能做到几个。`prepare` 只从委托原话里取这个数目，只说了一个数目的（“给我 20 套”“约 20 套”）是近似目标，只写进 `goal`，没有说就都不写。
 
 **只说要几套，写 `goal`。** 例如 `"goal": {"count": 50, "rule": "exact", "quote": "50 套"}`。`rule` 是这个数怎么算：`exact` 恰好，`least` 至少，`most` 最多，`about` 只说了一个数目。安排几次、每次几份由程序推算，写在计划的 `estimate`。除了最多几套，都按要两两不同来核。同时写了更大的 `distinct` 的，照它安排，做出来供挑选，交付仍按套数。派发之前连同出图核够不够：恰好、至少做不到的报 `GAP`，写明差几套，一次也不派；委托写了 `"separate": true` 的，能做的先做，差的照写。`prepare` 从委托原话里取，读法不一致就不猜。
 
