@@ -353,7 +353,8 @@ class Adapter:
         if wrong := accept.misfit(self.commission):
             return None, self._stopped("委托写成字段的内容对不上", wrong)
         asks, unsure = None, ()
-        if self.commission.asks is None or not self.declared:
+        # 问不问模型只看委托有没有写成字段，空清单也算写了。有没有专业声明是之后适配的事。
+        if self.commission.asks is None:
             heard, wrong = self._listed()
             if wrong:
                 return None, self._stopped("要求没有列好", wrong)

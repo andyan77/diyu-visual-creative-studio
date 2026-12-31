@@ -73,7 +73,7 @@ class IntakeCase(StudioCase):
         self.count += 1
         return self.now.prepare(
             run_id or f"m{self.count}", commission, {"name": "摆设手册", "version": "1", "text": (HAND / "material.md").read_text(encoding="utf-8")}, options.pop("grant", self.grant),
-            "搭配专家", declared=load(HAND, "declarations"), inventory=load(HAND, "inventory"), intake=intake, **options)
+            "搭配专家", declared=options.pop("declared", load(HAND, "declarations")), inventory=load(HAND, "inventory"), intake=intake, **options)
 
     def got(self, commission, **options):
         done = self.adapt(commission, **options)
@@ -100,6 +100,27 @@ class ReadTest(IntakeCase):
     def test_written_as_fields_asks_nobody(self):
         self.got(self.said("full"))
         self.assertEqual(Reader.asked, [])
+
+    def test_fields_stand_whether_or_not_there_are_declarations(self):
+        """问不问模型只看委托写没写成字段。没有专业声明时也不重读，答错的返回没有机会盖掉写好的要求，M2 收到的就是这些。"""
+        full, wrong = self.said("full"), [{"requirements": json.dumps([{"quote": "核心商品只有它", "text": "只做一种", "force": "must", "each": True}], ensure_ascii=False), "unsure": "[]"}]
+        rows = lambda got: [(item["id"], item["quote"], item["text"], item["force"]) for item in got["requirements"]]
+        known = self.got(full)
+        for asks, expected in ((full["asks"], [(item["id"], item["quote"], item["text"], item["force"]) for item in full["asks"]]), ([], [])):
+            with self.subTest(asks=len(asks)):
+                Reader.turns = [copy.deepcopy(wrong)]
+                got = self.got({**full, "asks": asks}, declared=None)
+                self.assertEqual((Reader.asked, rows(got), got["structured"], got["goal"], got["distinct"]), ([], expected, True, known["goal"], known["distinct"]))
+        # 接着往下做，M2 起草那一次收到的就是这九条。
+        Reader.turns = []
+        self.adapt(full, declared=None, intake=False)
+        for item in full["asks"]:
+            self.assertIn(f"{item['id']}：{item['text']}（原话“{item['quote']}”）", Reader.asked[0])
+        self.assertFalse([text for text in Reader.asked if "把委托里提出的要求逐条列出来" in text])
+        # 没有写成字段的照旧读一次原话。
+        Reader.asked, told = [], self.said("full")
+        del told["asks"]
+        self.assertEqual((self.got(told, declared=None)["structured"], len(Reader.asked)), (False, 1))
 
     def test_words_and_fields_mean_the_same(self):
         words, fields = self.got(self.said()), self.got(self.said("full"))
