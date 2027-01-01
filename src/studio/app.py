@@ -1440,8 +1440,10 @@ class Studio:
     def _handed(self, run_id: str, stand_in: bool) -> dict[str, list[tuple[str, str]]]:
         """同一份委托以前交过的，不论是哪次运行交的：方案 → 哪几份清单，按存入的先后，写作（运行，清单）。收在代表下面、当时也算了套数的同样算交过。列了却没有交齐的（图或 CEA 打不开）不算交过。"""
         runs = self.harness.akin(run_id, "commission")
+        # 先读次序再读内容。清单只增不改，别处这时又存下一份，也只是内容多一份，不会有次序却没有内容。
+        order = self.harness.sequence(runs, ("delivery", *([mode("delivery", True)] if stand_in else [])))
         saved, receivers, found = {name: self.deliveries(name, stand_in) for name in runs}, {}, {}
-        for name, key in self.harness.sequence(runs, ("delivery", *([mode("delivery", True)] if stand_in else []))):
+        for name, key in order:
             content, broken = saved[name][key], ()
             if any("cea" in item for item in content["list"]):
                 receiver = receivers.setdefault(name, Receiver(self.harness, name))

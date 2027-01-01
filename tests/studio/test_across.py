@@ -479,6 +479,29 @@ class RenewTest(AcrossCase):
         self.assertEqual(([len(found) for found in names], len({*sum(names, [])})), ([3, 3, 3, 1], 10))
         self.assertEqual([(done["amounts"]["first"], done["amounts"]["again"]) for done in shown], [(3, 0), (3, 0), (3, 0), (1, 0)])
 
+    def test_a_list_saved_while_the_history_is_read(self):
+        """正在翻以前交过的清单，别处刚好存下一份新的：不报错，照新的历史重挑，两边不重样。"""
+        self.begin(10, distinct=10)
+        shown = [self.deliver(top=30, total=3)]
+        for name in ("r2", "r3"):
+            self.assertEqual(self.now.extend(name, "r1", {**self.grant, "id": f"g{name}"})["status"], "OK")
+        self.sessions.append(Harness(self.home, "local-user", self.grant["project"], Maker(self.home / "controlled")))
+        now, other = Studio(self.sessions[-1]), copy.copy(self)
+        read = now.deliveries
+
+        def deliveries(run, *given):
+            found = read(run, *given)
+            if run == "r3" and len(shown) == 1:
+                shown.append(None)
+                shown[1] = other.deliver("r3", renew="all", top=30, total=3)
+            return found
+        now.deliveries = deliveries
+        one = copy.copy(self)
+        one.now = now
+        shown.append(one.deliver("r2", renew="all", top=30, total=3))
+        names = [[item["id"] for item in done["list"]] for done in shown]
+        self.assertEqual(([len(found) for found in names], len({*sum(names, [])})), ([3, 3, 3], 9))
+
     def test_the_version_named_stays_whoever_stands_for_it(self):
         """四套可以互换，都算交过。换一批时留下代表，或留下它下面的一套、两套，留下的就是那几套。"""
         for pick in (lambda one, rest: [one], lambda one, rest: rest[:1], lambda one, rest: rest[:2]):
