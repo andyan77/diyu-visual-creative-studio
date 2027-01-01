@@ -25,6 +25,7 @@ from contracts.execution import Capabilities, ImageLimits, Outbound, Receipt, Re
 
 FAULTS = {
     "reject": "确认未受理",
+    "busy": "暂时限流，确认未受理",
     "fail": "受理后确认失败，照常计费",
     "partial": "最后一项缺字段",
     "garbled": "原返不是可拆分的内容",
@@ -131,6 +132,8 @@ class ControlledExecutor:
             if entry["cancelled"]:
                 return Receipt("cancelled", reason="模拟：到达前已取消")
             fault = self._take_fault(request.text)
+            if fault == "busy":
+                return Receipt("not_accepted", reason="模拟：429 暂时限流，没有受理", limited=True)
             if fault == "reject":
                 return Receipt("not_accepted", reason="模拟：执行端未受理")
             entry["arrived"] = True

@@ -85,6 +85,13 @@ class CastingCase(StudioCase):
             return {**base, "verdict": self.verdicts.get(name, "qualified"), "basis": "看图判断", "develop": self.develop.get(name)}
         if question.kind == "interchange":
             return {**base, "answer": "rejected", "basis": "场景不同"}
+        if question.kind == "habit":
+            return {**base, "by": OBSERVER, "shared": (), "works": {
+                name: "靠环境衬出包" if self.scheme(name) in ("home", "street") else "靠光线先照亮包" for name in question.subject.split("、")}}
+        if question.kind == "clash":
+            return {**base, "pairs": {}, "unsure": ()}
+        if question.kind == "origin":
+            return {**base, "source": "model", "needed": "no", "limits": "unknown", "basis": "看过原件"}
         names = sorted(question.materials[2:], key=lambda name: list(SCHEMES.values()).index(self.scheme(name)))
         return {**base, "order": [[name] for name in names], "reasons": {name: "看图比较" for name in names}}
 

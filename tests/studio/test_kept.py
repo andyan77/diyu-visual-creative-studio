@@ -91,7 +91,10 @@ class ShelfTest(CastingCase):
         mine = {row["request_id"] for row in self.mine("r2")}
         told = "".join(text for key, text in self.texts() if key in mine)
         self.assertFalse([part for part in ("快步走过", "纯色背景前", "追光") if part in told])
-        self.assertEqual(self.now.shelf("r1"), before)
+        after = self.now.shelf("r1")
+        street = next(item for item in after["drafts"] if item["kind"] == "to_develop")
+        self.assertEqual(street.pop("passed"), [{"run": "r2", "instead": [self.of("home")], "basis": None}], "只多记一句这次先做了谁")
+        self.assertEqual(after, before)
 
     def test_a_draft_says_what_can_be_done_now(self):
         """还缺的写现在的下一步。补齐之后原件照留，写明由哪一笔补齐，不再叫人去补。撤了权的不催补。"""

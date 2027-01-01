@@ -49,7 +49,7 @@ class Reader(ControlledExecutor):
         if "字段如下" not in text or fault:
             return super()._answer(request, text, fault, pictures)
         kind = next(kind for kind, name in (("viewing", "goods"), ("observation", "response"), ("appraisal", "verdict"),
-                                            ("interchange", "answer"), ("ranking", "order")) if name in fields)
+                                            ("interchange", "answer"), ("ranking", "order"), ("habit", "shared"), ("origin", "source"), ("clash", "unsure"), ("echo", "also_1")) if name in fields)
         self.seen.append((kind, text, [self.names[ref] for ref in pictures]))
         answer = {**self.goods(fields), **getattr(self, kind)(text, fields, [self.names[ref] for ref in pictures])}
         if kind in self.broken:
@@ -69,13 +69,25 @@ class Reader(ControlledExecutor):
     def observation(self, text, fields, names):
         boundary, cuff = next(found for work, found in self.works.items() if work in text)
         return {"response": "full", "effect_layer_boundary": boundary, "basis": ["下摆", "袖口"],
-                "effect_cuff_exposure": cuff if "flaw_cuffs" in fields else "unknown", **{n: "无" for n in fields if n.startswith("flaw_")}}
+                "effect_cuff_exposure": cuff if "flaw_cuffs" in fields else "unknown", **{n: "无" for n in fields if n.startswith(("flaw_", "new_"))}}
 
     def appraisal(self, text, fields, names):
         return {"verdict": "qualified", "basis": "成立", "develop": "无"}
 
     def interchange(self, text, fields, names):
         return {"answer": "rejected", "basis": "折法不同"}
+
+    def habit(self, text, fields, names):
+        return {name: "都默认模特站着；都露出两只袖口" if name == "shared" else "靠上下分界的位置" for name in fields}
+
+    def clash(self, text, fields, names):
+        return {"pairs": "无", "unsure": "无"}
+
+    def echo(self, text, fields, names):
+        return {name: "逐份看过" if name == "basis" else "无" for name in fields}
+
+    def origin(self, text, fields, names):
+        return {"source": "model", "needed": "no", "limits": "yes" if "分界" in text.split("一处共同：")[1].split("出现在")[0] else "no", "basis": "委托没有提"}
 
     def ranking(self, text, fields, names):
         listed = [line.removeprefix("候选 ") for line in text.splitlines() if line.startswith("候选 C-")]
@@ -137,6 +149,8 @@ class VisualCase(StudioCase):
             return {**base, "verdict": "qualified", "basis": "关系成立，商品无误"}
         if question.kind == "interchange":
             return {**base, "answer": self.interchange[question.subject.split(":")[0]], "basis": "看图比较"}
+        if question.kind == "echo":
+            return {**base, "also": {}, "unsure": {}, "basis": "逐份看过"}
         names = sorted(question.materials[2:], key=lambda name: self.order.index(self.works(name)))
         return {**base, "order": [[name] for name in names], "reasons": {name: f"{self.works(name)}更清楚" for name in names}}
 

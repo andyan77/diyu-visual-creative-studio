@@ -10,10 +10,12 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.codec import Verbatim, added
-from contracts.search import Effect, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
+from contracts.search import Effect, Goal, Lock, Matrix, Mode, Question, TaskPlan, TaskSpec, Want
 
 # 观察时看不清的作用，和方案没有涉及的关系。
 UNKNOWN, ABSENT = "unknown", "not_applicable"
+# 创作者认为交给他的方向在这次的条件下做不成立时，proposal 以这几个字开头写明原因。这是一次完整的答复，不是候选，也不是少交。
+DECLINED = "不成立："
 Level = Literal["confirmed", "claimed"]
 Status = Literal["OK", "NEEDS", "INVALID_INPUT", "UNSUPPORTED"]
 # 先看图的一方不是主责，看的时候也不知道方案。
@@ -116,12 +118,18 @@ class Shown:
 
 @dataclass(frozen=True)
 class Discovery:
-    """已列关系之外的一项新关系：靠什么成立、作用于什么、相对已有方向新在哪里、在哪里看到。只在本次使用，不写回矩阵。"""
+    """已列关系之外的一项新关系：靠什么成立、作用于什么、相对已有方向新在哪里、在哪里看到。只在本次使用，不写回矩阵。
+
+    views 是要在哪几个视图里才看得清，这次没有那张图也照写。seen 是在这些图里看清了没有：yes 确实做到，no 看清了却没有做到，unclear 看不清、
+    被挡住、裁掉了或没有那张图。两项都写明、图也都合格，才有图证。
+    """
 
     relation: str
     subject: str
     effect: str
     where: str
+    views: tuple[str, ...] = added(())
+    seen: Literal["yes", "no", "unclear"] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -243,6 +251,60 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class Habit:
+    """没有看过矩阵的一方对一批成果的归纳。works 是方案 → 最后靠什么起作用，同一种写同一句。
+
+    shared 是这几份都采用、委托却没有提出的做法或前提。
+    """
+
+    question_id: str
+    works: dict[str, str]
+    shared: tuple[str, ...]
+    by: str
+    stand_in: bool
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Origin:
+    """主责对一处共同点的核对：从哪来，去掉它方案还成不成立（needed），有没有挡住用户要的选择（limits）。"""
+
+    question_id: str
+    source: Literal["commission", "fact", "professional", "template", "model", "unknown"]
+    needed: Literal["yes", "no", "unknown"]
+    limits: Literal["yes", "no", "unknown"]
+    by: str
+    stand_in: bool
+    basis: str
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Clash:
+    """主责对一批合格方案的核对：哪几对不能同时采用。pairs 是“甲、乙”→ 原因，unsure 是说不清的几对，没有列出的可以同时采用。"""
+
+    question_id: str
+    pairs: dict[str, str]
+    unsure: tuple[str, ...]
+    by: str
+    stand_in: bool
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Echo:
+    """主责对一批合格方案里各处新关系的核对。also 是提出它的方案 → 也做到同一处的几份，unsure 是说不清的几份，没有列出的就是没有做到。"""
+
+    question_id: str
+    also: dict[str, tuple[str, ...]]
+    unsure: dict[str, tuple[str, ...]]
+    by: str
+    stand_in: bool
+    basis: str
+    model: str | None = None
+
+
+@dataclass(frozen=True)
 class Reviews:
     schema: Literal["reviews/1"]
     observations: tuple[Observation, ...] = ()
@@ -251,6 +313,10 @@ class Reviews:
     rankings: tuple[Ranking, ...] = ()
     viewings: tuple[Viewing, ...] = added(())
     findings: tuple[Finding, ...] = added(())
+    habits: tuple[Habit, ...] = added(())
+    origins: tuple[Origin, ...] = added(())
+    clashes: tuple[Clash, ...] = added(())
+    echoes: tuple[Echo, ...] = added(())
 
 
 # ---- 接续 ----
@@ -279,7 +345,8 @@ class Continuation:
     """从 parent 开出的接续运行。candidates 是用户指定的父版，resumed 是续做的机会，都写父运行里的位置。
 
     views 是获准补图的“方案/视图”，为空表示带来的方案缺哪张必要的图就补哪张。
-    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。
+    goal 是这次连同带来的一共要几套。写了就以它为准，委托里原来的数不改，再往后接续也沿用。
+    unsure 是锁定的那一版没有一起带来、而在父运行里已经待复核的锁定（关系 → 原因）。basis 是为什么先接着做这几版。
     """
 
     schema: Literal["continuation/1"]
@@ -288,6 +355,8 @@ class Continuation:
     resumed: tuple[str, ...] = ()
     views: tuple[str, ...] | None = None
     unsure: dict[str, str] = field(default_factory=dict)
+    basis: str | None = added(None)
+    goal: Goal | None = added(None)
 
 
 # ---- C05、C06：特征与比较 ----
@@ -329,7 +398,7 @@ class Gap:
 
 @dataclass(frozen=True)
 class Doubt:
-    """方案要守住的锁定待复核。用户重新锁定或解除之前，不判它合格。"""
+    """这一版先不判合格：要守住的锁定待复核，等用户重新锁定或解除；或作者标明的成立条件放错了栏，等主责改一版放回去。"""
 
     candidate: str
     reason: Verbatim
@@ -337,7 +406,10 @@ class Doubt:
 
 @dataclass(frozen=True)
 class Found:
-    """一项新关系和它的来源：reserved 按专业方声明的操作主动寻找，free 出自不指定做法的机会，natural 是别的任务自然带出的。"""
+    """一项新关系和它的来源：reserved 按专业方声明的操作主动寻找，free 出自不指定做法的机会，natural 是别的任务自然带出的。
+
+    lack 是图还证明不了它的原因。有这一项的不算新增，也不凭它判同判异。
+    """
 
     id: str
     relation: str
@@ -346,6 +418,7 @@ class Found:
     where: str
     source: Literal["reserved", "free", "natural"]
     level: Level
+    lack: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -424,8 +497,9 @@ class CompareResult:
 class Progress:
     """一个输出位置的进展。unclear 为结果不明，stopped 为撤权或授权到期，misdelivered 为收到的与实发不符。
 
-    visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
+    sent 表示真的交出去过：执行端收下过，或说不清收没收下。能证明从未收下的不算。visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
     revised 是 candidates 里由主责改出来的几版，它们不是任务的原返，不能说明任务做出了什么。
+    declined 是创作者答复这个方向做不成立的原因，这时没有候选。
     """
 
     position: str
@@ -438,6 +512,7 @@ class Progress:
     note: Verbatim | None = None
     barred: Verbatim | None = None
     revised: tuple[str, ...] = ()
+    declined: Verbatim | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -528,12 +603,13 @@ class Action:
 
 @dataclass(frozen=True)
 class Due:
-    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案，一个方案只抵一项，不因兼有几种作用重复计数。"""
+    """约定需要的一类作用现在交得出几个。candidates 是抵上的合格方案。要独占一份的，那一份只抵这一项；可以兼证的（shared），同一份也能给别的、同样可以兼证的作证。"""
 
     relation: str
     effect: str
     count: int
     candidates: tuple[str, ...]
+    shared: bool | None = added(None)
 
     @property
     def short(self) -> int:
@@ -557,6 +633,35 @@ class AdvanceResult:
     due: tuple[Due, ...] = ()
     promised: tuple[Due, ...] = ()
     complete: bool = False
+
+
+@dataclass(frozen=True)
+class Repeat:
+    """实际成果里反复出现的一处。只是线索，核过来源、是否必要、有没有挡住选择之后才有结论。
+
+    kind：single 同一项关系反复落在同一种作用上，pairing 单项分散、两项的搭配却总是同一种，mechanism 作用不同、靠的却是同一种机制，
+    premise 委托没有提出、成果却共同采用。ruling：necessary 必要的共同点，不算固着，open 可以另试，noted 说不清，只留记录。没有核过为空。
+    """
+
+    kind: Literal["single", "pairing", "mechanism", "premise"]
+    text: Verbatim
+    tasks: tuple[str, ...]
+    candidates: tuple[str, ...]
+    ruling: Literal["necessary", "open", "noted"] | None = None
+    why: Verbatim | None = None
+
+
+@dataclass(frozen=True)
+class RecurResult:
+    """mechanisms 是归纳出的机制 → 靠它的方案，连没有集中的也列。clash 是哪几份不能同时采用，没有核过为空。"""
+
+    status: Status
+    repeats: tuple[Repeat, ...] = ()
+    mechanisms: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    clash: Clash | None = None
+    needs: tuple[Question, ...] = ()
+    used: tuple[str, ...] = ()
+    reasons: tuple[str, ...] = ()
 
 
 # ---- C08：反馈改派 ----
@@ -641,13 +746,20 @@ class ReassignResult:
 
 @dataclass(frozen=True)
 class DeliveryPolicy:
-    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。"""
+    """展示策略，只影响清单。top 是每个方向最多几个，写空就是全部列出。total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。
+
+    skip 是这次不列的几份：以前交过，用户要换一批。与它们确认可以互换的也不列，不拿同一个主意换个编号再交一次。
+    keep 是换一批时用户点名留下的几版，一定照列这几版本身，不由别的代表，也不因为同组的交过就跳过。
+    """
 
     level: str = "L2"
-    top: int = 3
+    top: int | None = 3
     total: int | None = None
     directions: tuple[str, ...] = ()
     seed: int = 0
+    first: tuple[str, ...] = added(())
+    skip: tuple[str, ...] = added(())
+    keep: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -677,10 +789,13 @@ class Held:
 
 @dataclass(frozen=True)
 class DirectionView:
+    """label 只给矩阵里没有的方向写，说明是哪一处新关系。"""
+
     direction: str
     level: str
     shown: tuple[str, ...]
     held: tuple[Held, ...]
+    label: str | None = added(None)
 
 
 @dataclass(frozen=True)

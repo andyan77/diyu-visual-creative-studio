@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -40,6 +41,12 @@ CREATE TABLE events (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, request_id TEXT, kind TEXT NOT NULL,
   body TEXT NOT NULL, at REAL NOT NULL);
 """
+
+
+# 只加快查找，不改内容，旧数据打开时补上，旧版照样能用。
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS events_of_request ON events (request_id)", "CREATE INDEX IF NOT EXISTS requests_of_run ON requests (run_id, position)",
+    "CREATE INDEX IF NOT EXISTS events_of_run ON events (run_id, kind)", "CREATE INDEX IF NOT EXISTS records_of_key ON records (kind, key)")
 
 
 class Busy(Exception):
@@ -96,6 +103,8 @@ class Store:
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             elif version != SCHEMA_VERSION:
                 raise RuntimeError(f"数据格式版本 {version} 不受支持，原数据未改动")
+            for statement in INDEXES:
+                db.execute(statement)
 
     def lease(self, run_id: str) -> Lease:
         return self._leases.setdefault(run_id, Lease(self.locks / f"{text_digest(run_id)}.lead"))
@@ -149,23 +158,38 @@ class Store:
 
     def keep(self, content: str | bytes) -> str:
         """写入原件并读回校验，成功后返回可登记的引用。文字和图片都按字节保存。"""
-        data = content.encode("utf-8") if isinstance(content, str) else content
-        ref = hashlib.sha256(data).hexdigest()
-        target = self.originals / ref
-        if not target.exists():
+        return self.keep_all([content])[0]
+
+    def keep_all(self, contents) -> list[str]:
+        """一次写入几份原件。每份各自落盘，目录最后落盘一次，全部读回校验之后才返回引用。"""
+        def put(content: str | bytes) -> tuple[str, bool]:
+            data = content.encode("utf-8") if isinstance(content, str) else content
+            ref = hashlib.sha256(data).hexdigest()
+            target = self.originals / ref
+            if target.exists():
+                return ref, False
             draft = self.originals / f".{ref}.{uuid.uuid4().hex}"
             with open(draft, "wb") as file:
                 file.write(data)
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(draft, target)
+            return ref, True
+        contents = list(contents)
+        if len(contents) > 1:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                found = list(pool.map(put, contents))
+        else:
+            found = [put(content) for content in contents]
+        if any(new for _, new in found):
             folder = os.open(self.originals, os.O_RDONLY)
             try:
                 os.fsync(folder)
             finally:
                 os.close(folder)
-        self.fetch_bytes(ref)
-        return ref
+        for ref in dict.fromkeys(ref for ref, _ in found):
+            self.fetch_bytes(ref)
+        return [ref for ref, _ in found]
 
     def fetch(self, ref: str) -> str:
         return self.fetch_bytes(ref).decode("utf-8")

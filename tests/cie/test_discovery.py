@@ -130,15 +130,16 @@ class FoundTest(unittest.TestCase):
     def test_a_confirmed_discovery_competes_without_touching_the_matrix(self):
         desk = self.desk()
         listed = desk.deliver()
-        self.assertIn(("丙", [(OPEN, 1, ())]), shown(listed))
-        self.assertEqual({item.direction for item in listed.delivery.directions}, {"看ra", "看rb", OPEN})
         found = next(item.discovery for item in desk.observe().features if item.candidate == "丙")
+        self.assertIn(("丙", [(found.id, 1, ())]), shown(listed))
+        self.assertEqual({item.direction for item in listed.delivery.directions}, {"看ra", "看rb", found.id})
+        self.assertIn(NEW["relation"], next(item.label for item in listed.delivery.directions if item.direction == found.id))
         self.assertEqual((found.source, found.level, found.id[:2]), ("free", "confirmed", "N-"))
         self.assertNotIn("discovery", desk.rules)
 
     def test_no_discovery_is_a_valid_result(self):
         desk = self.desk(new=None)
-        self.assertNotIn(OPEN, {item.direction for item in desk.deliver().delivery.directions})
+        self.assertEqual({item.direction for item in desk.deliver().delivery.directions}, {"看ra", "看rb"})
         self.assertIn("开放发现这次没有得到新关系，属于允许的结果，不因此加跑", [item.reason for item in desk.follow().actions])
 
     def test_open_chances_are_not_counted_as_a_direction(self):
@@ -148,10 +149,10 @@ class FoundTest(unittest.TestCase):
     def test_quality_still_decides(self):
         listed = self.desk(verdict="rejected").deliver()
         self.assertNotIn("丙", [name for name, _ in shown(listed)])
-        self.assertIn("未达底线", reasons(listed)[OPEN]["丙"])
+        self.assertIn("未达底线", next(held["丙"] for held in reasons(listed).values() if "丙" in held))
 
     def test_any_task_may_find_something_and_it_is_not_merged_away(self):
-        """两案的已列作用完全相同，其中一案另有新关系，就不再问能否互换。"""
+        """两案的已列作用完全相同，其中一案另有对方没有做到的新关系，就不再问能否互换。"""
         works = {"甲": {"effects": {"ra": "e1"}}, "乙": {"task": ("ra", "Invert"), "effects": {"ra": "e1"}}}
         plain, found = Desk(works), Desk({**works, "乙": {**works["乙"], "discovery": NEW}})
         plain.deliver(), found.deliver()

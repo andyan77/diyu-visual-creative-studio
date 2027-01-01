@@ -16,8 +16,11 @@ Mode = Literal["PREPLAN", "FEEDBACK_REASSIGN"]
 
 @dataclass(frozen=True)
 class Fact:
+    """value 是能直接拿来判断的那个值，供专业声明的适用条件用。没有写就只有文字。"""
+
     id: str
     text: str
+    value: str | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -38,15 +41,6 @@ class Chosen:
 
 
 @dataclass(frozen=True)
-class RequiredTask:
-    """必保任务。不写 operator 时，该方向任一操作都算满足。写了 states 的，任务须正好取了点名的这几个状态。"""
-
-    direction: str
-    operator: str | None = None
-    states: tuple[Chosen, ...] = added(())
-
-
-@dataclass(frozen=True)
 class Aim:
     """某项关系上的一类作用。"""
 
@@ -55,12 +49,55 @@ class Aim:
 
 
 @dataclass(frozen=True)
+class RequiredTask:
+    """必保任务。不写 operator 时，该方向任一操作都算满足。写了 states 的，任务须正好取了点名的这几个状态。
+
+    aim 写明要冲着哪一类作用去。同一方向、同一操作有几项只给问题的任务时，靠它分清是哪一项。
+    """
+
+    direction: str
+    operator: str | None = None
+    states: tuple[Chosen, ...] = added(())
+    aim: Aim | None = added(None)
+
+
+@dataclass(frozen=True)
 class Want:
-    """委托需要的一类作用，和至少要几个合格的方案。"""
+    """委托需要的一类作用，和至少要几个合格的方案。
+
+    shared 写 true：同一份方案可以同时给这一项和别的、同样写了 true 的约定作用作证。不写或写 false，这一项要独占一份，那一份不再抵任何别的。
+    同一类要几个的，总是几份不同的方案。
+    """
 
     relation: str
     effect: str
     count: int = 1
+    shared: bool | None = added(None)
+
+
+Rule = Literal["about", "exact", "least", "most"]
+Force = Literal["must", "forbid", "prefer", "reference", "open", "differ"]
+
+
+@dataclass(frozen=True)
+class Goal:
+    """用户要交付几套。rule 是这个数怎么算：about 只说了一个数目，exact 恰好，least 至少，most 最多。quote 是原话。
+
+    它是要交的套数，不是探索几次，也不是授权：安排几次由应用入口和规划据此推算，写在计划里。
+    """
+
+    count: int
+    rule: Rule = "about"
+    quote: str | None = None
+
+
+@dataclass(frozen=True)
+class Ideas:
+    """约定要几种实质不同的，和这个数怎么算。loose 是没有另外写明几种，只是说套数的那一句要彼此不同：报实得几种，不写成欠几种。"""
+
+    count: int
+    rule: Rule
+    loose: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,6 +107,7 @@ class Requirement:
     quote 是委托里的原话。alone 表示两次互不相见的列举里只有一次列出它。
     required 管哪些任务必须派出去，派发前核。wanted 管成果里哪类作用至少要几个合格的，成果判过之后核。
     distinct 是这句原话里写明的数目：至少要几个明显不同的方案。原话没有写数目的不填。
+    between 是几份之间要一起变的几项关系，单看一份看不出来：要有同一对合格方案，在这几项上都确证不同。成果判过之后核。
     """
 
     id: str
@@ -82,6 +120,14 @@ class Requirement:
     open: str | None = None
     why: str | None = None
     distinct: int | None = added(None)
+    between: tuple[str, ...] = added(())
+    # distinct 那个数怎么算，原话里说的。
+    rule: Rule | None = added(None)
+    # 这句说的是几份之间怎样才算不同：只在这几项关系上不同的不算。只说要明显不同、没有说怎样才算的为空列表。不是这类要求的为空。
+    minor: tuple[str, ...] | None = added(None)
+    # 委托说这件事的强度，取值与 Ask.force 相同。each 是每一份都要守，还是整批里有就行。读不准的不填。
+    force: Force | None = added(None)
+    each: bool | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -98,12 +144,68 @@ class Prepared:
     """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。
 
     separate 是委托里说各项能不能分开交的那句原话，委托没有说就为空。
+    browse 为 all 的，清单缺省全部列出：新的开放单品搭配按这条，别的委托缺省每个方向 3 个。
+    pinned 是程序为了不让约定作用被挤掉而写成必保的几项。它们只保证排得上，不是用户点名要的做法，那一类作用由别的方案交出来了也算数。
     """
 
     commission_ref: str
     requirements: tuple[Requirement, ...]
     confirmed: Confirmed | None = None
     separate: str | None = None
+    pinned: tuple[RequiredTask, ...] = added(())
+    browse: Literal["all"] | None = added(None)
+
+
+@dataclass(frozen=True)
+class Part:
+    """一件东西的一个部位能不能做到某件事，例如一条下缘能不能单独收放。
+
+    id 认的是部位本身：同一个部位在几处被引用只算一个。holds 没有依据就写 unknown 或不写，不当成能，也不当成不能。
+    """
+
+    id: str
+    can: str
+    holds: Literal["yes", "no", "unknown"] = "unknown"
+    basis: str | None = None
+
+
+@dataclass(frozen=True)
+class Thing:
+    """本案的一件东西。core 是核心商品，states 是它已经定下的专业状态。choice 是可以选用的，放进 slots 里的变量，不等于要用。
+
+    reference 只供参考，不进计算，也不是必选。parts 没有写是没有提供部位资料，写成空的是确认没有这样的部位。
+    facts 是只属于这一件的事实，编号照专业声明的输入写。同一条写了两个不同的值就是有冲突。
+    """
+
+    id: str
+    text: str
+    role: Literal["core", "choice", "reference"]
+    slots: tuple[str, ...] = ()
+    states: tuple[Chosen, ...] = ()
+    parts: tuple[Part, ...] | None = None
+    source: str | None = None
+    facts: tuple[Fact, ...] = added(())
+
+
+@dataclass(frozen=True)
+class Ask:
+    """委托方自己写成字段的一条要求。quote 是委托里的原话。
+
+    must 必须，forbid 不许，prefer 是偏好、可以不照，reference 只作参考，open 留给创作者定，
+    differ 说的是几份之间怎样才算不同（minor）或哪几项要一起变（between）。
+    states 是说到的专业状态。must 写了同一个变量的几个状态，就是只能从中取。need 是人真要做的那件事，照专业声明里的编号写。
+    """
+
+    id: str
+    quote: str
+    text: str
+    force: Force
+    states: tuple[Chosen, ...] = ()
+    need: str | None = None
+    required: tuple[RequiredTask, ...] = ()
+    wanted: tuple[Want, ...] = ()
+    between: tuple[str, ...] = ()
+    minor: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +215,8 @@ class Commission:
     反馈改派须写明 wanted。wait_s 是留作改派的机会从首次派发起最多等多少秒，到时没有结论就按原计划派发。
     opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
     separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
-    distinct 是至少要几个合格且实质不同的方案，只由应用入口在成果判过之后核。它不是机会数，不会因此多派。
+    distinct 是至少要几个合格且实质不同的方案，由应用入口在成果判过之后核。只写它不会因此多派，与 goal 同写时按两个数里大的安排。
+    goal 是要交付几套和这个数怎么算。没有写明 opportunities 时，安排几次由它推算。只写它，一套就是一份合格的方案，不要求彼此实质不同；要求不同的另写 distinct。
     """
 
     schema: Literal["commission/1"]
@@ -141,6 +244,41 @@ class Commission:
     separate: bool | None = added(None)
     prepared: Prepared | None = added(None)
     distinct: int | None = added(None)
+    goal: Goal | None = added(None)
+    # 要求和东西已经写成字段的。asks 写了（空的也算）就是要求都在这里，不再从文字里抽取。
+    asks: tuple[Ask, ...] | None = added(None)
+    things: tuple[Thing, ...] = added(())
+
+    @property
+    def suits(self) -> int | None:
+        """合格的至少要几套，按各份方案的身份数，不管彼此是不是实质不同。最多几套不是至少要做到的数。"""
+        return self.goal.count if self.goal and self.goal.rule != "most" else None
+
+    @property
+    def whole(self) -> bool:
+        """没有另约每个方向最多几个时，清单全部列出：开放的单品搭配，由 prepare 核过写明。没有经过 prepare 的，写明恰好一件核心商品就按这条。"""
+        return self.prepared.browse == "all" if self.prepared else sum(item.role == "core" for item in self.things) == 1
+
+    @property
+    def ideas(self) -> Ideas | None:
+        """约定要几种实质不同的，没有约定为空。判断、提示、接续和派发都读它，不各自拿套数再推一遍。
+
+        写明了几种的照写明的。没有写明，而说套数的那一句同时说了要彼此不同的，照那一句的数和说法（大约、恰好）。别的句子说怎样算不同的，不算。
+        """
+        goal = self.goal if self.goal and self.goal.rule != "most" else None
+        if self.distinct:
+            return Ideas(self.distinct, goal.rule if goal and goal.count == self.distinct else "least")
+        said = self.asks if self.asks is not None else self.prepared.requirements if self.prepared else ()
+        return Ideas(goal.count, goal.rule, True) if goal and together(goal, said) else None
+
+
+def together(goal: Goal, said) -> bool:
+    """这几条要求里，有没有一条就是说套数的那一句，说的又是彼此不同。不看字眼：从原话读出的看它有没有数目，写成字段的看引的是不是同一句。
+
+    只说怎样才算不同（minor）、哪几样要一起变（between）的，夹在同一句里也不算。
+    """
+    return any(item.force == "differ" and not item.between and not item.minor and bool(
+        item.distinct if isinstance(item, Requirement) else goal.quote and (item.quote in goal.quote or goal.quote in item.quote)) for item in said)
 
 
 @dataclass(frozen=True)
@@ -205,7 +343,7 @@ class SearchSpec:
     """本次搜索已冻结的唯一规范，所有默认值均已补齐。
 
     round 大于 1 是接续：只做 fill（获准补的缺项，一条占一次机会）和 resumed，不重新探索。
-    tried 是前面各次运行派发过的任务。past 是带来的旧任务当时带着的锁定要求，只用来读懂它们，不表示现在还有效。
+    做过哪些任务不写在这里，每次规划时从执行记录取。tried 是 1.3.0 以前留下的副本，只为读得出旧规范，不写也不用，规划时有它又没有另给 explored 就拒绝。past 是带来的旧任务当时带着的锁定要求，只用来读懂它们，不表示现在还有效。
     现在有效的锁定不在这里，封存计划时才写进计划。
     """
 
@@ -238,6 +376,15 @@ class SearchSpec:
     # 机会是试排定下的，写明怎样算出来。
     estimate: str | None = added(None)
     separate: bool | None = added(None)
+    goal: Goal | None = added(None)
+    # 委托写明只在这几项关系上不同不算不同。
+    minor: tuple[str, ...] = added(())
+    # 委托写明的东西：身份、已经定下的状态和只属于它的事实。各角色都从这里取，以前冻结的没有。
+    things: tuple[Thing, ...] = added(())
+    # 清单缺省全部列出。新委托冻结时定一次，以前冻结的没有写，照原来每个方向 3 个。
+    browse: Literal["all"] | None = added(None)
+    # 可选的要比交付的多时，一共要做到几份。
+    pool: int | None = added(None)
 
     def bound(self, constraints) -> SearchSpec:
         """只留这些编号的固定项。各项任务带着的不同：锁定之前派发的，不受后来的锁定约束。"""
@@ -255,20 +402,24 @@ class View:
 
 
 @dataclass(frozen=True)
-class State:
-    """专业变量的一个可选状态。same_as 声明与同一变量的另一状态等义，不增加机会。"""
-
-    id: str
-    text: str
-    same_as: str | None = None
-
-
-@dataclass(frozen=True)
 class Basis:
     """所依据的专业资料条目，text 是原文。"""
 
     id: str
     text: str
+
+
+@dataclass(frozen=True)
+class State:
+    """专业变量的一个可选状态。same_as 声明与同一变量的另一状态等义，不增加机会。
+
+    basis 是只属于这个状态的专业原文，取了它才随任务送到。整个变量共用的依据写在变量上。
+    """
+
+    id: str
+    text: str
+    same_as: str | None = None
+    basis: tuple[Basis, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -333,13 +484,17 @@ class Condition:
 
 @dataclass(frozen=True)
 class Adjustment:
-    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。"""
+    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。
+
+    needs 是限定时另外还要成立的输入，编号照专业声明写，都是真假值。原来的条件照旧。
+    """
 
     change: Literal["add", "stop", "limit"]
     item: str
     by: str
     basis: str
     text: str | None = None
+    needs: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -455,10 +610,12 @@ class Question:
     """需要有资格的人回答的一个判断。ID 由问题和材料算出。
 
     response 只重核响应，用在以前观察时没有给出任务要求的方案上，回答写成不带作用的 Observation。
+    habit 请没有看过矩阵的一方归纳一批成果的共同点，origin 请主责核其中一处从哪来，clash 请主责核哪几份不能同时采用，
+    echo 请主责核别的几份有没有也做到同一处新关系。
     """
 
     id: str
-    kind: Literal["shared_limit", "viewing", "observation", "response", "appraisal", "interchange", "ranking", "merge", "finding", "reassign"]
+    kind: Literal["shared_limit", "viewing", "observation", "response", "appraisal", "interchange", "ranking", "merge", "finding", "reassign", "habit", "origin", "clash", "echo"]
     subject: str
     text: str
     answer_by: str
@@ -562,6 +719,37 @@ class Amounts:
 
 
 @dataclass(frozen=True)
+class Stop:
+    """整程计划做到第 end 行停下，累计做到多少：轮到的状态和参数取值、两两搭配、关键联合各几种。
+
+    fresh 是这一批新见的关键联合。uneven 是同一个轴上用得最多和最少的取值差几次，apart 是各项操作之间差几行。
+    """
+
+    end: int
+    values: int
+    pairs: int
+    joints: int
+    fresh: int
+    uneven: int
+    apart: int
+
+
+@dataclass(frozen=True)
+class Course:
+    """机会多于一批时的整程计划。batch 是一批几行，做完一批可以停下来。stops 是每个可以停下的位置。
+
+    joints 是有依据的关键联合，写作“操作：变量、变量”。possible 是可行的不同命题一共几个，没有逐一核过的为空。
+    order 写明先后次序怎样来的、和什么比过。它只在比过的几种排法里不差，没有证明是全部排法里最好的。
+    """
+
+    batch: int
+    stops: tuple[Stop, ...]
+    joints: tuple[str, ...]
+    possible: int | None
+    order: str
+
+
+@dataclass(frozen=True)
 class TaskPlan:
     """held 是留作反馈改派的机会，写作“批次/机会”。wanted 已换成规范关系。carried 是接续时带来的位置。
 
@@ -591,6 +779,7 @@ class TaskPlan:
     unplanned: tuple[str, ...] = added(())
     isolated: tuple[Isolated, ...] = added(())
     amounts: Amounts | None = added(None)
+    course: Course | None = added(None)
 
 
 @dataclass(frozen=True)

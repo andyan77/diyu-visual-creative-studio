@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from cie.delivery import OVER_TOP, OVER_TOTAL
 from contracts.codec import dump
 from studio.carry import sent
 
 # 接续的计划是按封存时的锁定做的，之后变了就不再照旧发出。
 SHIFTED = "计划是按封存时的锁定做的，锁定后来变了"
+# 别处已经补上或正在补，现在恢复也不会发。
+MET, MADE = "要补的别处已经有了或正在补，没有派发", "同一种做法别处已经做过，没有派发"
 
 # 清单里一版方案要一起留给人看的内容。
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
 
 
-def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts, steps) -> dict:
-    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward），steps 是任何接续之前先要做的。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
+def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, deliveries: dict, chosen: set[str], verdicts, steps, prospects: dict) -> dict:
+    """四类留存，加上说不清结果的和执行失败的位置。waiting 是还没有派发的机会现在怎样接着做（onward），steps 是任何接续之前先要做的。prospects 是值得深化的各份怎样取舍。delivered 和 unshown 按当时交出的清单列，图和判断后来变了也查得到当时的。"""
     delivered, unshown = {}, {}
     for key, content in deliveries.items():
         for item in content["list"]:
@@ -50,13 +54,22 @@ def retained(spec, matrix, plan, sealed, pool: dict, view: dict, waiting: dict, 
         "not_shown_for_limit": [item for name, item in unshown.items() if name not in listed],
         "drafts": [
             *(_draft(item, {place["position"]: place for place in pool["positions"]}) for item in pool["drafts"]),
-            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, "next": route(view["run_id"], steps, f"--candidate {item.candidate}")}
-              for item in verdicts if item.develop)],
+            *({"kind": "to_develop", **_pick(known[item.candidate]), "develop": item.develop, **prospects[item.candidate],
+               "next": _deepen(view["run_id"], steps, item.candidate, prospects[item.candidate])} for item in verdicts if item.develop)],
         "not_sent": unsent,
         "unclear": [
             {"position": item["position"], "state": item["state"], "request_id": item["requests"][-1]["request_id"], "next": item["next"]}
             for item in view["positions"] if item["running"] or item["state"] in ("unknown", "unresolved", "abandoned") or item["state"] == "failed" and not item["items"]],
     }
+
+
+def _deepen(run_id: str, steps, name: str, prospect: dict) -> str:
+    """值得深化的一份怎样接着做。已经带走的去那边看，放不下的先写差多少。"""
+    if taken := prospect.get("taken"):
+        return f"已由运行 {'、'.join(item['run'] for item in taken)} 带去接着做，用 shelf --run {taken[-1]['run']} 查看"
+    short = "、".join(f"{'图' if key == 'images' else '调用'}还差 {amount}" for key, amount in prospect.get("short", {}).items())
+    told = f"按这次的授权放不下再做一次（{short}），要用额度够的授权。" if short else ""
+    return f"{told}{route(run_id, steps, f'--candidate {name} --basis 为什么先做这一份')}，再由主责用 revise 改一版。原来的方案和图照留，不重做"
 
 
 def _draft(item: dict, places: dict[str, dict]) -> dict:
@@ -69,11 +82,21 @@ def _draft(item: dict, places: dict[str, dict]) -> dict:
     return {"kind": "incomplete", **item, "next": place["next"]}
 
 
-def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: str | None, kept: tuple | None, first: dict[str, tuple[str, ...]]) -> dict[str, dict]:
+@dataclass(frozen=True)
+class Barred:
+    """一个机会现在不该再发。kind 是哪一种：不缺了（MET），还是同一项做过了（MADE）。runs 是在补同一类作用的各次运行。"""
+
+    kind: str
+    why: str
+    runs: str = ""
+
+
+def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: str | None, kept: tuple | None, first: dict[str, tuple[str, ...]], met: dict[str, Barred]) -> dict[str, dict]:
     """还没有派发的机会 → 为什么没有派发，怎样接着做。每条都照做得通。
 
     moved 是已由接续运行接过去的，shifted 表示锁定在封存之后变了，closed 是原运行现在不能派发的原因。
     kept 是留着等改派的机会和它接下来怎样。first 是各机会接续之前先要做的，由与执行时相同的判断给出。先要做的相同的写成一条命令。
+    met 是现在恢复也不会发的机会和原因，由派发前的同一道核对给出。
     """
     revoked, found, groups, tasks = {item["position"] for item in view["revoked"]}, {}, {}, {task.id: task for task in plan.tasks}
     for row in plan.rows:
@@ -86,12 +109,12 @@ def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: st
         elif any(name.startswith(f"{place}/") for name in revoked):
             found[place] = {"reason": "已由用户单独撤权，没有派发", "next": f"不能原样续做。{refill(run_id, row.fills, tasks[row.task_id], first[place])}"}
         else:
-            groups.setdefault((kept[1] if kept and kept[0] == place else None, first[place]), []).append(place)
-    for (waiting, steps), places in groups.items():
+            groups.setdefault((kept[1] if kept and kept[0] == place else None, first[place], met.get(place)), []).append(place)
+    for (waiting, steps, enough), places in groups.items():
         names = "、".join(places)
-        here = f"现在不能在原运行派发：{closed}" if closed else "锁定回到封存时那样，执行 resume 就接着发" if shifted else waiting or "可以在原运行执行 resume"
-        told = f"{f'{SHIFTED}，{names} 不再照旧发出，已经发出的照旧。' if shifted else ''}{here}。要另行接续 {names}：{route(run_id, steps, ' '.join(f'--resume {place}' for place in places))}"
-        found |= {place: {"reason": "；".join(filter(None, [SHIFTED if shifted else None, closed and f"没有派发，{closed}"])) or "计划了还没有派发", "next": told} for place in places}
+        here = f"现在不能在原运行派发：{closed}" if closed else "锁定回到封存时那样，执行 resume 就接着发" if shifted else f"{enough.why}。现在不用做" if enough and enough.kind == MET else f"{enough.why}。还缺的，接续时另排没有做过的" if enough else waiting or "可以在原运行执行 resume"
+        told = f"{f'{SHIFTED}，{names} 不再照旧发出，已经发出的照旧。' if shifted else ''}{here}。{('仍想多做' if enough.kind == MET else '仍想照原样再做一次') if enough else '要另行接续'} {names}：{route(run_id, steps, ' '.join(f'--resume {place}' for place in places))}"
+        found |= {place: {"reason": "；".join(filter(None, [SHIFTED if shifted else None, closed and f"没有派发，{closed}"])) or (enough.kind if enough else "计划了还没有派发"), "next": told} for place in places}
     return found
 
 
@@ -154,4 +177,4 @@ def traced(found: dict, inputs: dict, plan, content_of) -> dict:
 
 
 # 清单依据的判断和用户确认，各存在这些种类里。
-JUDGED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "finding", "merge", "rehearsal-merge", "reassign", "rehearsal-reassign")
+JUDGED = ("judgment", "viewing", "observation", "appraisal", "interchange", "ranking", "echo", "finding", "merge", "rehearsal-merge", "reassign", "rehearsal-reassign")

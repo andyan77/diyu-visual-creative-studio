@@ -1,0 +1,46 @@
+{
+  "schema": "declared/1",
+  "material": "403dced7fefff297d5a9c476800a817b18cfab247c3e12332ff7319e0cd85646",
+  "confirmed": {"by": "样例维护方", "basis": "为演示和测试编写，不是正式专业声明", "stand_in": true},
+  "entries": [
+    {"entry": "L1", "roles": ["calc"], "quote": "L1 开合：外套可以全部扣上，也可以敞开。", "name": "开合"},
+    {"entry": "L2", "roles": ["calc"], "quote": "L2 下装：直筒裤和长裙都可以配。", "name": "下装"},
+    {"entry": "L3", "roles": ["calc"], "quote": "L3 内层：可以穿单层，也可以穿两层。", "name": "内层"},
+    {"entry": "L4", "roles": ["calc"], "quote": "L4 下缘处理：齐平收在一处、上短下长、全部垂落，或者上下两层下缘分别收放。", "name": "下缘处理"},
+    {"entry": "L5", "roles": ["bound"], "quote": "L5 分别收放的条件：上下两层下缘分别收放，要有两条不同的下缘，而且各自能单独处理。哪一层在外都可以。", "name": "分别收放的条件"},
+    {"entry": "L6", "roles": ["draw"], "quote": "L6 惯例：长裙通常不配敞开的外套。", "name": "惯例"},
+    {"entry": "L7", "roles": ["calc", "observe"], "quote": "L7 久走：要走很久的，开合、下装和鞋要一起看。", "name": "久走"},
+    {"entry": "L8", "roles": ["calc", "observe"], "quote": "L8 见人：要正式见人的，开合、内层和鞋要一起看。", "name": "见人"},
+    {"entry": "L9", "roles": ["calc"], "quote": "L9 鞋：平底、低跟和短靴。", "name": "鞋"},
+    {"entry": "L10", "roles": ["calc"], "quote": "L10 穿着者：穿的人想显得亲近，或者想保持距离。", "name": "穿着者"}
+  ],
+  "variables": [
+    {"id": "front", "label": "开合", "basis": ["L1"], "options": [{"id": "closed", "text": "全部扣上"}, {"id": "open", "text": "敞开"}]},
+    {"id": "lower", "label": "下装", "basis": ["L2"], "options": [{"id": "trousers", "text": "直筒裤"}, {"id": "skirt", "text": "长裙"}]},
+    {"id": "inner", "label": "内层", "basis": ["L3"], "options": [{"id": "shirt", "text": "单层衬衫", "parts": [{"id": "衬衫下缘", "can": "单独收放", "holds": "yes"}]}, {"id": "knit", "text": "单层针织", "parts": [{"id": "针织下缘", "can": "单独收放", "holds": "yes"}]}, {"id": "shirt_vest", "text": "衬衫外穿背心，下缘分开", "parts": [{"id": "衬衫下缘", "can": "单独收放", "holds": "yes"}, {"id": "背心下缘", "can": "单独收放", "holds": "yes"}]}, {"id": "vest_shirt", "text": "背心外穿衬衫，下缘分开", "parts": [{"id": "背心下缘", "can": "单独收放", "holds": "yes"}, {"id": "衬衫下缘", "can": "单独收放", "holds": "yes"}]}]},
+    {"id": "hem", "label": "下缘处理", "basis": ["L4", "L5"], "options": [{"id": "level", "text": "齐平收在一处"}, {"id": "step", "text": "上短下长"}, {"id": "loose", "text": "全部垂落"}, {"id": "apart", "text": "上下两层下缘分别收放"}]},
+    {"id": "shoe", "label": "鞋", "basis": ["L9"], "options": [{"id": "flat", "text": "平底鞋"}, {"id": "low", "text": "低跟鞋"}, {"id": "boot", "text": "短靴"}]},
+    {"id": "wearer", "label": "穿着者", "basis": ["L10"], "options": [{"id": "near", "text": "想显得亲近"}, {"id": "far", "text": "想保持距离"}]}
+  ],
+  "relations": [
+    {"id": "build", "label": "整身层次", "dimensions": ["front", "lower", "inner", "hem"], "observe": "看外套、内层和下装的下缘怎样分出层次", "confirmed_by": "text", "effects": [{"id": "one", "text": "一整片"}, {"id": "steps", "text": "分出几段"}, {"id": "split", "text": "上下各自收放"}]},
+    {"id": "walk", "label": "走得久", "dimensions": ["front", "lower", "shoe"], "observe": "看走了很久以后，开合、下装和鞋还合不合用", "confirmed_by": "text", "effects": [{"id": "easy", "text": "走得开"}, {"id": "held", "text": "迈步受限"}]},
+    {"id": "meet", "label": "见人", "dimensions": ["front", "inner", "shoe"], "observe": "看开合、内层和鞋合起来显得多正式", "confirmed_by": "text", "effects": [{"id": "formal", "text": "正式"}, {"id": "casual", "text": "随意"}]},
+    {"id": "whole", "label": "整身印象", "dimensions": ["front", "lower", "inner", "shoe", "wearer"], "observe": "看整身让人觉得亲近还是疏远", "confirmed_by": "text", "effects": [{"id": "near", "text": "亲近"}, {"id": "far", "text": "疏远"}]}
+  ],
+  "directions": [
+    {"id": "layers", "relation": "build", "label": "层次", "operators": [{"op": "Recombine", "text": "重新安排外套、内层、下装和下缘的层次", "scope": "整身", "varies": ["front", "lower", "inner", "hem"], "fills": [{"relation": "build", "effect": "one"}, {"relation": "build", "effect": "steps"}, {"relation": "build", "effect": "split"}]}]},
+    {"id": "look", "relation": "whole", "label": "整身", "operators": [{"op": "Vary", "text": "换外套开合、下装、内层和鞋，找出新的整身印象", "scope": "整身", "varies": ["front", "lower", "inner", "shoe"], "fills": [{"relation": "whole", "effect": "near"}, {"relation": "whole", "effect": "far"}]}]}
+  ],
+  "delivery": [
+    {"id": "style", "label": "搭法", "level": "L2", "relations": ["build", "walk", "meet", "whole"]}
+  ],
+  "laws": [
+    {"id": "two_hems", "entry": "L5", "on": [{"dimension": "hem", "state": "apart"}], "able": {"can": "单独收放", "count": 2, "among": ["inner"]}, "why": "上下两层下缘分别收放，要有两条不同的下缘，各自能单独处理"},
+    {"id": "skirt_open", "entry": "L6", "force": "usual", "on": [{"dimension": "lower", "state": "skirt"}, {"dimension": "front", "state": "open"}], "why": "长裙通常不配敞开的外套"}
+  ],
+  "needs": [
+    {"id": "long_walk", "entry": "L7", "text": "要走很久", "relation": "walk"},
+    {"id": "formal_meeting", "entry": "L8", "text": "要正式见人", "relation": "meet"}
+  ]
+}

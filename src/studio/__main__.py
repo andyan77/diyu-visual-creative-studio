@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -63,8 +64,11 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--material-name", help="资料叫什么，不写就用文件名")
     command.add_argument("--material-version", default="未写明", help="资料是哪一版")
     command.add_argument("--inventory", type=Path, help="资料方自己给的条目清单，不写就请模型列一次")
+    command.add_argument("--declared-sha256", help="获准那一份专业声明文件的校验值。写了就先核对，不是那一份就不用。原文和摘要一起换过的，只有这样认得出")
+    command.add_argument("--declared", type=Path, help="这版资料的专业声明，由专业方确认。写了就由程序逐案求值，只有声明里没有的才请模型看")
     command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
-    command.add_argument("--before", type=Path, help="旧的 usage.json。写了就列出换资料之后哪些条目和方向变了")
+    command.add_argument("--before", type=Path, help="上一次的 usage.json 或 intake.json。写了就列出委托和资料各变了什么")
+    command.add_argument("--intake", action="store_true", help="只做委托接收：列出每条要求和依据、数目、分交、还没有澄清的，写出 intake.json 就停。之后去掉它再执行一次，接着往下做，问过的不再问")
     command.add_argument("--confirm", metavar="依据", help="看过要求清单和委托原文，确认要求列全了，写一句依据")
     command.add_argument("--rehearse", action="store_true", help="这句确认是演练，不算用户的决定")
     command = commands.add_parser("extend", help="从一次已有的运行接续：开新运行，带来指定的方案和决定，只补获准的缺项")
@@ -73,11 +77,13 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--grant", type=Path, required=True, help="这次用的授权，可以是原来那份")
     command.add_argument("--candidate", action="append", help="从哪一版接着做，可写多次。不写就带来现在的全部方案")
     command.add_argument("--fill", action="append", type=aim, default=[], metavar="关系=作用", help="补一个这类作用的方案，占一次机会。要补几个就写几次")
+    command.add_argument("--count", type=int, metavar="套数", help="连同带来的一共要几套，只新做还差的，以前派发过的不重做。与 --fill、--resume 分开用")
     command.add_argument("--resume", action="append", default=[], metavar="批次/机会", help="续做那次计划里还没有派发的一项，例如 b1/o3")
     command.add_argument("--view", action="append", default=[], metavar="方案/视图", help="准许给带来的方案补哪张图，写 all 表示缺的都补")
     command.add_argument("--matrix", type=Path, help="改用新版矩阵。不写就沿用原来的")
     command.add_argument("--judgments", type=Path, help="主责已作出的判断")
     command.add_argument("--plan-only", action="store_true", help="只核对和规划，不派发")
+    command.add_argument("--basis", help="为什么先接着做这几版。留下来，以后在 shelf 里查得到选了谁、暂缓了谁")
     command = commands.add_parser("lock", help="锁定某一版在一项关系上的作用，例如保留人物只换场景。之后改出的新版都要在图里看得见它")
     command.add_argument("--run", required=True)
     command.add_argument("--candidate", required=True)
@@ -93,12 +99,19 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
     command.add_argument("--level", default="L2", help="交付层级，默认 L2")
-    command.add_argument("--top", type=int, default=3, help="每个方向最多几个，默认 3")
+    command.add_argument("--top", type=int, help="每个方向最多几个。不写时，委托约定了要几套就照套数列，没有约定的每个方向 3 个；开放的单品搭配全部列出")
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
+    command.add_argument("--renew", action="append", metavar="清单", help="换一批：写 all 不再列以前交过的，写清单编号只避开那一份的，可写多次")
+    command.add_argument("--keep", action="append", default=[], metavar="方案", help="换一批时留下这一版，可写多次")
     command.add_argument("--direction", action="append", default=[], help="只看这些交付方向，按给出的次序")
     command.add_argument("--seed", type=int, default=0, help="同级展示次序的种子")
     command.add_argument("--rehearse", action="store_true", help="按演练中的确认和选定组织，不读也不改正式的。主责的判断两边共用")
     command.add_argument("--judge", action="store_true", help="缺的判断交给执行端的模型作，结果标明未经校准")
+    command = commands.add_parser("across", help="横着看一批成果：哪里反复出现，两份之间是可互换、互补、冲突、有差别还是说不清。不派发，也不改派")
+    command.add_argument("--run", required=True)
+    command.add_argument("--reviews", type=Path, help="独立归纳、来源核对和能否同时采用的核对")
+    command.add_argument("--judge", action="store_true", help="缺的归纳和核对交给执行端的模型作，会消耗调用次数，结果标明未经校准")
+    command.add_argument("--earlier", action="store_true", help="再与同一项目以前各次的成果对照，看这一次新增了什么机制和有效选择")
     command = commands.add_parser("desk", help="在本机打开选稿网页。只读取和组织已有成果，不触发生成")
     command.add_argument("--run", required=True)
     command.add_argument("--port", type=int, default=0, help="默认自动选一个空闲端口")
@@ -112,6 +125,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--request")
     command.add_argument("--decide", choices=("abandon", "reexecute"), help="放弃，或接受可能重复扣费后再执行一次。原执行未核实停止前仍占并发")
     command.add_argument("--basis", help="决定依据")
+    command.add_argument("--picture", action="append", default=[], metavar="方案/视图", help="另出一张必要视图之外的图，用来看清新关系，可写多次。只出这几张，照常占额度")
     command = commands.add_parser("redo", help="以某请求为前序再执行")
     command.add_argument("--run", required=True)
     command.add_argument("--request", required=True)
@@ -142,22 +156,26 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
     out = options.out.expanduser().resolve()
     if in_repository(out):
         raise Refused("INVALID_INPUT", "结果目录在代码仓库内，请用 --out 指定仓库外的目录")
-    usage = out / "usage.json"
-    if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory")) and (
-            not usage.exists() or load(usage).get("run") != options.run):
+    mark = next((out / f"{name}.json" for name in ("usage", "intake") if (out / f"{name}.json").exists()), None)
+    if any((out / f"{name}.json").exists() for name in ("usage", "commission", "matrix", "inventory", "intake")) and (
+            not mark or load(mark).get("run") != options.run):
         raise Refused("CONFLICT", f"{out} 里已有别的运行写的文件，请换一个目录")
+    if options.declared_sha256 and (not options.declared or hashlib.sha256(options.declared.read_bytes()).hexdigest() != options.declared_sha256.lower()):
+        raise Refused("INVALID_INPUT", "专业声明不是获准的那一份：文件的校验值对不上")
     commission, paths = attach(load(options.commission), options.commission.resolve().parent)
     result = studio.prepare(
         options.run, commission, {
             "name": options.material_name or options.material.stem, "version": options.material_version, "text": options.material.read_text(encoding="utf-8")},
         load(options.grant), options.expert, *(load(path) if path else default for path, default in (
-            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse)
+            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse,
+        declared=load(options.declared) if options.declared else None, intake=options.intake)
     files = result.pop("files", {})
     if files:
         # 图片仍只写本机路径，相对结果目录，所以这份委托可以直接交给 run。
-        files["commission"]["images"] = [
-            {**{name: image[name] for name in ("source", "version", "role")}, "path": os.path.relpath(paths[image["source"]].resolve(), out)}
-            for image in files["commission"].get("images", ())]
+        if "commission" in files:
+            files["commission"]["images"] = [
+                {**{name: image[name] for name in ("source", "version", "role")}, "path": os.path.relpath(paths[image["source"]].resolve(), out)}
+                for image in files["commission"].get("images", ())]
         out.mkdir(parents=True, exist_ok=True)
         for name, content in files.items():
             (out / f"{name}.json").write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -197,7 +215,7 @@ def work(options: argparse.Namespace) -> dict:
         return studio.extend(
             options.run, options.parent, load(options.grant), options.candidate, options.fill, options.resume,
             None if "all" in options.view else options.view, load(options.matrix) if options.matrix else None,
-            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only)
+            load(options.judgments) if options.judgments else [], dispatch=not options.plan_only, basis=options.basis, count=options.count)
     if options.command == "lock":
         return studio.lock(options.run, options.candidate, options.relation, not options.release, options.rehearse)
     if options.command == "shelf":
@@ -209,7 +227,10 @@ def work(options: argparse.Namespace) -> dict:
     if options.command == "deliver":
         policy = {name: getattr(options, name) for name in ("level", "top", "total", "seed")}
         reviews = load(options.reviews) if options.reviews else None
-        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse)
+        return studio.deliver(options.run, {**policy, "directions": options.direction}, reviews, options.judge, options.rehearse,
+                              "all" if options.renew and "all" in options.renew else options.renew, options.keep)
+    if options.command == "across":
+        return studio.across(options.run, load(options.reviews) if options.reviews else None, options.judge, options.earlier)
     if options.command == "desk":
         serve(Desk(studio, options.run, stand_in=options.rehearse), options.port)
         return {"status": "OK", "complete": True}
@@ -225,7 +246,7 @@ def work(options: argparse.Namespace) -> dict:
     decision = None
     if options.decide:
         decision = {"choice": options.decide, "by": options.operator, "basis": options.basis}
-    return studio.resume(options.run, options.request, decision)
+    return studio.resume(options.run, options.request, decision, options.picture)
 
 
 def main() -> int:
@@ -237,7 +258,7 @@ def main() -> int:
     except (OSError, ValueError, RuntimeError) as error:
         result = {"status": "INVALID_INPUT", "reasons": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise", "lock", "shelf", "trace")
+    finished = result["status"] == "OK" and (options.command in ("plan", "query", "revoke", "revise", "raise", "lock", "shelf", "trace", "across")
                                              or getattr(options, "plan_only", False) or result["complete"])
     return 0 if finished else 1
 

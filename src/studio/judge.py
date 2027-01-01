@@ -7,19 +7,24 @@
 
 from __future__ import annotations
 
+import re
+
 import cie
 from contracts.codec import ContractError, digest, parse, text_digest
 from contracts.execution import ExecutionTask, Grant, ImageInput, ReturnContract
-from contracts.review import ABSENT, UNKNOWN, Appraisal, Flaw, Interchange, Observation, Ranking, Viewing
-from contracts.search import OPEN, Effect, Matrix, Question, SearchSpec
+from contracts.review import ABSENT, UNKNOWN, Appraisal, Clash, Echo, Flaw, Habit, Interchange, Observation, Origin, Ranking, Viewing
+from contracts.search import Effect, Matrix, Question, SearchSpec
 from harness import Harness, Refused
 from studio.express import given, scheme, segments
 
 NONE = "无"
-# 开放发现另问四项，与契约 Discovery 的字段一一对应。
+# 已列关系之外的新关系，与契约 Discovery 的字段一一对应。哪种任务都问，不要求有。后两项有图才问。
 NEW = {
     "relation": "靠已列关系之外的什么新关系成立，只是换了名字的不算", "subject": "新关系作用于什么",
     "effect": "相对已列的关系新在哪里", "where": "在图里哪个位置看到"}
+PROVED = {
+    "views": "这处新关系要在哪几个视图里才看得清，只写视图名，几个用顿号隔开。该看的视图这次没有图，也照写",
+    "seen": "在这些视图的图里看清了没有：确实做到写 yes，看清了却没有做到写 no，看不清、被挡住、被裁掉或没有那张图写 unclear"}
 # 逐件核对商品的结论。后两种不能证明作用，连同写明的问题由程序并进那个视图的问题，不让模型另写一遍。
 SAME, HIDDEN, WRONG, UNSURE = "相符", "未入画", "不符", "待核"
 GOODS = (
@@ -38,21 +43,22 @@ NORM = (
 
 
 class ModelJudge:
-    """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。"""
+    """features 是目前的特征，由 Studio 在每次提问前更新。leave 是计划里的任务还没花、要先给它们留够的。
 
-    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, tasks, candidates, pictures, leave: dict[str, int]):
+    checks 是单看某一版之前要先知道的事，如条件栏空着。
+    """
+
+    def __init__(self, harness: Harness, run_id: str, spec: SearchSpec, matrix: Matrix, candidates, pictures, leave: dict[str, int], checks: dict[str, str]):
         self.harness, self.run_id, self.spec, self.leave = harness, run_id, spec, leave
         self.candidates = {item.id: item for item in candidates}
         self.relations = {item.id: item for item in cie.usable(matrix).relations if item.effects}
-        self.display = matrix.display
+        self.display, self.quotes = matrix.display, tuple(dict.fromkeys(basis.text for item in cie.usable(matrix).dimensions for basis in item.basis))
         used = {view.id for view in matrix.views} if self.display else {view for item in self.relations.values() for view in item.views}
         self.views = {view.id: view.label or view.id for view in matrix.views if view.id in used}
         self.pictures = {
             name: [item for view in self.views for item in pictures if (item.candidate, item.view) == (name, view)]
             for name in self.candidates}
-        free = {task.id for task in tasks if task.direction == OPEN}
-        self.open = {name for name, item in self.candidates.items() if item.task_id in free}
-        self.features = {}
+        self.features, self.checks = {}, checks
         self.grant = parse(Grant, harness.recorded(run_id, "input")["grant"]).id
 
     def __call__(self, question: Question):
@@ -71,7 +77,8 @@ class ModelJudge:
             if pictures:
                 parts["pictures"] = [
                     *(f"随附第 {n} 张图：候选 {item.candidate} 的{self.views[item.view]}预览图" for n, item in enumerate(pictures, len(shown) + 1)),
-                    "回答里提到预览图时写候选编号加视图名，提到商品图时写商品名，不写第几张。"]
+                    "回答里提到预览图时写候选编号加视图名，提到商品图时写商品名，不写第几张。",
+                    *([f"图多放不下，每份只附了一张。没有附上的：{left}。要靠它们才看得出的，写说不清，不要当成没有。"] if (left := self._left(pictures)) else [])]
         parts["question"] = [question.text]
         parts["returns"] = ["返回一个 JSON 列表，共 1 项，字段如下，每个都要写：", *(f"{name}：{text}" for name, text in fields.items())]
         task, asked, again = self._task(question, {key: lines for key, lines in parts.items() if lines}, images, tuple(fields)), 1, None
@@ -147,7 +154,7 @@ class ModelJudge:
                 "。原来的问题已经改正的写进 basis，不写在这里" if item.flaw or item.issue else "")
             for item in pictures}
         fields["basis"] = "依据，写明在图里哪个位置看到"
-        new = NEW if question.subject in self.open else {}
+        new = {**NEW, **(PROVED if pictures else {})}
         fields |= {f"new_{name}": f"{text}。没有新关系就写{NONE}" for name, text in new.items()}
         # 逐件核对放在最后。先核对再问图的问题，模型会接着去挑与任务无关的细节，好图也要重出。次序就是返回字段的次序。
         fields |= self._goods(pictures)
@@ -170,14 +177,21 @@ class ModelJudge:
                 other = answer[f"flaw_{item.view}"]
                 if issues := [*wrong[item.view], *([other] if other != NONE else [])]:
                     flaws.append(Flaw(item.view, "；".join(text.rstrip("。；") for text in issues)))
-            found = {name: answer[f"new_{name}"] for name in new}
+            found = {name: answer[f"new_{name}"] for name in new if f"new_{name}" in answer}
             if NONE in found.values() and set(found.values()) != {NONE}:
-                raise ContractError("新关系的四项须一起写明")
+                raise ContractError("新关系的各项须一起写明")
+            found = {} if NONE in found.values() else {**found, **({"views": [self._view(name) for name in split(found["views"])]} if "views" in found else {})}
             shown = [self._shown(item.view, answer[f"display_{item.view}"]) for item in pictures if f"display_{item.view}" in answer]
             return parse(Observation, {
                 **({"display": shown} if shown else {}), "response": answer["response"], "effects": effects, "temporary": temporary, "flaws": flaws,
-                "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": None if NONE in found.values() else found or None, **self._signed(q)})
-        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+                "basis": "。".join([answer["basis"].rstrip("。"), *checked]), "discovery": found or None, **self._signed(q)})
+        return {**self._alone(question.subject), **self._seen(pictures)}, pictures, fields, read
+
+    def _view(self, said: str) -> str:
+        """回答里写的视图名对应哪个视图。少写或多写几个字、只对得上一个的也认，对不上的原样留着。"""
+        exact = [view for view, label in self.views.items() if said in (view, label)]
+        near = [view for view, label in self.views.items() if said.removesuffix("图") in label or label in said]
+        return exact[0] if exact else near[0] if len(near) == 1 else said
 
     @staticmethod
     def _shown(view: str, said: str) -> dict:
@@ -227,7 +241,7 @@ class ModelJudge:
 
         def read(answer, q):
             return parse(Observation, {**answer, "effects": {}, **self._signed(q)})
-        return {**self._scheme(question.subject), **self._seen(pictures)}, pictures, fields, read
+        return {**self._alone(question.subject), **self._seen(pictures)}, pictures, fields, read
 
     def _appraisal(self, question: Question):
         name = question.subject
@@ -236,7 +250,7 @@ class ModelJudge:
         def read(answer, q):
             develop = None if answer["develop"] == NONE else answer["develop"]
             return parse(Appraisal, {"verdict": answer["verdict"], "basis": answer["basis"], "develop": develop, **self._signed(q)})
-        return {**self._scheme(name), **self._seen(self.pictures[name]), **self._found(name, True)}, self.pictures[name], fields, read
+        return {**self._alone(name), **self._seen(self.pictures[name]), **self._found(name, True)}, self.pictures[name], fields, read
 
     def _interchange(self, question: Question):
         pair = question.materials[-2:]
@@ -261,10 +275,79 @@ class ModelJudge:
             return parse(Ranking, {"order": order, "reasons": reasons, **self._signed(q)})
         return *self._several(names), fields, read
 
+    def _habit(self, question: Question):
+        """只给委托、方案和每份一张图。没有任务、作用和矩阵，免得照着分工去归纳。"""
+        names = question.subject.split("、")
+        fields = {f"work_{n}": f"{name} 最后靠什么起作用，一句话。与别的几份是同一种的，写同一句" for n, name in enumerate(names, 1)}
+        fields["shared"] = f"共同采用、委托却没有提出的做法或前提，一条一句，用分号隔开，没有就写{NONE}"
+
+        def read(answer, q):
+            shared = [] if answer["shared"] == NONE else [line.strip() for line in answer["shared"].replace(";", "；").split("；") if line.strip()]
+            return parse(Habit, {"works": {name: answer[f"work_{n}"] for n, name in enumerate(names, 1)}, "shared": shared, **self._signed(q)})
+        return {key: lines for name in names for key, lines in self._scheme(name).items()}, self._pictured(names), fields, read
+
+    def _origin(self, question: Question):
+        """主责核一处共同点的来源。给出现它的几份方案，和这次用到的专业原文。"""
+        names = [name for name in self.candidates if name in question.text]
+        fields = {
+            "source": "commission、fact、professional、template、model 或 unknown", "needed": "yes、no 或 unknown", "limits": "yes、no 或 unknown",
+            "basis": "依据，写明在委托、事实、专业原文或哪份方案里看到"}
+
+        def read(answer, q):
+            return parse(Origin, {**answer, **self._signed(q)})
+        return {
+            **{key: lines for name in names for key, lines in self._scheme(name).items()},
+            "material": [f"专业原文：{text}" for text in self.quotes]}, self._pictured(names), fields, read
+
+    def _echo(self, question: Question):
+        """逐处新关系核别的几份有没有也做到。各份的方案、认出的作用和图都给。"""
+        names = question.subject.split("、")
+        owners = [name for name in names if (new := self.features[name].discovery) and not new.lack]
+        fields = {}
+        for n, name in enumerate(owners, 1):
+            fields[f"also_{n}"] = f"{name} 的这一处，别的哪几份也做到了。写编号，用顿号隔开，没有就写{NONE}"
+            fields[f"unsure_{n}"] = f"{name} 的这一处，别的哪几份有没有做到说不清。写编号，用顿号隔开，没有就写{NONE}"
+        fields["basis"] = "依据，逐处写明在哪份方案、哪张图里看到或没有看到"
+
+        def read(answer, q):
+            said = {kind: {name: split(answer[f"{kind}_{n}"]) for n, name in enumerate(owners, 1) if answer[f"{kind}_{n}"] != NONE} for kind in ("also", "unsure")}
+            if wrong := {other for told in said.values() for others in told.values() for other in others} - set(names):
+                raise ContractError(f"写了这一批之外的编号 {'、'.join(sorted(wrong))}")
+            return parse(Echo, {**said, "basis": answer["basis"], **self._signed(q)})
+        return *self._several(names), fields, read
+
+    def _clash(self, question: Question):
+        """只看方案和成立条件，不带预览图。"""
+        names = question.subject.split("、")
+        fields = {
+            "pairs": f"不能同时采用的，每对写成 编号 & 编号=原因，几对之间用分号隔开，没有就写{NONE}",
+            "unsure": f"说不清能不能同时采用的，每对写成 编号 & 编号，用分号隔开，没有就写{NONE}"}
+
+        one = "|".join(map(re.escape, names))
+
+        def pairs(text: str) -> dict[str, str]:
+            """按编号认出每一对，到下一对为止都是它的原因。不按标点切，原因里也会用分号。"""
+            found = list(re.finditer(rf"({one})\s*&\s*({one})", text))
+            if not found and text != NONE:
+                raise ContractError("没有写明是哪几对")
+            ends = [*(item.start() for item in found[1:]), len(text)]
+            return {"、".join(sorted(item.groups())): text[item.end():end].strip(" =＝：:；;，,\n") for item, end in zip(found, ends)}
+
+        def read(answer, q):
+            clashing = pairs(answer["pairs"])
+            if not all(clashing.values()):
+                raise ContractError("不能同时采用的要写原因")
+            return parse(Clash, {"pairs": clashing, "unsure": list(pairs(answer["unsure"])), **self._signed(q)})
+        return {key: lines for name in names for key, lines in self._scheme(name).items()}, [], fields, read
+
     # 材料
 
     def _scheme(self, name: str) -> dict[str, list[str]]:
         return {f"candidate:{name}": [f"候选 {name}", *scheme(self.candidates[name])]}
+
+    def _alone(self, name: str) -> dict[str, list[str]]:
+        """单看这一版：方案全文，加上判断之前要先知道的事。"""
+        return {**self._scheme(name), **({f"check:{name}": [f"先核一处：{self.checks[name]}"]} if name in self.checks else {})}
 
     def _seen(self, pictures) -> dict[str, list[str]]:
         """独立观察者对这几张图写下的事实。"""
@@ -283,14 +366,34 @@ class ModelJudge:
         lines = [f"已认出·对任务的响应：{feature.response}"]
         lines += [f"已认出·{key}：{trait.text or trait.effect}" for key, trait in feature.traits.items()]
         if feature.discovery:
-            lines.append(f"已认出·已列关系之外：{feature.discovery.relation}，{feature.discovery.effect}")
+            lack = f"（还没有图证：{feature.discovery.lack}）" if feature.discovery.lack else ""
+            lines.append(f"已认出·另外一处：{feature.discovery.relation}，{feature.discovery.effect}{lack}")
         return {f"found:{name}": [*lines, *([f"已认出·依据：{feature.basis}"] if alone else [])]}
+
+    def _left(self, pictures) -> str:
+        """附了图的几份里，没有附上的是哪几张。"""
+        given = {(item.candidate, item.view) for item in pictures}
+        return "、".join(f"{name} 的{self.views[item.view]}图" for name in dict.fromkeys(item.candidate for item in pictures)
+                        for item in self.pictures[name] if (name, item.view) not in given)
+
+    def _pictured(self, names) -> list:
+        """这几份的全部图。装不下时每份只给一张，并写明没有附上的不能当作没有。"""
+        every = [item for name in names for item in self.pictures[name]]
+        limits = self.harness.executor.capabilities.images
+        if not limits or len(every) + len(self.spec.images) <= limits.inputs:
+            return every
+        return [self.pictures[name][0] for name in names if self.pictures[name]]
 
     def _several(self, names) -> tuple[dict, list]:
         parts = {}
         for name in names:
             parts |= {**self._scheme(name), **self._found(name)}
         return parts, [item for name in names for item in self.pictures[name]]
+
+
+def split(text: str) -> list[str]:
+    """一栏里写了几个编号或名字，按常见的分隔符分开，去掉重复。"""
+    return list(dict.fromkeys(part.strip() for part in re.split("[、，,；;]", text) if part.strip()))
 
 
 def _plain(value) -> str:

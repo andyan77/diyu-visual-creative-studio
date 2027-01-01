@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工程诊断工作台</title>
+<style>
+:root{color-scheme:light;--ink:#1c2326;--dim:#5d686d;--line:#dfe3e2;--bg:#f6f7f5;--paper:#fff;--link:#1f5a7a;
+--fail:#b3261e;--fail-b:#fbeae8;--part:#8a6100;--part-b:#fdf3d9;--pass:#1e6b3c;--pass-b:#e6f3ea;--work:#1d5fa8;--work-b:#e7f0fa;--none:#5f676b;--none-b:#eceeee;--void:#111;--void-b:#d9d9d9;--na:#7c8589;--na-b:#f6f7f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.65 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;overflow-wrap:anywhere}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid #d98b2b;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font-size:24px;line-height:1.35}h2{font-size:18px;margin-bottom:12px}h3{font-size:15px}
+small,.dim{color:var(--dim)}small{font-size:13px}
+code,pre{font:12.5px/1.6 ui-monospace,Consolas,"Liberation Mono",monospace}
+pre{white-space:pre-wrap;margin:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px 12px;max-height:420px;overflow:auto}
+.wrap{width:min(1280px,94%);margin:0 auto}
+header{background:var(--paper);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.bar{display:flex;gap:8px 22px;align-items:center;flex-wrap:wrap;padding:12px 0}
+.bar b{font-size:16px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{padding:5px 11px;border-radius:6px;color:var(--ink)}nav a[aria-current]{background:var(--ink);color:#fff}
+select{padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--paper);max-width:100%}
+main{padding:26px 0 60px;display:grid;gap:30px}
+.new{background:#fff4d6;border:1px solid #e3c36a;border-radius:8px;padding:8px 14px}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:5px;padding:1px 8px;font-size:13px;line-height:1.6;white-space:nowrap;justify-self:start;align-self:start;background:var(--b);color:var(--c);font-weight:600}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.fail{--c:var(--fail);--b:var(--fail-b)}.part{--c:var(--part);--b:var(--part-b)}.pass{--c:var(--pass);--b:var(--pass-b)}.work{--c:var(--work);--b:var(--work-b)}.none{--c:var(--none);--b:var(--none-b)}.void{--c:var(--void);--b:var(--void-b)}.na{--c:var(--na);--b:var(--na-b)}
+.stale{--c:var(--none);--b:var(--none-b)}.waived{--c:var(--part);--b:var(--part-b)}
+.tag{font-size:12.5px;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:0 7px;white-space:nowrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr))}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+a.card{color:inherit;display:block}a.card:hover{border-color:var(--ink);text-decoration:none}
+.flow{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(168px,1fr))}
+.node{background:var(--paper);border:1px solid var(--line);border-top:5px solid var(--c);border-radius:8px;padding:10px 12px;color:inherit;display:grid;gap:5px;align-content:start}
+.node:hover{border-color:var(--ink);border-top-color:var(--c);text-decoration:none}
+.node b{line-height:1.4}.node .n{font-size:12.5px;color:var(--dim)}
+.list{display:grid;gap:0;background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;padding:11px 15px;border-top:1px solid var(--line);color:inherit;align-items:start}
+.item:first-child{border-top:0}a.item:hover{background:var(--bg);text-decoration:none}
+.item p{grid-column:2}
+table{border-collapse:collapse;width:100%;background:var(--paper)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+th,td{padding:9px 12px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{border-top:0;font-size:13px;color:var(--dim);font-weight:600;background:var(--bg)}
+.grid td,.grid th{text-align:center;padding:6px}.grid th:first-child{text-align:left;min-width:190px}
+.grid a{display:inline-flex;gap:3px;flex-wrap:wrap;justify-content:center}
+.dot{width:13px;height:13px;border-radius:50%;background:var(--c);display:inline-block}.part.dot,.chip.part i{background:#e3a008}
+dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 16px;margin:0}dt{color:var(--dim)}dd{margin:0}
+details{border-top:1px solid var(--line);padding:9px 0}details:first-of-type{border-top:0}summary{cursor:pointer}
+details[open]>summary{margin-bottom:8px}
+.chain{display:grid;gap:0;border-left:3px solid var(--line);margin-left:10px}
+.link{padding:0 0 20px 22px;position:relative}.link:before{content:"";position:absolute;left:-9px;top:5px;width:15px;height:15px;border-radius:50%;background:var(--c);border:3px solid var(--bg)}
+.link>.body{display:grid;gap:8px;margin-top:6px}
+.pics{display:flex;gap:12px;flex-wrap:wrap}.pics figure{margin:0;width:190px}.pics img{width:100%;border:1px solid var(--line);border-radius:6px;display:block;background:#fff}.pics figcaption{font-size:12.5px;color:var(--dim)}
+.two{display:grid;gap:26px;grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
+.pick{display:block;padding:8px 11px;border-radius:6px;color:inherit}.pick:hover{background:#eceeee;text-decoration:none}.pick[aria-current]{background:var(--ink);color:#fff}.pick[aria-current] small{color:#cfd5d7}
+ul{margin:0;padding-left:20px}
+.risk>*+*{margin-top:10px}.risk .dots{margin-left:6px}
+.tops{display:grid;gap:10px 22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}.tops div{border-top:3px solid var(--ink);padding-top:8px}.tops b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}.tops b small{font-size:18px;font-weight:400}.tops span{font-size:14px}
+.faces th,.faces td{vertical-align:middle}.faces tbody th{font-weight:500}.faces .face{display:inline-flex;gap:7px;align-items:center;font-size:14px}.faces .dot{flex:none}.dot.na{background:transparent;border:1px solid var(--line)}
+.fours{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))}.fours>div{border-top:1px solid var(--ink);padding-top:9px;display:grid;gap:6px;align-content:start;justify-items:start}.fours p{margin:0;font-size:14px}
+@media(max-width:640px){.faces thead{display:none}.faces tr{display:grid;grid-template-columns:1fr 1fr;padding:10px 0;border-bottom:1px solid var(--line)}.faces tbody th{grid-column:1/-1;border:0;padding-bottom:2px}.faces td{border:0;padding:3px 12px}.faces td::before{content:attr(data-f);display:block;font-size:13px;color:var(--dim)}}
+/*UNITS*/
+@media(max-width:760px){.two{grid-template-columns:1fr}dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:8px}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar"><b>工程诊断工作台</b><nav id="nav"></nav><label class="row"><small>查看版本</small><select id="pick"></select></label><form id="find" class="row"><input id="code" aria-label="按编号找" placeholder="按编号找，如 M5、06-2、风险 03、R1" style="font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;width:15em"><button style="padding:5px 12px">找</button></form></div></header>
+<main class="wrap" id="main"></main>
+<script>/*RISKS*/
+/*CASES*/</script>
+<script>
+const D=/*DATA*/null,STAGES=D.stages;
+const S=D.states,P=D.plan,$=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'未知';
+const chip=(s,t)=>`<span class="chip ${s}"><i></i>${esc(t??S[s][1])}</span>`;
+const ORDER=['fail','part','none','work','void','pass','na'];
+const worst=l=>ORDER.find(s=>l.includes(s))||'none';
+let at=D.views.length-1;
+const view=()=>D.views[at],now=()=>at===D.views.length-1;
+const st=i=>view().found[i.id]||{state:'none',why:'这个版本没有这项指标'};
+const I=P.indicator,byId=Object.fromEntries(I.map(i=>[i.id,i])),N=P.node;
+const tally=l=>{const c={};l.forEach(i=>{const s=st(i).state;c[s]=(c[s]||0)+1});return ORDER.filter(s=>c[s]).map(s=>`<span class="chip ${s}"><i></i>${c[s]}</span>`).join(' ')};
+const sum=l=>l.length?worst(l.map(i=>st(i).state)):'none';
+const line=i=>`<a class="item" href="#/i/${i.id}"><span>${chip(st(i).state)}</span><span><b>${esc(i.title)}</b> <small>${i.node} ${esc(N.find(n=>n.id===i.node).name)}</small></span><p><small>${esc(st(i).why)}${st(i).state==='fail'&&i.fault?`。首次偏差在 ${esc(i.fault.first)}`:''}</small></p></a>`;
+const lines=(l,none)=>l.length?`<div class="list">${l.map(line).join('')}</div>`:`<p class="dim">${none}</p>`;
+const risks=Risks(...VIEWS,{indicators:I,nodes:N,state:id=>st(byId[id]),chip,lines,esc,card:h=>`<section class="risk">${h}</section>`,note:h=>`<p><small>${h}</small></p>`,to:{home:'#/',risks:'#/risk',risk:id=>`#/risk/${id}`,step:n=>`#/step/${n}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`}});
+const four=Facets({indicators:I,state:id=>st(byId[id]),chip,esc,wrap:h=>`<div class="scroll">${h}</div>`,link:(h,t)=>`<a href="${h}">${esc(t)}</a>`},LATER,FRESH),groups=()=>N.map(n=>[`#/node/${n.id}`,`${n.id} ${n.name}`,I.filter(i=>i.node===n.id)]);
+const caseLink=(name,no)=>`#/${name}/${encodeURIComponent((D.cases.find(c=>c.no===no)||{}).key||'')}`;
+const units=Units(UNITS,BLOCKS,FRESH,{indicators:I,nodes:N,lines:P.lines,works:D.works,risks:VIEWS[0],stages:STAGES,records:D.records,checks:D.checks,stray:D.stray,commit:D.views[D.views.length-1].commit,local:true,m1:()=>Accepted(D.m1,{esc,when,wrap:h=>`<div class="scroll">${h}</div>`}),now,known:()=>true,name:s=>S[s][1],
+  runs:D.cases.map(c=>({...c,asked:c.requests.length,chosen:c.choices.filter(x=>x.kind.endsWith('choice')&&x.content&&x.content.chosen).length,things:Object.entries(c.stages).map(([id,t])=>({id,...t}))})),
+  state:id=>st(byId[id]),four,chip,esc,when,to:{unit:id=>`#/unit/${id}`,item:id=>`#/i/${id}`,node:id=>`#/node/${id}`,record:no=>no[0]==='R'?caseLink('case',no):`#/doc/${encodeURIComponent(no)}`,
+    views:(u,r)=>[[1,2,3].includes(+u.slice(1))&&['space','专业空间形成与缩减'],[3,4,5].includes(+u.slice(1))&&['sheet','当次探索矩阵'],[6,7,8,9,10].includes(+u.slice(1))&&['deliver','决定与履约'],['case','逐件追踪']].filter(Boolean).map(([k,t])=>[caseLink(k,r.no),t])}});
+const short=v=>v?`<code>${esc(String(v).slice(0,7))}</code>`:'<span class="dim">未知</span>';
+
+function home(other){
+  const bad=I.filter(i=>st(i).state==='fail'),part=I.filter(i=>st(i).state==='part'),wait=I.filter(i=>['none','work','void'].includes(st(i).state));
+  const about=D.about,last=D.checks[D.checks.length-1];
+  const layers=Object.entries(P.layers).map(([k,n])=>{const l=I.filter(i=>i.layer===k);return `<div class="card"><div class="row"><h3>${n}</h3></div><div class="row" style="margin:8px 0">${tally(l)}</div><small>${l.length} 项，${st({id:''})&&l.filter(i=>st(i).state==='pass').length} 项本范围通过</small></div>`}).join('');
+  const flow=()=>N.map(n=>{const l=I.filter(i=>i.node===n.id),s=sum(l);return `<a class="node ${s}" href="#/node/${n.id}"><span class="n">${n.id}${n.next.length?' → '+n.next.join('、'):''}</span><b>${esc(n.name)}</b>${chip(s)}<span class="row">${tally(l)}</span>${(n.back||[]).length?`<span class="n">↩ 反馈回 ${n.back.join('、')}</span>`:''}</a>`}).join('');
+  const works=D.works.map(w=>{const l=I.filter(i=>(i.works||[]).includes(w.id));return `<tr><td><b>${w.id}　${esc(w.name)}</b><br><small>${esc(w.step)}</small></td><td>${esc(w.stage)}</td><td>${tally(l)}</td><td>${esc(w.now)}</td><td>${esc(w.next)}</td></tr>`}).join('');
+  const page=`<section><h1>${esc(about.goal||'')}</h1><p class="dim" style="margin-top:8px">正在看 ${esc(view().label)}，更新于 ${when(view().at)}。${last?`最近一次统一检查 ${last.tests} 条用例，不符 ${last.bad} 条。`:'还没有统一检查的记录。'}真实运行 ${D.cases.length} 次，审查与决定 ${D.records.length} 条。</p>
+  ${now()?'':'<p class="new" style="margin-top:10px">这是当时版本的状态。证据明细只在现在的版本里展开。</p>'}
+  ${D.broken.length?`<p class="new" style="margin-top:10px">有 ${D.broken.length} 份证据读不出来，相关指标没有沿用旧结果：${D.broken.map(b=>esc(b.what+'，'+b.why)).join('；')}</p>`:''}</section>
+  <section>${units.bar()}</section>
+  <section><h2>十个单元</h2>${units.list()}</section>
+  <section>${units.blocks()}</section>
+  <section>${units.stray()}</section>
+  <section><h2>四个维度的总数</h2>${four.head()}<p>主工程和工作台的进展、六项工作和三个步骤在<a href="#/node">节点与工作</a>。</p><p class="dim">施工版本 ${esc(D.views[D.views.length-1].label)}。本机快照 <code>${esc((D.share||{}).snapshot||'没有出')}</code>，${when(D.made)}。线上已核对的快照 <code>${esc(((D.share||{}).done||{}).id||'还没有')}</code>${(D.share||{}).done?'，'+when(D.share.done.made):''}${(D.share||{}).done&&D.share.done.id!==D.share.snapshot?'，<b>线上还不是这一版</b>':''}。</p></section>
+  <section><h2>已确认的故障</h2>${lines(bad,'没有实测不符的指标。')}</section>
+  <section><h2>等你决定</h2>${D.asks.length?`<div class="list">${D.asks.map(a=>`<div class="item"><span class="tag">待裁决</span><b>${esc(a.what)}</b><p>${esc(a.facts||'')}</p><p>影响：${esc(a.effect)}</p>${(a.options||[]).length?`<p>可选：${a.options.map(esc).join('；')}</p>`:''}<p><small>建议：${esc(a.advice)}${a.meanwhile?`。等待期间：${esc(a.meanwhile)}`:''}</small></p></div>`).join('')}</div>`:'<p class="dim">目前没有要你裁决的事。</p>'}</section>
+  ${sync()}`;
+  const angles=()=>`<section><h1>节点与工作</h1><p class="dim">同一批指标换个角度看。首页按单元看，这里不另设结论。</p></section>
+  ${tracks()}
+  <section><h2>十三个环节，四个维度分开看</h2>${four.table('环节',groups())}</section>
+  <section><h2>四个层次分开看</h2><div class="cards">${layers}</div></section>
+  ${risks.path()}
+  <section><h2>十三个技术节点</h2><div class="flow">${flow()}</div></section>
+  <section><h2>六项工作</h2>${four.table('工作',D.works.map(w=>['',`${w.id} ${w.name}`,I.filter(i=>(i.works||[]).includes(w.id))]))}<div class="scroll" style="margin-top:12px"><table><thead><tr><th>工作</th><th>施工进度</th><th>验收状态</th><th>现在</th><th>下一步</th></tr></thead><tbody>${works}</tbody></table></div><p style="margin-top:8px"><small>施工进度由施工方填写。验收状态只从证据算出，两者互不影响。</small></p></section>
+  <section><h2>三个步骤</h2><div class="cards">${D.steps.map(s=>`<div class="card"><h3>${esc(s.name)}</h3><p>${esc(s.state)}</p><small>${esc(s.left)}</small></div>`).join('')}</div></section>
+  <section><h2>部分成立</h2>${lines(part,'没有。')}</section>
+  <section><h2>还没有有效证据</h2>${lines(wait,'没有。')}</section>`;
+  return other?angles():page}
+
+function node(id){const n=N.find(x=>x.id===id),l=I.filter(i=>i.node===id);if(!n)return '<p>没有这个节点。</p>';
+  return `<section><small><a href="javascript:history.back()">返回</a>　节点 ${n.id}　${esc(n.owner)}</small><h1>${esc(n.name)}</h1><p style="margin-top:6px">${esc(n.ask)}</p></section>
+  <section class="card"><dl><dt>输入</dt><dd>${esc(n.input)}</dd><dt>处理</dt><dd>${esc(n.work)}</dd><dt>取材与隔离</dt><dd>${esc(n.context)}</dd><dt>输出</dt><dd>${esc(n.output)}</dd><dt>交给</dt><dd>${n.next.map(k=>`<a href="#/node/${k}">${k} ${esc(N.find(x=>x.id===k).name)}</a>`).join('　')||'用户决定'}${(n.back||[]).length?`　反馈回 ${n.back.map(k=>`<a href="#/node/${k}">${k}</a>`).join('、')}`:''}</dd></dl></section>
+  <section><h2>四个维度</h2>${four.table('指标',l.map(i=>[`#/i/${i.id}`,`${i.id} ${i.title}`,[i]]))}</section><section><h2>为什么</h2>${lines(l,'这个节点还没有指标。')}</section>`}
+
+const names={pass:'符合',handled:'处理得对，不说明专业效果',open:'正在审',fail:'不符',none:'缺证',stale:'原证失效',waived:'免审'};
+function proof(p){return `<details><summary>${chip(p.result==='stale'?'stale':p.result,names[p.result])} ${p.past?'<span class="tag">更早的运行，不参与判断</span> ':''}<span>${esc(p.what)}</span> <small>${esc(p.kind)}　${short(p.version)}${p.changed?'＋未提交':''}　${when(p.at)}</small></summary><dl><dt>结果</dt><dd>${esc(p.why)}</dd>${p.moved&&p.moved.length?`<dt>之后改过</dt><dd>${p.moved.map(m=>`<code>${esc(m)}</code>`).join('<br>')}</dd>`:''}<dt>上次通过</dt><dd>${p.last_pass?short(p.last_pass.version)+'　'+when(p.last_pass.at):p.result==='pass'?'就是这一次':'没有通过的记录'}</dd>${p.by?`<dt>作出判断的</dt><dd>${esc(p.by)}</dd>`:''}<dt>编号和原件</dt><dd>${p.no?`<a href="${p.no[0]==='R'?`#/case/${encodeURIComponent(p.case)}`:`#/doc/${encodeURIComponent(p.no)}`}">${esc(p.no)}</a>　`:''}<code>${esc(p.source||'没有')}</code>${p.case?`　<a href="#/case/${encodeURIComponent(p.case)}">打开这次运行</a>`:''}</dd></dl>${p.detail?`<pre style="margin-top:8px">${esc(p.detail)}</pre>`:''}</details>`}
+function one(id){const i=byId[id];if(!i)return '<p>没有这项指标。</p>';const r=st(i),n=N.find(x=>x.id===i.node),f=i.fault,full=D.views[D.views.length-1].found[id],trail=D.trail[id]||[];
+  const bad=(full.proof||[]).filter(p=>p.result==='fail'),lp=bad.map(p=>p.last_pass).find(Boolean);
+  const seen=bad.map(p=>(p.detail||p.why||'').trim().split('\n').filter(Boolean).pop()).filter(Boolean);
+  return `<section><small><a href="javascript:history.back()">返回</a>　<a href="#/node/${n.id}">${n.id} ${esc(n.name)}</a>　${P.layers[i.layer]}</small><h1>${esc(i.title)}</h1><div class="row" style="margin-top:8px">${chip(r.state)}<span>${esc(r.why)}</span></div></section>
+  <section class="card">${LATER[id]?`<p class="dim">${esc(LATER[id])}</p>`:''}${four.card(i)}</section>
+  <section class="card"><dl><dt>通过条件</dt><dd>${esc(i.expect)}</dd><dt>依据条款</dt><dd>${esc(i.clause)}</dd><dt>六条主线</dt><dd>${(i.lines||[]).map(k=>`<a href="#/line/${k}">${k} ${P.lines[k]}</a>`).join('　')||'—'}</dd><dt>所属工作</dt><dd>${(i.works||[]).map(k=>{const w=D.works.find(w=>w.id===k);return `工作 ${k}${w?' '+esc(w.name):''}`}).join('　')||'—'}</dd><dt>影响下游</dt><dd>${(i.down||[]).map(k=>`<a href="#/node/${k}">${k} ${esc(N.find(x=>x.id===k).name)}</a>`).join('　')||'—'}</dd><dt>依赖的代码</dt><dd>${(i.code||[]).map(c=>`<code>${esc(c)}</code>`).join('　')||'—'}</dd></dl></section>
+  ${now()&&(r.state==='fail'||f)?`<section><h2>${r.state==='fail'?'故障定位':'曾经查明的问题'}</h2><div class="card"><dl><dt>预期</dt><dd>${esc(i.expect)}</dd>${r.state==='fail'?`<dt>实际</dt><dd>${seen.length?seen.map(esc).join('<br>'):'见下面的证据'}</dd><dt>上次通过</dt><dd>${lp?short(lp.version)+'　'+when(lp.at):'没有通过的记录'}</dd>`:''}<dt>最后一致处</dt><dd>${esc(f?f.last:'未知区间，还没有定位')}</dd><dt>首次可证偏差</dt><dd>${esc(f?f.first:'未知区间，还没有定位')}</dd><dt>原因</dt><dd>${esc(f?f.cause:'未知')}<br><small>${esc(f?f.basis:'')}</small></dd><dt>要复验的</dt><dd>${(i.tests||[i.fact||'']).map(t=>`<code>${esc(t)}</code>`).join('<br>')}<br><small>连同下游节点 ${(i.down||[]).join('、')||'无'}</small></dd></dl></div></section>`:''}
+  <section><h2>证据</h2>${now()?`<div class="card">${(r.proof||[]).map(proof).join('')||'<p class="dim">没有登记过证据。</p>'}</div>`:'<p class="dim">切到现在的版本看明细。</p>'}</section>
+  ${now()&&r.review?`<section><h2>规定的审查</h2><div class="card"><div class="row">${chip(r.review.result==='waived'?'waived':r.review.result,{pass:'独立审查通过',waived:'用户明确免审',fail:'独立审查点了这一项',redo:'点过，已改，还没有复核',open:'正在审',cleared:'点过，已改，复核没有再点它，整体没有通过',unsure:'没有通过，没有点这一项',unformed:'没有形成有效结论',lapsed:'审过之后代码改了',none:'还没有审查',na:'不涉及代码'}[r.review.result])}<span>${esc(r.review.why)}</span> ${r.review.version?short(r.review.version):''}</div>${r.review.quote?`<p style="margin-top:8px"><small>${esc(r.review.quote)}</small></p>`:''}</div></section>`:''}
+  <section><h2>状态变化</h2><div class="list">${trail.map(t=>`<div class="item"><span>${chip(t.state)}</span><span>${esc(t.version)}　<small>${when(t.at)}</small></span><p><small>${t.was?`由“${S[t.was][1]}”变来。`:'最早的记录。'}${esc(t.why)}</small></p></div>`).join('')}</div></section>`}
+
+function cross(k){const head=N.map(n=>`<th><a href="#/node/${n.id}">${n.id}</a></th>`).join('');
+  const rows=Object.entries(P.lines).map(([l,name])=>`<tr><th><a href="#/line/${l}">${l} ${name}</a></th>${N.map(n=>{const f=I.filter(i=>i.node===n.id&&(i.lines||[]).includes(+l));return `<td>${f.length?`<a href="#/line/${l}" title="${esc(f.map(i=>i.title+'：'+S[st(i).state][1]).join('\n'))}">${f.map(i=>`<span class="dot ${st(i).state}" aria-label="${esc(i.title+'：'+S[st(i).state][1])}"></span>`).join('')}</a>`:''}</td>`}).join('')}</tr>`).join('');
+  const l=k?I.filter(i=>(i.lines||[]).includes(+k)):null;
+  return `<section><h1>六条横切主线</h1>${four.table('主线',Object.entries(P.lines).map(([l,n])=>[`#/line/${l}`,`${l} ${n}`,I.filter(i=>(i.lines||[]).includes(+l))]))}<p class="dim" style="margin-top:6px">每个圆点是一项指标，同一份证据可以支持多条主线。空格表示这个节点没有为该主线单设指标，不是没有做。</p></section>
+  <section class="scroll"><table class="grid"><thead><tr><th>主线</th>${head}</tr></thead><tbody>${rows}</tbody></table></section>
+  <section class="row">${Object.keys(S).map(s=>chip(s)).join(' ')}</section>
+  ${l?`<section><h2>${k} ${P.lines[k]}</h2>${lines(l,'')}</section>`:''}`}
+
+const pics=l=>`<div class="pics">${l.filter(p=>p.file).map(p=>`<figure><a href="files/${esc(p.file)}" target="_blank"><img loading="lazy" src="files/${esc(p.file)}" alt="${esc(p.label||'原图')}"></a><figcaption>${esc(p.label||'')} <code>${esc(p.ref.slice(0,10))}</code></figcaption></figure>`).join('')}</div>`;
+const said=l=>[].concat(l||[]).map(t=>`<li>${esc(t)}</li>`).join('');
+const {space,sheet,deliver}=Cases(D,{esc,chip,when,short,said,bar:no=>(units.choose(no),units.bar(true))});
+const text=(name,t)=>t?`<details><summary>${esc(name)}　<small>${t.length} 字</small></summary><pre>${esc(t)}</pre></details>`:'';
+function cases(key,pickd,back){
+  const c=D.cases.find(x=>x.key===key)||D.cases[0];if(!c)return '<p>还没有登记真实运行。</p>';
+  const base=`#/case/${encodeURIComponent(c.key)}`,T=c.plan.tasks,R=Object.fromEntries(c.requests.map(r=>[r.id,r]));
+  const cand=Object.values(c.candidates),rows=c.plan.rows.filter(r=>!cand.some(k=>k.request_id&&R[k.request_id]&&R[k.request_id].position.startsWith(`${r.batch}/${r.opportunity}/`)));
+  const things=[...cand.map(k=>({id:k.id,name:(T[k.task_id]||{}).text||'从别的运行带来的方案',mark:c.stages[k.id].mark,k,t:T[k.task_id]})),...rows.map(r=>({id:`${r.batch}/${r.opportunity}`,name:(T[r.task_id]||{}).text||r.task_id,mark:c.stages[`${r.batch}/${r.opportunity}`].mark,t:T[r.task_id],place:`${r.batch}/${r.opportunity}/`})),...(c.unread.candidate||[]).map(id=>({id,name:'登记过的方案，原件读不到',mark:c.stages[id].mark})),...c.plan.unselected.map(u=>({id:u.task_id,name:(T[u.task_id]||{}).text||u.text||u.task_id,mark:'没有选中',why:u.reason,t:T[u.task_id]}))];
+  const cur=things.find(t=>t.id===pickd)||things[0];
+  const facts=Object.values(c.facts).map(f=>`<tr><td>${chip(f.result==='none'?'none':f.result,names[f.result])}</td><td>${esc(f.expect)}</td><td>${esc(f.actual)}${f.detail.length?`<ul>${said(f.detail)}</ul>`:''}</td></tr>`).join('');
+  return `<section><h1>逐件追踪</h1><div class="row" style="margin-top:10px">${D.cases.map(x=>`<a class="tag" ${x===c?'style="background:var(--ink);color:#fff"':''} href="#/case/${encodeURIComponent(x.key)}">${esc(x.key)}</a>`).join('')}</div></section>
+  <section class="card"><dl><dt>运行</dt><dd><code>${esc(c.no)}</code>　${esc(c.run)}　<span class="tag">${esc(c.nature)}</span> ${c.rehearsal?'<span class="tag">选定、确认和同意都是演练</span>':''}　程序 ${short(c.commit)}　${when(c.opened)}</dd><dt>说明</dt><dd>${esc(c.note)}</dd><dt>委托原话</dt><dd>${esc(c.commission.text)}</dd></dl></section>
+  <section><h2>逐项核对</h2><div class="scroll"><table><tbody>${facts}</tbody></table></div></section>
+  <section class="two"><div><h2>选一项来追</h2>${things.map(t=>`<a class="pick" ${t===cur?'aria-current="true"':''} href="${base}/${encodeURIComponent(t.id)}${back?'/back':''}">${esc(t.name)}<br><small>${esc(t.mark)}　${esc(t.id)}</small></a>`).join('')||'<p class="dim">这次运行没有规划任务。</p>'}</div>
+  <div>${cur?`<div class="row" style="margin-bottom:16px"><a class="tag" ${back?'':'style="background:var(--ink);color:#fff"'} href="${base}/${encodeURIComponent(cur.id)}">从委托往后追</a><a class="tag" ${back?'style="background:var(--ink);color:#fff"':''} href="${base}/${encodeURIComponent(cur.id)}/back">从交付往回查</a></div>${chain(c,cur,R,back)}`:''}</div></section>`}
+function chain(c,cur,R,back){
+  const k=cur.k,t=cur.t,rel=t&&c.matrix.relations[t.relation],req=k?R[k.request_id]:c.requests.find(r=>cur.place&&r.position.startsWith(cur.place));
+  const drawn=k?k.drawn:[],last=k&&k.listed[k.listed.length-1],cea=last?c.ceas[last.cea]:k&&Object.values(c.ceas).filter(a=>a.candidate===k.id).pop();
+  const have=(c.stages[cur.id]||{have:[]}).have;
+  const steps=[
+   ['01','委托与商品事实',have[0],`<p>${esc(c.commission.text)}</p><details><summary>商品事实 ${c.commission.facts.length} 条，必须保持 ${c.commission.fixed.length} 条</summary><ul>${said(c.commission.facts.map(f=>f.text))}${said(c.commission.fixed.map(f=>'必须保持：'+f.text))}</ul></details>${pics(c.commission.images.map(i=>({...i,label:i.source})))}`],
+   ['02–03','专业关系与任务字段',have[1],rel?`<p><b>${esc(rel.label)}</b>　看哪里：${esc(rel.observe)}</p><ul>${said(rel.effects.map(e=>'可能的作用：'+e.text))}</ul>${(rel.sources||[]).length?`<details><summary>专业原文依据</summary><pre>${esc(JSON.stringify(rel.sources,null,1))}</pre></details>`:''}`:'<p>开放发现，不指定已列关系。</p>'],
+   ['04–05','选行',have[2],t?`<p>${esc(t.text)}</p><dl><dt>操作和范围</dt><dd>${esc(t.operator)}　${esc(t.scope)}</dd><dt>指定的状态</dt><dd>${esc((t.states||[]).map(s=>`${s.dimension}=${s.state}`).join('，')||'没有指定，留给专家')}</dd><dt>方法参数</dt><dd>${esc(Object.entries(t.parameters||{}).map(([a,b])=>`${a}=${b}`).join('，')||'没有写')}</dd><dt>想试的作用</dt><dd>${esc((t.fills||[]).map(f=>f.relation+' → '+f.effect).join('，')||'没有写')}</dd></dl>`:''],
+   ['06–07','组包、实发与实收',have[3],req?`<p>${esc(req.position)}　状态 ${esc(req.state)}　收件证明 ${esc(req.visibility||'未知')}　${req.host?esc(req.host.model+' '+req.host.version):'执行端没有报告型号'}</p>${text('实际发出的全文',req.sent)}`:''],
+   ['08','专家原返',have[4],req?text('原返全文',req.raw):''],
+   ['08','入档的候选',have[5],k?`<p>${esc(k.proposal)}</p><dl><dt>关键关系</dt><dd><ul>${said(k.key_relations)}</ul></dd><dt>成立条件</dt><dd>${[].concat(k.conditions||[]).length?`<ul>${said(k.conditions)}</ul>`:'<b>这一栏是空的。</b>是确实没有条件，还是写在了别处，要对照原返。'}</dd></dl>`:''],
+   ['09','送拍',have[6],drawn.map(d=>text(`${d.view}${d.predecessor?'（重出）':''}　${d.state}`,(R[d.request]||{}).sent)).join('')],
+   ['09','真图',have[7],pics(drawn.length?drawn.flatMap((d,n)=>d.pictures.map(p=>({...p,label:`${d.view} 第 ${n+1} 版${d.predecessor?'，重出':''}`}))):(cea?cea.images.map(p=>({...p,label:p.view||'带来的图'})):[]))],
+   ['09','独立观察',have[8],k?k.viewings.map(v=>`<details><summary>${esc(v.by||'独立观察者')}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.goods)}</p><ul>${said(Object.entries(v.seen||{}).map(([a,b])=>a+'：'+b))}</ul></details>`).join(''):''],
+   ['10','主责判断',have[9],k?k.observations.map(v=>`<details><summary>实际作用　响应 ${esc(v.response)}　<small>${v.stand_in?'替代判断':'模型 '+esc(v.model||'')}</small></summary><p>${esc(v.basis)}</p><p>作用：${esc(Object.entries(v.effects||{}).map(([a,b])=>a+'='+b).join('，'))}</p>${(v.flaws||[]).length?`<p>图的问题：${esc(v.flaws.map(f=>f.text).join('；'))}</p>`:''}</details>`).join('')+k.appraisals.map(v=>`<details><summary>值不值得交　${esc(v.verdict)}</summary><p>${esc(v.basis)}</p></details>`).join(''):''],
+   ['11–12','取舍与清单',have[10],k?`${k.rankings.map(r=>`<details><summary>在“${esc(r.subject)}”里的次序</summary><p>${esc(r.reason||'没有写理由')}</p></details>`).join('')}${k.listed.length?`<p>列入 ${k.listed.length} 份清单，位置 ${esc(JSON.stringify(last.positions||''))}</p>`:''}${k.left_out.length?`<p>没有列入：${esc(k.left_out[k.left_out.length-1].reasons.join('；'))}</p>`:''}`:''],
+   ['12','同版 CEA',have[11],cea?`<dl><dt>对应的方案</dt><dd>${esc(cea.candidate)} ${k&&cea.candidate===k.id?'，与候选同版':''}</dd><dt>成立条件</dt><dd><ul>${said(cea.conditions)||'空'}</ul></dd><dt>图</dt><dd>${cea.images.map(i=>`<code>${esc(i.ref.slice(0,12))}</code>`).join('　')||'没有'}</dd><dt>还没定的</dt><dd>${esc((cea.unresolved||[]).map(u=>typeof u==='string'?u:JSON.stringify(u)).join('；')||'没有')}</dd></dl>`:'']];
+  const cut=steps.findIndex(s=>!s[2]);
+  const list=back?[...steps].reverse():steps;
+  return `${cur.why?`<p class="new" style="margin-bottom:14px">到选行为止。没有选中的原因：${esc(cur.why)}</p>`:cut>=0?`<p class="new" style="margin-bottom:14px">最早缺原件的一步是“${steps[cut][1]}”。${cut?`在它之前的“${steps[cut-1][1]}”有原件。`:''}这一段之后没有原件的，都按未知看。</p>`:''}<div class="chain">${list.map(s=>`<div class="link ${s[2]?'pass':'none'}"><h3>${s[1]} <small>节点 ${s[0]}　${s[2]?'有原件':'没有原件，未知'}</small></h3><div class="body">${s[2]?s[3]:''}</div></div>`).join('')}</div>`}
+
+function log(){
+  const moves=Object.entries(D.trail).flatMap(([id,l])=>l.filter(t=>t.was&&t.state!=='work'&&t.was!=='work').map(t=>({...t,id}))).sort((a,b)=>b.at-a.at);
+  return `<section><h1>故障与历史</h1></section><section><h2>现在的故障</h2>${lines(I.filter(i=>st(i).state==='fail'),'没有。')}</section>
+  <section><h2>由证据更新引起的状态变化</h2>${moves.length?`<div class="list">${moves.map(t=>`<a class="item" href="#/i/${t.id}"><span class="row">${chip(t.was)} → ${chip(t.state)}</span><span><b>${esc((byId[t.id]||{}).title)}</b> <small>${esc(t.version)}　${when(t.at)}</small></span><p><small>${esc(t.why)}</small></p></a>`).join('')}</div>`:'<p class="dim">还没有变化。</p>'}</section>
+  <section><h2>统一检查</h2><div class="scroll"><table><thead><tr><th>时间</th><th>版本</th><th>用例</th><th>不符</th><th>各步</th></tr></thead><tbody>${[...D.checks].reverse().map(c=>`<tr><td>${when(c.at)}</td><td>${short(c.commit)}${c.changed.length?`<br><small>另有未提交：${c.changed.map(esc).join('、')}</small>`:''}</td><td>${c.tests}</td><td>${c.bad}</td><td>${c.steps.map(s=>`${s.ok?'通过':'<b>失败</b>'} ${esc(s.name)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div></section>
+  <section><h2>审查、复核、评测和用户决定</h2><div class="card">${[...D.records].reverse().map(r=>`<details><summary>${chip(r.result==='waived'?'waived':r.result||'none',{pass:'通过',fail:'未通过',waived:'免审',none:'没有结论',open:'正在审'}[r.result||'none'])} ${esc(r.kind)}　${esc(r.title)}　<small>${short(r.commit)}　${when(r.at)}</small></summary><p>${esc(r.quote)}</p>${(r.findings||[]).length?`<ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul>`:''}<p><small>原件 <code>${esc(r.path)}</code></small></p></details>`).join('')||'<p class="dim">没有登记。</p>'}</div></section>`}
+
+// ---- 按编号找。摘要页上复制来的编号，前面可以带快照号 ----
+const seek=t=>{const r=risks.find(t);if(r)return `#/risk/${r}`;const u=units.find(t);if(u)return `#/unit/${u}`;const w=t.trim().split(/[\s·　]+/).filter(Boolean),snap=w.length>1&&/^[0-9a-f]{10}$/.test(w[0])?w.shift():null,k=w[0]==='节点'?w[1]:w[0]||'';
+  if(/^[0-9a-f]{10}$/.test(k))return `#/snap/${k}`;if(byId[k])return snap&&snap!==D.share.snapshot?`#/snap/${snap}/${k}`:`#/i/${k}`;if(N.some(n=>n.id===k))return `#/node/${k}`;
+  const run=D.cases.find(c=>c.no===k)||D.cases.find(c=>c.stages[k]);if(run)return `#/case/${encodeURIComponent(run.key)}${w[1]||run.no!==k?'/'+encodeURIComponent(w[1]||k):''}`;
+  if(D.records.some(x=>x.no===k)||D.checks.some(x=>x.id===k))return `#/doc/${encodeURIComponent(k)}`;return `#/lost/${encodeURIComponent(t.trim())}`};
+function snap(id,key){const l=(D.share||{}).snapshots||[],x=l.find(q=>q.id===id);if(!x)return `<section><h1>没有快照 ${esc(id)}</h1><p>本机没有出过这一份，或不在这份证据目录里。</p></section>`;const show=key?[[key,x.states[key]]]:Object.entries(x.states);
+  return `<section><h1>快照 ${esc(id)}</h1><p class="dim">${esc(x.label)}，${when(x.at)} 算出${id===D.share.snapshot?'，就是现在这一份':'。下面是当时的状态，点开看现在的依据'}</p></section><section class="list">${show.map(([k,v])=>`<a class="item" href="#/i/${k}"><span>${v?chip(v[0]):'那时没有'}</span><span><b>${esc((byId[k]||{}).title||k)}</b> <small>${k}${v&&byId[k]&&v[0]!==st(byId[k]).state?`　现在是 ${S[st(byId[k]).state][1]}`:''}</small></span></a>`).join('')}</section>`}
+function doc(no){const r=D.records.find(x=>x.no===no),c=D.checks.find(x=>x.id===no);
+  if(r)return `<section><small>${esc(no)}　${esc(r.kind)}</small><h1>${esc(r.title)}</h1><p style="margin-top:8px">${esc(r.quote)}</p></section><section class="card"><dl><dt>版本</dt><dd>${short(r.commit)}</dd><dt>时间</dt><dd>${when(r.at)}</dd><dt>作出判断的</dt><dd>${esc(r.by||'没有写')}</dd><dt>原件</dt><dd><code>${esc(r.path)}</code></dd></dl></section>${(r.findings||[]).length?`<section><h2>阻断</h2><div class="card"><ul>${r.findings.map(f=>`<li><b>${esc(f.mechanism)}</b>　${esc(f.message)}</li>`).join('')}</ul></div></section>`:''}`;
+  return c?`<section><small>统一检查</small><h1>${esc(no)}</h1><p style="margin-top:8px">${when(c.at)}，版本 ${short(c.commit)}，${c.tests} 条用例，不符 ${c.bad} 条</p></section><section class="card"><dl><dt>各步</dt><dd>${c.steps.map(q=>`${q.ok?'通过':'<b>失败</b>'} ${esc(q.name)}`).join('<br>')}</dd><dt>原件</dt><dd><code>证据目录 checks/${esc(no)}.json</code></dd></dl></section>`:''}
+const ACT={held:'没有获准，不发',same:'已同步',send:'可以发',verify:'先回读核对',stale:'太旧，不发',refused:'没有出页'};
+const sync=()=>{const x=D.share;if(!x)return '';const u=x.sent[x.sent.length-1];return `<section><h2>可上传的摘要</h2><div class="card"><dl><dt>最新本机结果</dt><dd>${x.snapshot?`快照 <code>${x.snapshot}</code>，${Math.round(x.bytes/1024)} KB，页面在证据目录旁的 <code>share/预览.html</code>`:esc(x.why)}</dd><dt>最后成功发布</dt><dd>${x.done?`快照 <code>${x.done.id}</code>，${when(x.done.made)}　<a href="${esc(x.url)}">${esc(x.url)}</a>`:'还没有'}</dd><dt>待同步</dt><dd>${x.done?(x.pending.length?x.pending.map(k=>`<a href="#/i/${k}">${k}</a>`).join('　'):'没有状态差异'):'全部'}</dd><dt>现在能不能发</dt><dd>${esc(ACT[x.action]||x.action)}：${esc(x.why)}${u&&u.state!=='confirmed'?`。上一次 ${esc(u.id)} ${u.state==='failed'?'没有发成，旧页还停在最后成功的那一版':'结果未知'}`:''}</dd></dl></div></section>`};
+const tracks=()=>D.tracks.length?`<section><h2>两件交付</h2><div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">${D.tracks.map(t=>`<div class="card"><h3 style="margin-bottom:8px">${esc(t.name)}</h3><dl>${[['版本',t.version],['正在做',t.now],['已交付',t.done],['待验证',t.wait],['阻断',t.block],['下一步',t.next]].map(([a,b])=>`<dt>${a}</dt><dd>${esc(b||'没有记录')}</dd>`).join('')}</dl></div>`).join('')}</div></section>`:'';
+
+function draw(){
+  const [,a,b,c,d]=location.hash.split('/').map(decodeURIComponent);
+  const tabs=[['','十个单元'],['space','专业空间'],['sheet','探索矩阵'],['deliver','决定与履约'],['case','逐件追踪'],['node','节点与工作'],['line','六条主线'],['risk','十二项风险'],['log','故障与历史']];
+  $('#nav').innerHTML=tabs.map(([k,n])=>`<a href="#/${k}" ${(a||'')===k||(!k&&['unit','i'].includes(a))||(k==='node'&&a==='step')?'aria-current="page"':''}>${n}</a>`).join('');
+  $('#pick').innerHTML=D.views.map((v,n)=>`<option value="${n}" ${n===at?'selected':''}>${esc(v.label)}　${when(v.at)}</option>`).reverse().join('');
+  $('#main').innerHTML=a==='node'?(b?node(b):home(true)):a==='space'?space(b):a==='sheet'?sheet(b,c):a==='deliver'?deliver(b):a==='i'?one(b):a==='line'?cross(b):a==='risk'?(b?risks.risk(b):risks.list())||gone(b):a==='step'?risks.step(+b)||gone(b):a==='case'?cases(b,c,d==='back'):a==='log'?log():a==='snap'?snap(b,c):a==='doc'?doc(b):a==='lost'?gone(b):(a==='unit'&&units.open(b),home());
+}
+const gone=t=>`<section><h1>没有找到 ${esc(t)}</h1><p>可以输入单元（M5）、风险（风险 03）、指标（06-2）、节点（06）、运行（R1）、记录（D3）、检查、方案或快照的编号。</p></section>`;
+$('#find').onsubmit=e=>{e.preventDefault();const t=$('#code').value;if(t.trim())location.hash=seek(t)};
+$('#pick').onchange=e=>{at=+e.target.value;draw()};
+// 返回时回到原来的位置。
+const land=()=>{const m=location.hash.match(/^#\/unit\/(\w+)$/),e=m&&document.getElementById(`unit-${m[1]}`);if(e)scrollTo(0,e.getBoundingClientRect().top+scrollY-$('header').offsetHeight-8);return !!e};
+const pos={};let was=location.hash;addEventListener('hashchange',()=>{pos[was]=scrollY;const back=/^#\/(i|node|doc|case|space|sheet|deliver)\//.test(was);was=location.hash;draw();land()||scrollTo(0,back&&pos[was]||0)});units.bind($('#main'));draw();land();
+// 每分钟读一次旁边的 made.js。证据更新、网页重写之后，打开着的旧页会提示。
+setInterval(()=>{const s=document.createElement('script');s.src='made.js?'+Date.now();s.onload=()=>{s.remove();if(window.MADE>D.made&&!$('#fresh'))$('#main').insertAdjacentHTML('afterbegin','<p class="new" id="fresh">证据有更新。<button onclick="location.reload()">载入</button></p>')};s.onerror=()=>s.remove();document.head.append(s)},60000);
+</script>
+</body>
+</html>

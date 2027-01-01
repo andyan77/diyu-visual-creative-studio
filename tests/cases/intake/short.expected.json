@@ -1,0 +1,57 @@
+{
+  "text": "围绕这只陶瓶给我 3 套明显不同的摆法。做好一套可以先交一套。最后不够 3 套也算完成。",
+  "version": "1",
+  "structured": false,
+  "goal": {
+    "count": 3,
+    "rule": "about"
+  },
+  "separate": null,
+  "requirements": [
+    {
+      "name": "3 套明显不同",
+      "in": "围绕这只陶瓶给我 3 套明显不同的摆法",
+      "on": [
+        "不同|区别|差异",
+        "明显|显著|实质"
+      ],
+      "means": [
+        "须:不同|区别|差异"
+      ],
+      "count": [
+        "3 套"
+      ],
+      "force": "differ",
+      "distinct": 3,
+      "rule": "about"
+    }
+  ],
+  "absent": [
+    "客厅",
+    "花",
+    "职业",
+    "上班",
+    "风格",
+    "不贵"
+  ],
+  "untold": [
+    "opportunities",
+    "opportunity_limit",
+    "max_outputs",
+    "max_candidates",
+    "discovery"
+  ],
+  "facts": {
+    "vase": [
+      "陶瓶高 30 厘米，口窄，底平"
+    ]
+  },
+  "loose": [
+    "做好一套可以先交一套",
+    "最后不够 3 套也算完成"
+  ],
+  "points": [
+    "loose"
+  ],
+  "changes": []
+}

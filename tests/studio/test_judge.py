@@ -70,6 +70,23 @@ class JudgeTest(VisualCase):
                 self.assertEqual(sum(work in text for work in ORDER), 1)
                 self.assertIn("独立观察·商品", text)
 
+    def test_each_one_gets_what_the_product_is_but_the_viewer(self):
+        """委托写明的一件东西：已定的状态和只属于它的事实，构思、出图和各项判断都收到同一份。独立观察一个字也没有。"""
+        told = ["shirt：蓝衬衫（核心商品，已经定下", "shirt 已经定下：hem=square", "shirt 的事实：衣长正好七十二厘米"]
+        self.commission["things"] = [{
+            "id": "shirt", "text": "蓝衬衫", "role": "core", "states": [{"dimension": "hem", "state": "square"}], "facts": [{"id": "long", "text": "衣长正好七十二厘米"}]}]
+        studio = self.prepare()
+        self.assertEqual(studio.deliver("r1", judge=True)["status"], "OK")
+        places = studio.harness.query("r1")["positions"]
+        for use in ("ideation", "preview"):
+            sent = [studio.query("r1", item["requests"][-1]["request_id"])["request"]["sent_text"] for item in places if item["use"] == use]
+            self.assertTrue(sent)
+            self.assertTrue(all(line in text for text in sent for line in told), use)
+        self.assertEqual({kind for kind, *_ in Reader.seen} & {"viewing", "observation", "appraisal", "ranking"}, {"viewing", "observation", "appraisal", "ranking"})
+        for kind, text, _ in Reader.seen:
+            self.assertEqual([line in text for line in told], [kind != "viewing"] * 3, kind)
+            self.assertEqual("七十二" in text, kind != "viewing", kind)
+
     def test_unusable_answer_is_asked_once_more_then_left_to_a_person(self):
         once = self.prepare(broken=["observation"])
         self.assertEqual(once.deliver("r1", judge=True)["status"], "OK")

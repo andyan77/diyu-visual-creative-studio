@@ -33,7 +33,7 @@ FREE = OperatorUse(
 class Candidates:
     """carriers 是有效状态 → 能取到它的各项操作的头一行，combinations 是可行组合数，counted 为假时是上界。
 
-    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。
+    named 是点名要的里有几项做得成，截断之前数的，每项各要一行。unseen 是组合太多、这次没有找到的状态，不等于做不成。
     """
 
     tasks: tuple[TaskSpec, ...]
@@ -44,6 +44,7 @@ class Candidates:
     combinations: int = 0
     counted: bool = True
     pairs: frozenset = frozenset()
+    unseen: frozenset = frozenset()
 
 
 def limit_question(spec: SearchSpec, item: SharedDefault) -> Question:
@@ -63,7 +64,7 @@ def firm(spec: SearchSpec, item: SharedDefault) -> str | None:
     return None
 
 
-def _why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
+def why_closed(spec, item: SharedDefault, answers: Answers) -> str | None:
     """返回不能打开的原因，可以打开时返回 None。还缺判断时问题记在 answers 里。"""
     if reason := firm(spec, item):
         return reason
@@ -88,7 +89,7 @@ def named(required, direction, use: OperatorUse) -> list[tuple[Held, ...]]:
     """必保任务在这项操作上点名的各组状态。"""
     return [
         tuple((item.dimension, item.state) for item in want.states) for want in required
-        if want.states and want.direction == direction.id and want.operator in (None, use.op)]
+        if want.states and want.direction == direction.id and want.operator in (None, use.op) and (want.aim is None or want.aim in use.fills)]
 
 
 def _rows(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, first: bool) -> Spread:
@@ -113,14 +114,11 @@ def propose(
     # 依次是用不了的原因，和做得成的各行：任务、它是第几项操作的第几种取法、头一行能取到的状态。
     lines: list[Excluded | tuple] = []
     carriers: dict[Held, list[TaskSpec]] = {}
-    beyond, combinations, counted, pairs = 0, 0, True, set()
-    constraints = tuple(sorted(item.id for item in spec.fixed))
+    beyond, combinations, counted, pairs, unseen = 0, 0, True, set(), set()
     for direction in matrix.directions:
-        shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
         for turn, use in enumerate(sorted(direction.operators, key=canonical)):
-            limit = matrix.defaults[use.opens].priority if use.opens else None
             if use.opens and use.opens != opened:
-                closed = _why_closed(spec, matrix.defaults[use.opens], answers)
+                closed = why_closed(spec, matrix.defaults[use.opens], answers)
                 if closed:
                     lines.append(Excluded(direction.id, use.op, closed))
                     continue
@@ -129,11 +127,9 @@ def propose(
                 Excluded(direction.id, use.op, reason + (f"。含它的 {number} 种组合不进备选" if made.counted else "")) for reason, number in sorted(made.blocked.items())]
             beyond, combinations, counted = beyond + made.total - len(made.rows), combinations + made.total, counted and made.counted
             pairs |= made.pairs
+            unseen |= made.unseen
             for index, row in enumerate(made.rows):
-                lines.append((_task(
-                    use, constraints, direction=direction.id, relation=direction.relation, parameters={name: value for (kind, name), value in row if kind == "p"},
-                    keeps=tuple(sorted(shared - {use.opens})), opens_priority=limit, observe=matrix.relations[direction.relation].observe,
-                    priority=direction.priority, states=tuple(Chosen(*item) for item in sorted(held(row)))), turn, index, () if index else made.reach))
+                lines.append((written(spec, matrix, direction, use, row), turn, index, () if index else made.reach))
     kept = _merged([line[0] for line in lines if not isinstance(line, Excluded)], () if first else (*spec.required, *spec.fill))
     excluded: list[Excluded] = []
     for line in lines:
@@ -160,11 +156,21 @@ def propose(
     if not first:
         # 备选超出上限时，先给每项必保任务各留一行，再给每项操作留一行，能解除限制的在前，最后才是同一操作的其他取法。
         kept = reserve([found[key] for key in ordered], (*spec.required, *spec.fill))
-        ordered.sort(key=lambda key: key not in kept)
+        ordered = _varied(sorted(ordered, key=lambda key: key not in kept), lambda key: (key in kept, ranks[key][:-2]), found)
     tasks = sorted((found[key] for key in ordered[: spec.max_candidates]), key=lambda task: (task.direction, task.operator, task.id))
     return Candidates(
         tuple(tasks), tuple(excluded), beyond + len(ordered) - len(tasks),
-        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs))
+        sum(any(satisfies(task, item) for task in found.values()) for item in (*spec.required, *spec.fill)), {key: tuple(items) for key, items in sorted(carriers.items())}, combinations, counted, frozenset(pairs), frozenset(unseen - set(carriers)))
+
+
+def written(spec: SearchSpec, matrix: CanonicalMatrix, direction, use: OperatorUse, row) -> TaskSpec:
+    """一项操作的一种取法写成任务。"""
+    shared = {key for key, item in matrix.defaults.items() if direction.id in item.directions}
+    return _task(
+        use, tuple(sorted(item.id for item in spec.fixed)), direction=direction.id, relation=direction.relation,
+        parameters={name: value for (kind, name), value in row if kind == "p"}, keeps=tuple(sorted(shared - {use.opens})),
+        opens_priority=matrix.defaults[use.opens].priority if use.opens else None, observe=matrix.relations[direction.relation].observe,
+        priority=direction.priority, states=tuple(Chosen(*item) for item in sorted(held(row))))
 
 
 def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
@@ -173,6 +179,21 @@ def _task(use: OperatorUse, constraints: tuple[str, ...], **own) -> TaskSpec:
         id="", operator=use.op, scope=use.scope, constraints=constraints, opens=use.opens, links=use.links, text=use.text, mechanism=use.mechanism,
         outputs=use.outputs, cost=dict(sorted(use.cost.items())), fills=use.fills, start=use.start, **own)
     return replace(task, id=number(task))
+
+
+def _varied(ordered: list[str], level, found: dict[str, TaskSpec]) -> list[str]:
+    """同一级里先各留一种作用机制，再排重复的，上限截掉的就不会是唯一不同的那一种。一级里有没写分类的，比不出异同，照原来的次序。"""
+    seen, result = set(), []
+    for _, group in itertools.groupby(ordered, key=level):
+        group, fresh = list(group), []
+        for key in group:
+            if (kind := found[key].mechanism) and kind not in seen:
+                seen.add(kind)
+                fresh.append(key)
+        if not all(found[key].mechanism for key in group):
+            fresh = []
+        result += [*fresh, *(key for key in group if key not in fresh)]
+    return result
 
 
 def _merged(tasks: list[TaskSpec], wants) -> dict[str, list[TaskSpec]]:
@@ -225,10 +246,20 @@ def aims(task: TaskSpec, want: Want | Aim) -> bool:
     return any((aim.relation, aim.effect) == (want.relation, want.effect) for aim in task.fills)
 
 
+def toward(task: TaskSpec, want: Want | Aim) -> TaskSpec:
+    """补哪一类，任务就只冲着哪一类去。一个操作写明能做出几类的，正文里要写明这次是哪一类，编号也分开；只有一类的不变。"""
+    mine = tuple(dict.fromkeys(aim for aim in task.fills if (aim.relation, aim.effect) == (want.relation, want.effect)))
+    if {*task.fills} == {*mine}:
+        return task
+    task = replace(task, fills=mine)
+    return replace(task, id=number(task, parted=True))
+
+
 def satisfies(task: TaskSpec, item) -> bool:
     """这项任务能否算作 item 要求的那一项：必保任务、获准补的缺项，或指定续做的任务。"""
     if isinstance(item, Aim):
         return aims(task, item)
     if isinstance(item, Resumed):
         return task.id == item.task.id
-    return task.direction == item.direction and item.operator in (None, task.operator) and set(item.states) <= set(task.states)
+    return task.direction == item.direction and item.operator in (None, task.operator) and set(item.states) <= set(task.states) and (
+        item.aim is None or item.aim in task.fills)

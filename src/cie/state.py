@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import fields, replace
+from typing import NamedTuple
 
+from cie.allot import Need, Split, allot
 from cie.matrix import frozen, reach
 from cie.observing import fits, weakest
 from cie.questions import answered
+from cie.spread import match
 from contracts.codec import ContractError, parse
 from contracts.review import (
     ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Due, Event, Gap, Progress, SearchStart, SearchState,
@@ -19,25 +23,28 @@ from contracts.search import OPEN, Want
 
 ORDER = ("pause", "repair", "stop", "exploit", "explore", "keep")
 TRIED = ("full", "partial")
+# 同一关系写了几类的任务多时，最多比几种做法。
+MOST_WAYS = 256
 
 
 @answered(AdvanceResult)
 def advance(state, event) -> AdvanceResult:
-    """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。
+    """收下一个事件，返回新状态、四种覆盖、按作用查看的候选和下一步建议。event 也可以是先后排好的几个，全部收下再算一次，结果与逐个送相同。
 
     合格判断只在它依据的就是当前特征、且不缺图时采用，否则状态不变，也不报错。先于特征到达的，特征到了须再送一次。
     依据相同的几份判断，以及同一候选的几份特征，都以最后送达的为准，由调用方保证次序。
     """
-    event = parse(Event, event)
-    given = [item.name for item in fields(event) if getattr(event, item.name) is not None]
-    if len(given) != 1:
-        raise ContractError(f"一个事件只能带一件事，实际是 {'、'.join(given) or '空'}")
-    if (state is None) != (given == ["start"]):
-        raise ContractError("第一个事件应是 start，且只能有一次")
+    state = None if state is None else parse(SearchState, state)
+    for item in event if isinstance(event, (list, tuple)) else [event]:
+        item = parse(Event, item)
+        given = [name.name for name in fields(item) if getattr(item, name.name) is not None]
+        if len(given) != 1:
+            raise ContractError(f"一个事件只能带一件事，实际是 {'、'.join(given) or '空'}")
+        if (state is None) != (given == ["start"]):
+            raise ContractError("第一个事件应是 start，且只能有一次")
+        state = _start(item.start) if state is None else _update(state, item)
     if state is None:
-        state = _start(event.start)
-    else:
-        state = _update(parse(SearchState, state), event)
+        raise ContractError("没有给出事件")
     responses = respond(state)
     cells, aligned, promised = _cells(state), align(state, responses), owing(state, state.promised)
     return AdvanceResult(
@@ -153,39 +160,132 @@ def _coverage(state: SearchState, responses: dict[str, str], cells: tuple[Cell, 
     )
 
 
-def short(state: SearchState, want: Want) -> int:
-    """这类作用还差几个合格且确证的方案。"""
-    met = sum(
-        verdict.verdict == "qualified" and (trait := state.features[name].traits[want.relation]).effect == want.effect
-        and trait.level == "confirmed" for name, verdict in state.verdicts.items())
-    return max(want.count - met, 0)
-
-
 def owing(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Due, ...]:
-    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。一个方案只抵一项，按能抵上的最多项数分配，与次序无关。"""
+    """需要的各类作用现在交得出几个，wanted 缺省为委托约定的。按能抵上的最多项数分配，缺几份与次序无关。"""
     wanted = state.wanted if wanted is None else wanted
+    given = _given(state, wanted)
+    return tuple(Due(want.relation, want.effect, want.count, tuple(sorted(given[number])), want.shared) for number, want in enumerate(wanted))
 
-    def fits(name: str, want: Want) -> bool:
-        # 要用的关系已隔离的，没有方案能抵。
-        trait = state.features[name].traits.get(want.relation)
-        return bool(trait) and (trait.effect, trait.level) == (want.effect, "confirmed")
-    names = [name for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"]
-    slots = [want for want in wanted for _ in range(want.count)]
-    given: dict[str, int] = {}
 
-    def place(slot: int, seen: set[str]) -> bool:
-        for name in names:
-            if name not in seen and fits(name, slots[slot]):
-                seen.add(name)
-                if name not in given or place(given[name], seen):
-                    given[name] = slot
-                    return True
-        return False
-    for slot in range(len(slots)):
-        place(slot, set())
-    return tuple(
-        Due(want.relation, want.effect, want.count, tuple(sorted(name for name, slot in given.items() if slots[slot] == want)))
-        for want in wanted)
+def fillable(state: SearchState, wanted: tuple[Want, ...] | None = None) -> tuple[Want, ...]:
+    """再补一份只做到这一类的，能多交一份的那几类。已有的方案可以改抵别的，所以不只是现在空着的那一类。真正空着的排在前面。"""
+    wanted = state.wanted if wanted is None else wanted
+    return tuple(sorted((want for want in wanted if gain(state, wanted, (want,))), key=lambda want: not owing(state, (want,))[0].short))
+
+
+def gain(state: SearchState, wanted: tuple[Want, ...], more) -> int:
+    """假设再有 more 这几份，每份只做到写明的那一类，约定的能多交几份。假设的不算已经有。"""
+    return sum(map(len, _given(state, wanted, more))) - sum(map(len, _given(state, wanted)))
+
+
+# 用一份换下几份，最多核几次。
+SWAPS = 2000
+
+
+class Offer(NamedTuple):
+    """手上的一份：做成了能算作什么。counts 算不算一套，aim 是能抵哪一类作用，能抵几类的写成（关系，作用）的集合，task 是哪项任务，serves 是它能抵第几项必做的。fixed 是已经花出去的，keep 是用户点名或本次自己要探索的。"""
+
+    task: str
+    counts: bool = False
+    aim: object = None
+    serves: frozenset = frozenset()
+    fixed: bool = False
+    keep: bool = False
+
+
+def worth(state: SearchState, offers, short: int | None = None, theirs=(), done=(), bars: dict | None = None) -> list[bool]:
+    """这几份里真要做的是哪几份：都做成以后能补上的，少了它就补不上，才做。排在后面的先去掉，能补的样数少的先去掉。
+
+    几种需求各按完成判定的同一种分法数：套数只数够没够，约定作用照 allot，必做的每项各配一项不同的任务。一份可以同时补几种，同一种里不当两份。
+    short 是还差几套，没有约定为空。theirs 是别处先占着的各份，各能抵哪几类，写法同 Offer.aim，done 是已经做过的任务和各能抵第几项必做的。
+    state 里判了合格的算已经有，bars 是其中哪几对可以互换、同一类里只算一份，见 allot。
+    """
+    musts = sorted({at for _, serves in done for at in serves} | {at for item in offers for at in item.serves})
+    aimed = any(item.aim for item in offers)
+
+    def cover(chosen) -> tuple[int, int]:
+        """约定作用和必做各补上几样。"""
+        aims, given = [*theirs, *(item.aim for item in chosen if item.aim)], {**{item.task: item.serves for item in chosen}, **dict(done)}
+        return (sum(map(len, _given(state, state.wanted, aims, bars))) if aimed else 0,
+                len(match([[task for task, serves in given.items() if at in serves] for at in musts])) if musts else 0)
+
+    def enough(chosen) -> bool:
+        return sum(item.counts for item in chosen) >= suits and (not special or cover(chosen) == full)
+
+    def kinds(at: int) -> int:
+        """除了算一套，还能补几种。"""
+        return bool(offers[at].aim) + bool(offers[at].serves)
+
+    def chosen(names) -> list:
+        return [offers[at] for at in sorted(names)]
+    suits, special = min(short or 0, sum(item.counts for item in offers)), any(item.aim or item.serves for item in offers)
+    full = cover(offers) if special else (0, 0)
+    free = [at for at, item in enumerate(offers) if not (item.fixed or item.keep)]
+    kept, order = {*range(len(offers))}, sorted(free, key=lambda at: (kinds(at), -at))
+    for at in order:
+        if enough(chosen(kept - {at})):
+            kept.discard(at)
+    # 少到不能再少的证明：哪一种需求单独都要这么多份。证明不了的，再试用一份换下两份。
+    # 只顶一样的，最多补回一样，换不下两份，不试。试的次数有上限：给出的一定够用，不保证在所有组合里最少。
+    base = chosen({*range(len(offers))} - {*free})
+    least = max(1, suits - sum(item.counts for item in base), *(a - b for a, b in zip(full, cover(base)))) if special else 0
+    tries = SWAPS
+    while special and tries > 0 and len(mine := [at for at in order if at in kept]) > least:
+        tight = sum(offers[at].counts for at in kept) == suits > 0
+        better = None
+        for new in (at for at in free if at not in kept and kinds(at) + (tight and offers[at].counts) > 1):
+            loose = []
+            for at in mine if tries > 0 else ():
+                tries -= 1
+                if enough(chosen(kept - {at} | {new})):
+                    tries -= len(loose)
+                    if (pair := next((one for one in loose if enough(chosen(kept - {at, one} | {new}))), None)) is not None:
+                        better = kept - {at, pair} | {new}
+                        break
+                    loose.append(at)
+            if better:
+                break
+        if not better:
+            break
+        kept = better
+    return [at in kept for at in range(len(offers))]
+
+
+def _given(state: SearchState, wanted: tuple[Want, ...], more=(), bars: dict | None = None) -> list[list]:
+    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数，分法见 allot。more 是假设再有的几份，每份写一类作用，能抵几类的写成（关系，作用）的集合。"""
+    # 要用的关系已隔离的，没有方案能抵。
+    able = {name: {(key, trait.effect) for key, trait in state.features[name].traits.items() if trait.level == "confirmed"}
+            for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"}
+    able |= {number: item if isinstance(item, frozenset) else {(item.relation, item.effect)} for number, item in enumerate(more)}
+    return allot([Need(want.count, [name for name, effects in able.items() if (want.relation, want.effect) in effects], bool(want.shared)) for want in wanted], bars).given
+
+
+def expected(wanted: tuple[Want, ...], aims: list) -> Split:
+    """派出去的各项任务都照着做到，约定的各类作用由哪几项来抵、还差几项。与成果交回以后用同一种分法，所以一项任务冲着两类去，也不当成两份。
+
+    aims 是各项任务各自冲着哪几类作用去，写作（关系，作用）的集合。given 里是它们的次序号。一份方案在一项关系上只做得到一类，同一关系写了几类的，挑合起来最好的一种。
+    """
+    ways = []
+    for mine in aims:
+        kinds: dict[str, list] = {}
+        for aim in sorted(mine):
+            if any(aim == (want.relation, want.effect) for want in wanted):
+                kinds.setdefault(aim[0], []).append(aim)
+        ways.append([set(way) for way in itertools.product(*kinds.values())])
+    best = None
+    for way in itertools.islice(itertools.product(*ways), MOST_WAYS):
+        found = allot([Need(want.count, [number for number, mine in enumerate(way) if (want.relation, want.effect) in mine], bool(want.shared)) for want in wanted])
+        if best is None or found.total > best.total:
+            best = found
+        if best.total == sum(want.count for want in wanted):
+            break
+    return best
+
+
+def own_work(state: SearchState) -> SearchState:
+    """只留下任务自己做出来的成果：核实收到的就是实发内容、有响应、是原返而不是主责改的。只有它们说明任务做出了什么。"""
+    visible = {name for item in state.progress.values() if item.visible for name in item.candidates if name not in item.revised}
+    return replace(state, features={name: item for name, item in state.features.items() if name in visible and item.response in TRIED})
 
 
 def align(state: SearchState, responses: dict[str, str]) -> dict[str, tuple[Convergence, ...]]:
@@ -236,6 +336,10 @@ def _actions(state: SearchState, responses, cells, aligned):
                     "同一项任务已有一份交出去，其余几份发不发跟着它定" if begun else
                     "留作反馈改派。依据齐全且用户看图确认后才换成别的任务，否则按原计划派发")
             yield Action(kind, position, "。".join(filter(None, [fact, advice, place.note])), gap, tuple(filter(None, [place.request_id])))
+        elif place.declined:
+            yield Action("keep", position, (
+                f"创作者答复这个方向在这次的条件下做不成立：{_clause(place.declined)}。答复完整，不是少交，不自动重做，也不算做成。理由和他提的替代由主责看原返定"),
+                "quality", tuple(filter(None, [place.request_id])))
 
     for key, item in sorted(state.gaps.items()):
         finished = False
@@ -255,7 +359,7 @@ def _actions(state: SearchState, responses, cells, aligned):
             if responses[name] == "none":
                 yield Action("keep", name, "没有响应指定的操作，不能据此说该操作无效。方案本身照常参加择优", "unresponsive", (name,))
             if new := item.discovery:
-                sure = "已核" if new.level == "confirmed" else "只有文字主张，图证齐了再算新增"
+                sure = "已核" if new.level == "confirmed" else f"{new.lack or '只有文字主张'}，图证齐了再算新增"
                 yield Action("keep", name, (
                     f"提出了已列关系之外的 {new.id}：{_clause(new.relation)}。{sure}。只在本次参加择优，不写回矩阵"), None, (name,))
             elif state.tasks[item.task_id].direction == OPEN:

@@ -8,6 +8,7 @@ from reassign import FeedbackCase
 from visual import ORDER, Reader, VisualCase
 
 from contracts.execution import ReturnContract
+from studio import judge
 from studio.app import Studio
 from studio.express import FIELDS, returns
 from studio.judge import ModelJudge
@@ -18,10 +19,10 @@ CUFF = "本次任务：改变袖口露出的数量与节奏"
 
 @contextlib.contextmanager
 def older():
-    """像 1.0.0 那样登记：构思约定三栏，看图判断没有逐件核对商品，比较时带着单看时的依据。"""
+    """像 1.0.0 那样登记：构思约定三栏，看图判断没有逐件核对商品，也不问普通任务有没有新关系，比较时带着单看时的依据。"""
     task, found = Studio._task, ModelJudge._found
     with mock.patch.object(Studio, "_task", lambda this, *given: task(this, *given[:7], ReturnContract(1, FIELDS))), \
-            mock.patch.object(ModelJudge, "_goods", lambda *_: {}), \
+            mock.patch.object(ModelJudge, "_goods", lambda *_: {}), mock.patch.object(judge, "NEW", {}), mock.patch.object(judge, "PROVED", {}), \
             mock.patch.object(ModelJudge, "_found", lambda this, name, alone=False: found(this, name, True)):
         yield
 

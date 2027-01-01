@@ -149,6 +149,25 @@ class RepairTest(VisualCase):
         self.assertEqual((refused["status"], self.drawn()), ("INVALID_INPUT", 5))
         self.assertEqual(studio.redo("r1", self.request_of(RHYTHM, "full"), "user_request", "左袖没有画全")["status"], "OK")
 
+    def test_choosing_changes_nothing_owed(self):
+        """选定一版、再撤回：欠几套、交齐没有、还要做什么、花了多少都不变。没有选的不算不满意，也不算没有交。"""
+        for count, short in ((3, 0), (4, 1)):
+            with self.subTest(count=count):
+                self.setUp()
+                self.commission |= {"goal": {"count": count, "rule": "exact", "quote": None}, "separate": True}
+                studio = self.studio()
+                self.start(studio)
+
+                def owed():
+                    done = studio.deliver("r1")
+                    going = studio.resume("r1")
+                    return done["delivery"], done["amounts"], done["fulfilled"], done.get("lacking"), done["actions"], going["fulfilled"], going.get("lacking"), self.drawn()
+                before = owed()
+                self.assertEqual((before[1]["goal"]["short"], before[2]), (short, not short))
+                for chosen in (True, False):
+                    self.assertEqual(studio.choose("r1", before[0], self.id_of(RHYTHM), chosen, stand_in=True)["status"], "OK")
+                    self.assertEqual(owed(), before)
+
     def test_overturned_fact_suspends_the_choice(self):
         """选定之后主责发现商品画错：作用标签没变，合格也不再成立，选定标为需复核。"""
         studio = self.studio()

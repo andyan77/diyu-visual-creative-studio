@@ -323,7 +323,8 @@ class GoodsTest(TogetherCase):
         again, first = "。原来的问题已经改正的写进 basis，不写在这里", asked()
         names = [line.split("：")[0] for line in first if line]
         self.assertEqual(names[-2:], ["goods_1", "result_1_full"])
-        self.assertEqual(names[-4:-2], ["flaw_full", "basis"])
+        self.assertEqual([name for name in names[:-2] if not name.startswith("new_")][-2:], ["flaw_full", "basis"])
+        self.assertEqual(names[-8:-2], [f"new_{name}" for name in ("relation", "subject", "effect", "where", "views", "seen")])
         self.assertIn("flaw_full：全身图的问题，没有就写无", first)
         self.redrawn(INVERT, "full")
         self.now.deliver("r1", judge=True)

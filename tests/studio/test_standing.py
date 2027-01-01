@@ -109,6 +109,26 @@ class LockTest(StandingCase):
         self.assertNotIn("next", self.ok(self.now.lock("r2", home, "cast")))
         self.assertTrue(self.ok(self.now.resume("r2"))["complete"] in (True, False) and self.told("r2"))
 
+    def test_a_plan_stopped_by_a_changed_lock_holds_nothing(self):
+        """封存之后锁定变了，恢复也发不出去：不再占着缺额，按作用补和按套数补都照补。锁定回到原样再恢复旧计划，也不多做。"""
+        for by in ("fill", "count"):
+            with self.subTest(by):
+                self.setUp()
+                home = self.locked()
+                self.now.deliver("r1")
+                before, have = self.got(use="idea"), len(self.now.harness.candidates("r1")["candidates"])
+                want = {"fill": aim("studio")} if by == "fill" else {"count": have + 1}
+                self.ok(self.extend(grant=self.lend(), dispatch=False, **want))
+                self.assertEqual(self.extend("r3", grant=self.another("g3", images=30), **want)["status"], "CONFLICT", "还会发的照样占着")
+                self.now.lock("r2", home, "cast", locked=False)
+                self.now.resume("r2")
+                self.assertEqual(self.got(use="idea") - before, 0)
+                self.ok(self.extend("r4", grant=self.another("g4", images=30), **want))
+                self.assertEqual(self.got(use="idea") - before, 1)
+                self.ok(self.now.lock("r2", home, "cast"))
+                self.now.resume("r2")
+                self.assertEqual(self.got(use="idea") - before, 1)
+
     def test_a_lock_waits_until_sending_is_over(self):
         """正在规划和派发时，另一会话或同一个对象的另一个线程来锁定、解除：等派发结束才存下。已发出的全按原来的锁定。"""
         moments = {"规划": lambda: (self.now, "_plan"), "登记": lambda: (self.now, "_submit"), "收下": lambda: (self.now.harness.executor, "send")}
@@ -421,9 +441,9 @@ class PromiseTest(StandingCase):
         self.begin()
         used = self.now.query("r1")["project_images"]["used"]
         self.assertGreater(used, 0)
-        for name, limits in {"g2": {}, "g3": {"images": 0}}.items():
+        for name, limits, left in (("g2", {}, None), ("g3", {"images": 0}, 0)):
             self.ok(self.extend(name, grant={**self.another(name), "uses": ["review"], "limits": {"calls": 9, **limits}}))
-            self.assertEqual(self.now.query(name)["project_images"], {"used": used, "limit": 0, "left": 0})
+            self.assertEqual(self.now.query(name)["project_images"], {"used": used, "received": used, "limit": left, "left": left}, "没有写明与写了 0 分开")
 
     def test_nothing_is_complete_before_it_is_planned(self):
         """规划没有成，答应的一项没做：每个入口都不说完成。补缺和续做一样。"""

@@ -4,10 +4,13 @@ import copy
 import json
 import time
 import unittest
+from dataclasses import replace
 
 from support import StudioCase, load
 
 import cie
+from contracts.codec import parse
+from contracts.search import Commission, RequiredTask
 from studio import review
 
 SWAP, CUFF = "对调衬衫与毛衣的主次", "改变袖口露出的数量与节奏"
@@ -87,6 +90,7 @@ class TwoBranchesTest(ReviewCase):
         done = self.begin(notices=("执行端是模拟的",)).deliver("r1", None, self.reviews)
         self.assertEqual(done["notices"], [
             "执行端是模拟的", "凭画面才能确证的作用目前只有文字主张，没有看图核实", "6 条判断中有 6 条是替代数据，不代表专业质量",
+            "合格的 2 份里，实质不同的至少 1 种，最多 2 种，待核：1 对的作用还没有都确证，还没法核能不能互换",
         ])
         self.assertTrue(all(p["stand_in"] for item in done["list"] for p in item["placements"]))
         self.assertTrue(all(item["observed"]["stand_in"] and item["verdict"]["stand_in"] for item in done["list"]))
@@ -159,6 +163,30 @@ class TwoBranchesTest(ReviewCase):
         self.assertEqual(studio.redo("r1", request, "fill_gap")["status"], "OK")
         after = studio.deliver("r1")
         self.assertEqual((after["complete"], len(after["list"]), after["drafts"]), (True, 2, done["drafts"]))
+
+    def test_a_reasoned_refusal_is_an_answer_not_a_missing_idea(self):
+        """创作者写明这个方向做不成立：答复算收齐，不自动重做，也不冒充方案。没有写原因的仍是缺内容。"""
+        self.replies[SWAP] = [{"proposal": "不成立：两件都没有可以露出的层次", "key_relations": [], "conditions": [], "note": "可以改看袖口"}]
+        studio = self.begin(ask=self.lead())
+        done = studio.deliver("r1")
+        self.assertEqual((done["complete"], len(done["list"]), done["drafts"]), (True, 1, []))
+        _, matrix, plan, _ = studio._saved("r1")
+        asked = replace(parse(Commission, self.commission), required=(RequiredTask("layer_roles"), RequiredTask("cuff_rhythm")))
+        owed, = [item for item in review.fulfilled(asked, matrix, plan, studio._followed("r1"), {"complete": True})["lacking"] if item["kind"] == "required"]
+        self.assertIn("做不成立：两件都没有可以露出的层次", owed["why"])
+        self.assertIn("declined", owed["next"])
+        refused, = done["declined"]
+        self.assertEqual((refused["why"], refused["item"]["note"]), ("两件都没有可以露出的层次", "可以改看袖口"))
+        self.assertEqual(self.actions(done, "repair"), [])
+        said, = [a["reason"] for a in done["actions"] if a["target"] == refused["position"]]
+        self.assertIn("做不成立：两件都没有可以露出的层次", said)
+        sent = len(studio.query("r1")["positions"])
+        self.assertEqual((studio.resume("r1")["status"], len(studio.query("r1")["positions"])), ("OK", sent), "不循环重试")
+        self.assertNotIn(refused["request_id"], [item["request_id"] for item in done["list"]])
+        self.replies[SWAP], self.grant["id"] = [{"proposal": "不成立：", "key_relations": [], "conditions": [], "note": "无"}], "g-empty"
+        empty = self.begin(run_id="r2", ask=self.lead()).deliver("r2")
+        self.assertEqual((empty["complete"], len(empty["drafts"]), "declined" in empty), (False, 1, False))
+        self.assertIn("没有写明原因", empty["drafts"][0]["reason"])
 
     def test_draft_before_a_complete_idea_does_not_take_its_place(self):
         """同一返回里草稿在前、完整方案在后：名额归完整方案，草稿照留，不建议重出。"""

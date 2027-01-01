@@ -36,6 +36,16 @@ class CommandLineTest(unittest.TestCase):
     def inputs(self, case):
         return [item for name in ("commission", "matrix", "grant") for item in (f"--{name}", str(CASES / case / f"{name}.json"))]
 
+    def test_a_declared_material_goes_through_without_a_question(self):
+        """README 里的最小样例：资料配了专业声明，从 prepare 到 run 都照原样执行，适配一次请求也没有。"""
+        case, out = CASES / "layered", self.home.parent / "out"
+        code, done = self.studio("prepare", "--run", "d1", "--expert", "搭配专家", "--out", str(out), "--material", str(case / "material.md"),
+                                 *(item for name in ("commission", "declared", "grant") for item in (f"--{name}", str(case / f"{name}.json"))))
+        self.assertEqual((code, done["status"]), (0, "OK"), done)
+        self.assertEqual(self.studio("query", "--run", "d1")[1].get("positions", []), [])
+        code, ran = self.studio("run", "--run", "d2", *(item for name in ("commission", "matrix") for item in (f"--{name}", str(out / f"{name}.json"))), "--grant", str(case / "grant.json"))
+        self.assertEqual((code, ran["complete"]), (0, True), ran)
+
     def test_continue_look_back_and_trace(self):
         """I3.4：从只规划过的运行接续，找回没有派发的，查当时的版本。每条命令都是新进程。"""
         case, grant = "four-pick-three", str(CASES / "four-pick-three" / "grant.json")
@@ -116,6 +126,31 @@ class CommandLineTest(unittest.TestCase):
         rest = {name: item for name, item in saved["content"].items() if name != "judgments"}
         self.assertEqual(digest(rest)[:16], "4274f902917cd530", "清单内容或字段变了。1.1.0 的原返多一栏说明，与 1.0.0 逐项比过，只有指向原返的引用不同")
         self.assertEqual(len(list((self.home / "controlled").glob("R-*.json"))), 4)
+
+    def test_look_across_a_batch(self):
+        """across：缺回答时列出要问的，非零退出。问题答完就以 0 结束，再执行一次只取回。"""
+        case = "reading-order"
+        self.studio("--replies", str(CASES / case / "replies.json"), "run", "--run", "x1", *self.inputs(case))
+        self.studio("deliver", "--run", "x1", "--reviews", str(CASES / case / "reviews.json"))
+        code, asked = self.studio("across", "--run", "x1")
+        self.assertEqual((code, asked["status"], "clash" in {item["kind"] for item in asked["needs"]}), (1, "NEEDS", True))
+        given = self.home / "across.json"
+        for _ in range(3):
+            answers = {"schema": "reviews/1", "habits": [], "origins": [], "clashes": []}
+            for item in asked.get("needs", ()):
+                base = {"question_id": item["question_id"], "by": item["answer_by"], "stand_in": True}
+                if item["kind"] == "habit":
+                    answers["habits"].append({**base, "works": {name: f"各靠各的 {name}" for name in item["subject"].split("、")}, "shared": ["都默认站着"]})
+                elif item["kind"] == "origin":
+                    answers["origins"].append({**base, "source": "model", "needed": "no", "limits": "yes", "basis": "委托没有提"})
+                else:
+                    answers["clashes"].append({**base, "pairs": {}, "unsure": []})
+            given.write_text(json.dumps(answers), encoding="utf-8")
+            code, asked = self.studio("across", "--run", "x1", "--reviews", str(given))
+            if asked["status"] == "OK":
+                break
+        self.assertEqual((code, asked["status"], [item["ruling"] for item in asked["repeats"] if item["kind"] == "premise"]), (0, "OK", ["open"]), asked)
+        self.assertEqual(self.studio("across", "--run", "x1"), (0, asked))
 
     def test_choose_from_pictures_on_a_local_page(self):
         """I3.2：画好示意图，出预览图，交判断，打开网页选定，关掉再查还在。与 README 的步骤相同。"""

@@ -10,7 +10,7 @@ from support import spec
 import cie
 from contracts.codec import dump, parse
 from contracts.review import SearchState
-from contracts.search import Lock
+from contracts.search import Lock, Matrix
 
 FOLDER = Path(__file__).resolve().parent.parent / "cases" / "casting"
 RULES, ASKED = (json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8")) for name in ("matrix", "commission"))
@@ -34,9 +34,9 @@ class ExtendingTest(unittest.TestCase):
         self.assertEqual(begun.status, "OK", begun.reasons)
         return cie.advance(None, {"start": {"plan": begun.plan, "matrix": rules}}).state
 
-    def extend(self, resources, rules=RULES, fill=(), locks=(), beside=None, **changes):
-        wanted = spec(rules, **{**self.asked, "round": 2, "fill": list(fill), "opportunities": len(fill), "tried": [task.id for _, task in self.done], **changes})
-        return cie.plan(wanted, rules, self.state(wanted, rules), resources, (), locks, beside)
+    def extend(self, resources, rules=RULES, fill=(), locks=(), beside=None, explored=None, **changes):
+        wanted = spec(rules, **{**self.asked, "round": 2, "fill": list(fill), "opportunities": len(fill), **changes})
+        return cie.plan(wanted, rules, self.state(wanted, rules), resources, (), locks, beside, [task.id for _, task in self.done] if explored is None else explored)
 
     def test_every_missing_one_gets_its_own_chance(self):
         done = self.extend({"calls": 6, "images": 3}, fill=aim("studio", "stage", "field"))
@@ -59,12 +59,39 @@ class ExtendingTest(unittest.TestCase):
             self.assertEqual({task.direction for _, task in done}, {"one", "two"})
             new = {**rules, "search_directions": ways}
             for effect, name in zip(("stage", "studio"), taken):
-                wanted = spec(new, **asked, round=2, fill=aim(effect), opportunities=1, tried=[task.id for _, task in done])
+                wanted = spec(new, **asked, round=2, fill=aim(effect), opportunities=1)
                 begun = cie.inherit(wanted, new, rules, done)
-                again = cie.plan(wanted, new, cie.advance(None, {"start": {"plan": begun.plan, "matrix": new}}).state, {"calls": 9, "images": 9})
+                again = cie.plan(wanted, new, cie.advance(None, {"start": {"plan": begun.plan, "matrix": new}}).state, {"calls": 9, "images": 9}, explored=[task.id for _, task in done])
                 self.assertEqual(again.status, "OK", again.reasons)
                 tasks = {task.id: task for task in again.plan.tasks}
                 self.assertEqual([tasks[row.task_id].direction for row in again.plan.rows], [name])
+
+    def test_which_kind_to_make_up_reaches_whoever_does_it(self):
+        """一个操作能做出几类：补哪一类，任务正文就写哪一类，补两类就是两项各写各的。只能做出一类的照旧，编号和正文都不变。"""
+        rules = copy.deepcopy(RULES)
+        way = rules["search_directions"][0]
+        wide = {**next(use for use in way["operators"] if use["op"] == "Reframe"), "text": "换一个场景", "fills": aim("studio", "stage", "field")}
+        plain = self.extend({"calls": 9, "images": 9}, fill=aim("studio"))
+        text = {item["id"]: item["text"] for item in next(item for item in rules["relations"] if item["id"] == "scene")["effects"]}
+        way["operators"] = [*way["operators"][:2], wide]
+        for asked in (("stage",), ("studio", "stage"), ("stage", "studio")):
+            with self.subTest(asked):
+                done = self.extend({"calls": 9, "images": 9}, rules, fill=aim(*asked))
+                self.assertEqual(done.status, "OK", done.reasons)
+                tasks = {task.id: task for task in done.plan.tasks}
+                told = {row.fills.effect: "\n".join(cie.brief(parse(Matrix, rules), tasks[row.task_id])) for row in done.plan.rows}
+                self.assertEqual(set(told), set(asked))
+                for effect, brief in told.items():
+                    self.assertIn(f"这一项去试的作用：{text[effect]}", brief)
+                    self.assertFalse([name for name in text if name != effect and text[name] in brief])
+        # 已经这样补过一次的，再补同一类先用没试过的办法。
+        way["operators"].append({**wide, "scope": "另一处"})
+        once, = self.extend({"calls": 9, "images": 9}, rules, fill=aim("stage")).plan.rows
+        again, = self.extend({"calls": 9, "images": 9}, rules, fill=aim("stage"), explored=[*(task.id for _, task in self.done), once.task_id]).plan.rows
+        self.assertNotEqual(once.task_id, again.task_id)
+        row, = plain.plan.rows
+        task = next(task for task in plain.plan.tasks if task.id == row.task_id)
+        self.assertNotIn("这一项去试的作用", "\n".join(cie.brief(parse(Matrix, RULES), task)))
 
     def test_more_to_make_up_than_candidates_allow_is_told_as_such(self):
         """沿用的备选上限装不下获准补的几项：写明是上限，不说成矩阵里没有办法。照提示分几次补就行。"""
@@ -122,6 +149,16 @@ class ExtendingTest(unittest.TestCase):
         done = self.extend({"calls": 9, "images": 9}, rules, aim("studio"))
         self.assertEqual(done.status, "GAP")
         self.assertIn("没有还能用来补 scene=studio 的操作", done.reasons[0])
+
+    def test_a_lock_that_stands_in_the_way_is_named(self):
+        """能补它的都会改动锁定的那一项：说清是哪一项挡着，不说成没有办法补。不碰锁定的照补。"""
+        rules = copy.deepcopy(RULES)
+        next(use for use in rules["search_directions"][0]["operators"] if use["op"] == "Reframe")["links"] = ["cast"]
+        held = {"relation": "cast", "candidate": "C-1", "effect": "same", "text": "人物不变"}
+        done = self.extend({"calls": 9, "images": 9}, rules, aim("studio"), locks=[held])
+        self.assertEqual(done.status, "GAP")
+        self.assertIn("会改动已锁定的“人物不变”（cast），要先解除", done.reasons[0])
+        self.assertEqual(self.extend({"calls": 9, "images": 9}, rules, aim("stage"), locks=[held]).status, "OK")
 
     def test_input_order_does_not_matter(self):
         names = ("studio", "stage", "field")

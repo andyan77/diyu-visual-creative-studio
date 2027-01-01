@@ -511,9 +511,9 @@ class SharedPictureTest(CastingCase):
     def test_the_bill_is_plain_before_anything_is_sent(self):
         gap = self.lacking()
         done = self.ok(self.extend(grant=self.another(images=5), views=[gap], dispatch=False))
-        self.assertEqual((done["project_images"], self.drawn()), ({"used": 3, "limit": 5, "left": 2}, 0))
+        self.assertEqual((done["project_images"], self.drawn()), ({"used": 3, "received": 3, "limit": 5, "left": 2}, 0))
         short = self.extend("r3", grant=self.another("r3", images=4), fill=aim("studio", "stage"))
-        self.assertEqual((short["status"], short["project_images"]), ("GAP", {"used": 3, "limit": 4, "left": 1}))
+        self.assertEqual((short["status"], short["project_images"]), ("GAP", {"used": 3, "received": 3, "limit": 4, "left": 1}))
 
     def test_it_is_not_drawn_without_leave(self):
         """没有写明获准补的图不出，缺口照报。"""

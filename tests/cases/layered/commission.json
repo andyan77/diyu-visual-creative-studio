@@ -1,0 +1,19 @@
+{
+  "schema": "commission/1",
+  "id": "layered",
+  "version": "1",
+  "project": "demo",
+  "lead": "搭配主责",
+  "text": "围绕一件驼色长外套给几套搭法，外套不能改。里面和下面穿什么、穿的人是谁，都由你们定。",
+  "facts": [
+    {"id": "coat", "text": "外套为驼色长款，前襟可以全部扣上，也可以敞开"}
+  ],
+  "discovery": 0,
+  "asks": [
+    {"id": "R1", "quote": "外套不能改", "text": "外套保持原样", "force": "must"},
+    {"id": "R2", "quote": "里面和下面穿什么、穿的人是谁，都由你们定", "text": "内层、下装和穿的人由创作者定", "force": "open"}
+  ],
+  "things": [
+    {"id": "coat", "text": "驼色长外套", "role": "core", "source": "委托事实 coat"}
+  ]
+}

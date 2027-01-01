@@ -54,6 +54,8 @@ class Desk:
             "materials": [
                 {"source": image.source, "role": image.role, "ref": image.ref}
                 for image in self.commission.images if image.source in self.commission.shown],
+            # 没有准许外露的只报张数，来源名也不带到页面上。
+            "hidden": sum(image.role == "product" and image.source not in self.commission.shown for image in self.commission.images),
         }
         key = (wanted.get("delivery") or [None])[0]
         if key:
@@ -65,16 +67,17 @@ class Desk:
         else:
             policy = {
                 "level": (wanted.get("level") or ["L2" if "L2" in levels else levels[0]])[0],
-                "top": int((wanted.get("top") or [3])[0]), "directions": wanted.get("direction") or [],
+                "top": int(wanted["top"][0]) if wanted.get("top") else None, "directions": wanted.get("direction") or [],
                 "total": int(wanted["total"][0]) if wanted.get("total") else None}
             found = self.studio.deliver(self.run_id, policy, stand_in=self.stand_in)
             if found["status"] not in ("OK", "NEEDS"):
                 raise Refused(found["status"], found["reasons"][0])
         listed, rest = found.get("list", []), found.get("not_listed", found.get("candidates", []))
         chosen = found["choices"] if "choices" in found else self.studio.choices(self.run_id, self.stand_in)
-        if any(item["direction"] == OPEN for item in found.get("directions", [])) and OPEN not in {d["id"] for d in common["directions"]}:
-            common["directions"].append({
-                "id": OPEN, "level": found["policy"]["level"], "parent": None, "label": "已列关系之外的新发现", "views": list(common["views"])})
+        # 一处新关系一个方向，名字写在清单里。以前的清单合成一个，没有写。
+        common["directions"] += [
+            {"id": item["direction"], "level": levels[0], "parent": None, "label": item.get("label", "已列关系之外的新发现"), "views": list(common["views"])}
+            for item in found.get("directions", []) if item["direction"] not in {d["id"] for d in common["directions"]}]
         short = {item["candidate"]: item["reasons"] for item in found.get("receipt", {}).get("short", [])}
         return {
             **common, "status": found["status"], "delivery": found.get("delivery"), "saved": bool(key), "policy": found.get("policy"),
@@ -82,8 +85,8 @@ class Desk:
             "listed": [item["id"] for item in listed], "rest": [item["id"] for item in rest],
             "groups": [
                 {"direction": view["direction"], "level": view["level"], "shown": view["shown"]} for view in found.get("directions", [])],
-            **{name: found.get(name) for name in ("complete", "fulfilled", "lacking")},
-            "due": [{name: item[name] for name in ("text", "count", "short")} for item in found.get("due", [])],
+            **{name: found.get(name) for name in ("complete", "fulfilled", "compared", "lacking")},
+            "due": [{"text": item["text"], "count": item["count"], "short": item.get("owed", item["short"])} for item in found.get("due", [])],
             "locks": self._locks(found), "lockable": self.rehearsal or not self.stand_in,
             "waiting": len(found.get("needs", [])), "offers": found.get("offers", []), "receipt": found.get("receipt"),
             "feedback": self._feedback(found.get("feedback")),

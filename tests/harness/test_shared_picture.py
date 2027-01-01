@@ -304,9 +304,9 @@ class SharedPictureTest(SharedCase):
         for view in ("full", "detail"):
             one.submit(self.shot("s2", view))
         two = self.follow("s3", images=3)
-        self.assertEqual(two.query("s3")["project_images"], {"used": 2, "limit": 3, "left": 1})
+        self.assertEqual(two.query("s3")["project_images"], {"used": 2, "received": 2, "limit": 3, "left": 1})
         self.assertEqual([two.submit(self.shot("s3", view))["status"] for view in ("back", "side")], ["OK", "LIMIT"])
-        self.assertEqual(one.query("s2")["project_images"], {"used": 3, "limit": 2, "left": 0})
+        self.assertEqual(one.query("s2")["project_images"], {"used": 3, "received": 3, "limit": 2, "left": 0})
 
     def test_no_more_than_three_sends_for_one_picture_over_all_runs(self):
         """同一张图各次运行合计最多发三次，再多由用户决定。"""

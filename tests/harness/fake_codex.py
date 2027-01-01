@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 HOME = Path(os.environ["CODEX_HOME"])
-PLAN = {"text": "", "images": [], "delay": 0, "status": "completed", "error": None, "shrink": False, "linger": 0, "reject": None, "log": True,
+PLAN = {"text": "", "images": [], "delay": 0, "status": "completed", "error": None, "shrink": False, "linger": 0, "reject": None, "code": -32600, "log": True,
         **(json.loads((HOME / "plan.json").read_text()) if (HOME / "plan.json").exists() else {})}
 LOCK = threading.Lock()
 
@@ -88,7 +88,7 @@ def main():
             with open(HOME / "turns.jsonl", "a") as log:
                 log.write(json.dumps({"params": params, "argv": sys.argv[1:], "env": sorted(os.environ)}) + "\n")
             if PLAN["reject"]:
-                say({"id": asked["id"], "error": {"code": -32600, "message": PLAN["reject"]}})
+                say({"id": asked["id"], "error": {"code": PLAN["code"], "message": PLAN["reject"]}})
                 continue
             say({"id": asked["id"], "result": {"turn": {"id": "turn-1", "status": "inProgress", "items": []}}})
             threading.Thread(target=turn, args=(params, params["threadId"]), daemon=True).start()

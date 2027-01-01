@@ -43,6 +43,9 @@ class AblationTest(FeedbackCase):
         self.assertEqual([item["source"] for item in images], ["商品:衬衫与毛衣", f"preview:{self.id_of(ROLES)}/full"])
         self.assertEqual(self.outcome(), (["told"], 1))
         self.assertEqual(len(self.now.deliver("r1", stand_in=True)["list"]), 2, "对照图不是新方案")
+        again, = [item["text"] for item in self.now.harness.recorded("r1", "question").values() if "对照图已出" in item["text"]]
+        self.assertIn("有没有连带改到别处", again, "几处一起变的不归给一处")
+        self.assertIn("改后不成立，不说明原来那份靠的是表面", again)
         self.agree()
         self.now.resume("r1")
         self.assertEqual((self.received(NEW), self.drawn()), (1, 4))

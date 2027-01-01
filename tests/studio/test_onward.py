@@ -24,13 +24,13 @@ def follow(case, told, run_id="r8"):
     for parent, candidate, relation, release in LOCKING.findall(first):
         case.assertEqual(case.now.lock(parent, candidate, relation, locked=not release)["status"], "OK", told)
     parent, options = re.match(r"--run 新的运行 --from (\S+) --grant 授权文件((?: --\w+ [^\s。]+)+)", command).groups()
-    given = {"resume": [], "fill": [], "candidate": []}
+    given = {"resume": [], "fill": [], "candidate": [], "basis": []}
     for name, value in re.findall(r"--(\w+) ([^\s。]+)", options):
         given[name].append(value)
     grant = {**case.grant, "id": run_id, "limits": {**case.grant["limits"], **{name: amount + 40 for name, amount in case.grant["limits"].items()}}}
     done = case.now.extend(
         run_id, parent, grant, resumed=given["resume"], fill=[dict(zip(("relation", "effect"), item.split("="))) for item in given["fill"]],
-        candidates=given["candidate"] or None)
+        candidates=given["candidate"] or None, basis="".join(given["basis"]) or None)
     case.assertEqual((done["status"], done.get("refused")), ("OK", []), f"{told}\n{done}")
     return done
 
@@ -64,6 +64,18 @@ class OnwardTest(StandingCase):
                 self.assertEqual((refused["status"], self.mine("r3")), ("INVALID_INPUT", []))
                 self.assertIn("要先解除", refused["reasons"][0])
                 self.assertEqual(len(follow(self, told)["plan"]["rows"]), 2)
+
+    def test_a_shortage_behind_a_lock(self):
+        """缺的那一类只有会改动锁定的办法：先写解除哪一项，不碰锁定的不写。照做补得上。"""
+        next(use for use in self.matrix["search_directions"][0]["operators"] if use["op"] == "Reframe")["links"] = ["cast"]
+        self.locked()
+        told = {item["what"].rpartition("=")[2].rstrip("）"): item["next"] for item in self.now.query("r1")["lacking"] if item["kind"] == "wanted"}
+        self.assertEqual([name for name, line in told.items() if "先解除" in line], ["studio"], told)
+        (parent, candidate, relation, release), = LOCKING.findall(told["studio"])
+        grant = self.lend()
+        self.assertIn("要先解除", self.extend("r2", "r1", grant, fill=aim("studio"))["reasons"][0])
+        self.ok(self.now.lock(parent, candidate, relation, locked=not release))
+        self.assertEqual(self.ok(self.extend("r3", "r1", {**grant, "id": "g3"}, fill=aim("studio")))["refused"], [])
 
     def test_only_some_of_them_conflict(self):
         """有的会改动锁定、有的不会：分开各给一条命令，不会的不受牵连，新任务带着锁定。"""

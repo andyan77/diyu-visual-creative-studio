@@ -6,14 +6,16 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from itertools import combinations
 
 from cie.matrix import CanonicalMatrix, frozen
+from cie.novel import NEW
 from cie.questions import Answers, answered, question
 from contracts.codec import ContractError, digest, parse
 from contracts.review import (
-    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Doubt, Evidence, Feature, Found, Gap, Observation,
+    ABSENT, OBSERVER, UNKNOWN, Appraisal, CandidateVersion, CompareResult, Discovery, Doubt, Evidence, Feature, Found, Gap, Observation,
     ObserveResult, Preview, RelationAssessment, Trait, Verdict, Viewing,
 )
 from contracts.search import OPEN, UNSPECIFIED, Lock, Question, SearchSpec, TaskSpec
@@ -28,6 +30,7 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
     还没有看的图，以 previews 写明的 flaw 为准，已知的问题不会因为同案别的图换了就不见。
     locks 是用户锁定的局部决定。从锁定的那一版改出或接续出的新版，看清它的视图也成为必要视图，图里看不见锁定的作用或作用变了，就算这张图有问题。
     其中待复核的既不当成有效，也不当成没有：要守住它的方案列在 doubts，不问是否合格，等用户重新锁定或解除。别的方案不受影响。
+    作者标明的成立条件放错了栏的，也列在 doubts，见 _strayed。
     brought 是接续带来的方案 → 它改自哪几项锁定的那一版（锁定编号），那一版没有一起带来也照样守。
     """
     spec = parse(SearchSpec, spec)
@@ -50,6 +53,8 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         kept, doubtful = [lock for lock in bound if not lock.recheck], next((lock for lock in bound if lock.recheck), None)
         if doubtful:
             doubts.append(Doubt(item.id, f"要守住的锁定“{doubtful.text}”待复核：{doubtful.recheck}。请重新锁定或解除"))
+        elif strayed := _strayed(item, pool):
+            doubts.append(Doubt(item.id, strayed))
         # 锁定要看的视图按现在锁定着的算，待复核的也算在要花的里面。派发时带着、后来解除的不再要求。
         needed = tuple(view for view in rules.views if view in {
             *rules.own(task), *rules.views_of([rules.names[lock.relation] for lock in bound if lock.relation in rules.names])})
@@ -71,11 +76,14 @@ def observe(spec, matrix, tasks, candidates, observations=(), appraisals=(), vie
         if not feature:
             continue
         features.append(feature)
-        if waiting or not settled or doubtful:
+        if waiting or not settled or any(doubt.candidate == item.id for doubt in doubts):
             continue
         if answer := judged.get(question("appraisal", item.id, (
             f"按已认出的响应和实际作用，候选 {item.id} 对这份委托是否合格？qualified 合格，rejected 不合格，"
-            "pending 关键依据不足。值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
+            "pending 关键依据不足。看整份合起来成不成立，不看写满了多少：各处分别都做到、合起来却互相争抢或自相矛盾的，不算合格。"
+            "有意省去、写明不要的，不因为少就扣。真正要靠却没有写或没有做到的条件，指出是哪一条。少见还是常见，都不当成合格或不合格的理由。"
+            "依据里分开写：哪些是方案自己做到的，哪些是人物、姿态、光线或风格说法衬出来的，后一种不算方案的功劳。"
+            "值得深化的在 develop 写明还缺什么"), spec, item.id, premise(feature))):
             verdicts.append(Verdict(
                 item.id, answer.verdict, answer.by, answer.stand_in, answer.basis, premise(feature), answer.develop, answer.model))
     needs = (*looked.needs, *seen.needs, *judged.needs)
@@ -97,6 +105,21 @@ def _under(lock: Lock, item: CandidateVersion, task: TaskSpec, pool: dict[str, C
             return True
         item = pool.get(item.parent)
     return False
+
+
+# 作者在别的栏里另起一行、自己标明是条件的那种写法。
+MARKED = re.compile(r"\s*(?:成立)?条件\s*[:：]\s*(.+?)\s*")
+
+
+def _strayed(item: CandidateVersion, pool: dict[str, CandidateVersion]) -> str | None:
+    """作者自己标明的成立条件写进了别的栏，条件栏里却没有。看着没有少字，CEA、锁定和接续却都丢了它。
+
+    只认写明了“成立条件：”的，不猜别的句子。不替作者搬，由主责改一版，已经改过的不再提。
+    """
+    lines = [found[1] for text in (item.proposal, *item.key_relations) for line in text.splitlines() if (found := MARKED.fullmatch(line))]
+    if not (lost := [line for line in lines if line not in item.conditions]) or any(other.parent == item.id for other in pool.values()):
+        return None
+    return f"成立条件{'、'.join(f'“{line}”' for line in lost)}写在了别的栏，条件栏里没有。CEA、锁定和接续只认条件栏。请主责用 revise 改一版，把它放回 conditions"
 
 
 def _kept(rules: CanonicalMatrix, feature: Feature, lock: Lock) -> Feature:
@@ -140,6 +163,10 @@ def premise(feature: Feature) -> str:
 FLAWS = (
     "商品画错，或图没有照方案把该看的关系、该露出的部位画清楚的，在 flaws 写明是哪个视图、什么问题。"
     "方案有意盖住或不入画的部分不算问题"
+)
+# 只把上面的标准说清楚，不另立标准，所以不进问题的编号，以前的回答照用。
+MINOR = (
+    "。商品、展示规范、方案的关键关系和成立条件，才是该看的。做法里写到、图里样子略有出入，照图里这样方案照样成立的小处，写进依据，不写成问题"
 )
 
 
@@ -203,8 +230,10 @@ def _observation(
         f"在每项关系上起到哪一类作用？只按原件认，不按任务要求推断。{choices}。看不清写 {UNKNOWN}，不涉及写 {ABSENT}，"
         "都不符合的在 temporary 立临时类"
     )
-    if task.direction == OPEN:
-        text += "。这是开放发现：若它靠已列关系之外的新关系成立，在 discovery 写明，只是换了名字的不算。没有新关系就不写"
+    # 哪一种任务都可能带出新关系，不只问开放发现。编号不含提问文字，以前没有这样问过的回答照用，漏报的由 echo 一起核。
+    text += (
+        "。若它还靠已列关系之外的新关系起作用，在 discovery 写明，连同要在哪几个视图里才看得清、看清了没有。"
+        "已列关系上的新作用写在 temporary，不算新关系，只是换了名字的也不算。没有就不写，没有不是缺点")
     only = f"只重核候选 {item.id} 的响应，已认出的作用照旧，不用再答。{response}"
     known = [item.id, [[key, r.observe, r.effects, r.confirmed_by] for key, r in sorted(relations.items())]]
     if pictures:
@@ -212,7 +241,7 @@ def _observation(
         look = f"以图为准，对照独立观察、商品原图和商品事实逐张核对（{names}）。"
         issues = ((picture.view, picture.flaw or picture.issue) for picture in pictures)
         again = "".join(f"。{view} 先复验原来的问题“{issue}”是否已改正" for view, issue in issues if issue)
-        text, only = f"{text}。{look}{FLAWS}{again}", only + look
+        text, only = f"{text}。{look}{FLAWS}{MINOR}{again}", only + look
         known += [[[picture.view, picture.ref, picture.issue] for picture in pictures], digest(viewing), FLAWS]
         if rules.display:
             text += (
@@ -252,7 +281,7 @@ def _feature(rules: CanonicalMatrix, item: CandidateVersion, task: TaskSpec, ans
         traits[key] = Trait(effect, "confirmed" if proven else "claimed", text)
     return Feature(
         item.id, item.task_id, answer.response, traits, answer.by, answer.stand_in, answer.basis, evidence,
-        digest(viewing) if viewing else None, answer.model, _found(rules, task, answer.discovery, evidence, sound))
+        digest(viewing) if viewing else None, answer.model, _found(rules, item.id, task, answer.discovery, evidence))
 
 
 def _displayed(where: str, answer: Observation, viewing: Viewing, pictures, flaws: dict[str, str]) -> dict[str, str]:
@@ -272,14 +301,34 @@ def _displayed(where: str, answer: Observation, viewing: Viewing, pictures, flaw
     return flaws
 
 
-def _found(rules: CanonicalMatrix, task: TaskSpec, new, evidence, sound: set[str]) -> Found | None:
-    """新关系的临时编号、来源和证据级别。矩阵全凭文字确证的看原文即可，否则要有图，且图都没有问题。"""
+def _found(rules: CanonicalMatrix, name: str, task: TaskSpec, new: Discovery | None, evidence) -> Found | None:
+    """新关系的临时编号、来源和证据级别。矩阵全凭文字确证的看原文即可，否则要看得清它的那几个视图都有合格的图，而且看清了确实做到。"""
     if not new:
         return None
     source = "natural" if task.direction != OPEN else "free" if task.operator == UNSPECIFIED else "reserved"
     textual = all(relation.confirmed_by == "text" for relation in rules.key_relations.values())
-    proven = textual or (evidence and len(sound) == len(evidence))
-    return Found("N-" + digest(new)[:8], new.relation, new.subject, new.effect, new.where, source, "confirmed" if proven else "claimed")
+    lack = None if textual and not new.views or not rules.views else _unproven(rules, name, new, evidence)
+    return Found(
+        NEW + digest([new.relation, new.subject, new.effect, new.where])[:8], new.relation, new.subject, new.effect, new.where, source,
+        "confirmed" if (textual or evidence) and not lack else "claimed", lack)
+
+
+def _unproven(rules: CanonicalMatrix, name: str, new: Discovery, evidence) -> str | None:
+    """图为什么还证明不了这处新关系。别的视图再合格也不能代替。"""
+    if not evidence:
+        return "只有文字主张，还没有图"
+    if not new.views or not new.seen:
+        return "没有写明要在哪个视图里看、看清了没有"
+    flaws = {item.view: item.flaw for item in evidence}
+    if absent := [view for view in new.views if view not in rules.looked]:
+        return f"要看{'、'.join(absent)}才看得清，这次选稿没有这个视图"
+    label = {view: rules.views[view].label or view for view in new.views}
+    if missing := [view for view in new.views if view not in flaws]:
+        return (f"要看{'、'.join(label[view] for view in missing)}图才看得清，这一版没有出。要核清它，用 resume "
+                + " ".join(f"--picture {name}/{view}" for view in missing) + " 另出，不会自动补")
+    if flawed := [view for view in new.views if flaws[view]]:
+        return f"要看{'、'.join(label[view] for view in flawed)}图，这张图有问题"
+    return {"no": "在图里看清了，没有做到", "unclear": "在图里看不清"}.get(new.seen)
 
 
 @answered(CompareResult)
@@ -291,6 +340,23 @@ def compare(features) -> CompareResult:
     return CompareResult("OK", tuple(
         assess(a, b, relation) for a, b in combinations(features, 2) for relation in sorted(a.traits)
     ))
+
+
+def unlike(features, minor=()) -> dict[str, set[str]]:
+    """每一份与哪几份至少在一项关系上确证不同，与逐对的 compare 说法一致。minor 是委托写明不同也不算数的几项关系。先按作用归类再对，几千份也不逐对展开各项关系。"""
+    kinds: dict[str, dict[str, set[str]]] = {}
+    for item in features:
+        for relation, trait in item.traits.items():
+            if relation not in minor and trait.effect != UNKNOWN and trait.level == "confirmed":
+                kinds.setdefault(relation, {}).setdefault(trait.effect, set()).add(item.candidate)
+    found = {item.candidate: set() for item in features}
+    for effects in kinds.values():
+        every = set().union(*effects.values())
+        for mine in effects.values():
+            others = every - mine
+            for name in mine:
+                found[name] |= others
+    return found
 
 
 def assess(a: Feature, b: Feature, relation: str) -> RelationAssessment:
@@ -314,9 +380,9 @@ def weakest(*levels: str) -> str:
     return "claimed" if "claimed" in levels else "confirmed"
 
 
-def alike(a: Feature, b: Feature) -> bool:
-    """同向成员：至少一项适用，且适用的关键关系全部确证相同。文字主张和未知都不算。一方另有新关系的，有独立价值，不算同向。"""
-    if a.discovery or b.discovery:
+def alike(a: Feature, b: Feature, new: str | None = None, minor=()) -> bool:
+    """同向成员：至少一项适用，且适用的关键关系全部确证相同。minor 里的几项不看，委托写明只在这些上不同不算不同。文字主张和未知都不算。new 是双方在已列关系之外的比较，有一处只有一方做到或说不清的不算同向。"""
+    if new not in (None, "same"):
         return False
-    found = [item for item in (assess(a, b, relation) for relation in a.traits) if item.result != "not_applicable"]
-    return bool(found) and all(item.result == "same" and item.level == "confirmed" for item in found)
+    found = [item for item in (assess(a, b, relation) for relation in a.traits if relation not in minor) if item.result != "not_applicable"]
+    return bool(found or new) and all(item.result == "same" and item.level == "confirmed" for item in found)
