@@ -177,6 +177,8 @@ class Studio:
             "planning": ALGORITHM, "delivery": dump(DeliveryPolicy()), "image_standard": digest(FLAWS), "cea": CEA})
         # 每次运行现在不该再花的几份。同一份委托的各次运行都没有新事件，就照用。
         self._spared: dict = {}
+        # 上一次读好的矩阵和它存着的样子。
+        self._read: tuple = (None, None)
 
     def run(self, run_id: str, commission, matrix, grant, judgments=(), dispatch: bool = True, paths=None, rehearse: bool = False) -> dict:
         """从委托和矩阵走到取回结果，矩阵声明了视图的连同必要预览图。相同输入重复执行只会续上，不会重发。
@@ -2143,13 +2145,21 @@ class Studio:
             raise Refused("NOT_FOUND", f"运行 {run_id} 没有记录 {name}")
         return {"status": "OK", "run_id": run_id, "record": name, "content": found[key]}
 
+    def _matrix(self, saved: dict) -> Matrix:
+        """存着的矩阵。一条命令里反复取的都是同一份，内容逐项相同才沿用上一次读好的，不再重读一遍。"""
+        known, made = self._read
+        if known != saved:
+            made = parse(Matrix, saved)
+            self._read = saved, made
+        return made
+
     def _saved(self, run_id: str) -> tuple[SearchSpec, Matrix, TaskPlan, str]:
         """规范、矩阵、现行计划和封存计划的引用。改派过的机会，现行计划里就是换过的任务。
 
         规范里连同计划封存时的锁定要求，用来读懂带着它们派发的任务。
         """
         inputs = self.inputs(run_id)
-        spec, matrix = parse(SearchSpec, inputs["spec"]), parse(Matrix, inputs["matrix"])
+        spec, matrix = parse(SearchSpec, inputs["spec"]), self._matrix(inputs["matrix"])
         if "continuation" in inputs and not self.harness.recorded(run_id, "plan"):
             # 接续还没有封存计划时，先按带来的方案看。
             return spec, matrix, self._begun(spec, matrix, parse(Continuation, inputs["continuation"])), None

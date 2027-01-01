@@ -16,6 +16,7 @@ from contracts.codec import digest, dump
 from contracts.search import (
     Ask, Chosen, Commission, Confirmed, Conflict, DeliveryDirection, Material, Part, Relation, Requirement, SharedDefault, State, View,
 )
+from studio.intake import current
 from studio.table import Fate, Inventory, Item, Kind, Opened, Table, Use, Way, strength
 
 MOST = 5000  # 一条约束最多逐一核多少种组合。更多的不猜，触发它的取法先写待证。
@@ -156,6 +157,9 @@ class Worked:
     left_out: list[str] = field(default_factory=list)
     # 声明给了输入字典的，本案用到的每条输入是什么情形。
     inputs: list[dict] = field(default_factory=list)
+    # 声明里坏了、只停那一处的，和逐项判过放不放开的临时限定。
+    isolated: list[dict] = field(default_factory=list)
+    lifted: list[dict] = field(default_factory=list)
 
 
 def _repeated(names, what: str) -> list[str]:
@@ -281,6 +285,7 @@ def _barred(law: Law, on: dict[str, str], options: dict[str, dict[str, Option]],
 
 def work(declared: Declared, commission: Commission, requirements: tuple[Requirement, ...], inventory: Inventory, material: Material, fates: dict[str, Fate] | None = None, holds: dict[str, str] | None = None) -> Worked:
     """逐案求值。fates 和 holds 是局部求助采纳的：没有写成字段的要求去哪里，没有依据的部位能不能做到。已经写明的不受影响。"""
+    commission = current(commission)
     made, facts = Worked(), {item.id: item.value for item in commission.facts}
     axes, names = _merged(declared)
     changes, asks = {item.item: item for item in material.adjustments}, {item.id: item for item in commission.asks or ()}

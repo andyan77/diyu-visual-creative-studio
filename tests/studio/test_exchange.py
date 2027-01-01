@@ -75,15 +75,16 @@ class ReadTest(ExchangeCase):
         found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
         self.assertEqual(set(found), {item["id"] for item in self.claims["items"]})
         self.assertIn("只作条件", found["scope"])
-        self.assertIn("没有入口", found["K1"])
+        # 记号没有单独派题，资格还在，不说成没有用。
+        self.assertIn("有资格", found["K1"])
         self.assertIn("手段", found["P2"])
 
     def test_where_it_was_first_lost_is_told(self):
-        """够得着、却没有派的，写明卡在哪里，不说成没有人用到。"""
+        """没有派的，写明真正卡在哪里。相邻不相邻不是理由：和入口不相邻的呼应，也要看到它自己的手段为止。"""
         found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
         self.assertIn("缺依据", found["R4"])
         self.assertIn("待证", found["P5"])
-        self.assertIn("没有入口", found["R3"], "没有哪个切入处牵到它")
+        self.assertIn("几套之间", found["R3"])
         other = {item["id"]: item["result"] for item in self.made(commission=self.said(("does", "剪枝"), ("did", "写字"), ("comparePersons", "true")))["files"]["usage"]["declared"]["entries"]}
         self.assertIn("几套之间", other["R3"])
 
@@ -99,21 +100,21 @@ class ReadTest(ExchangeCase):
         self.assertTrue(done["files"]["usage"]["declared"]["confirmed"]["draft"])
         self.assertTrue(any("没有正式采用" in line for line in done["notices"]))
 
-    def test_what_cannot_be_read_is_refused_not_dropped(self):
+    def test_what_cannot_be_read_is_told_not_dropped(self):
+        """用户 2027-01-01 定：坏一处只停那一处，写明原因；说不清是不是这一版的，整份不收。各种坏法各停什么，见 test_adapted。"""
         def broken(change):
             found = copy.deepcopy(self.claims)
             change(found)
-            return found
+            return self.adapt(claims=found)
         for change in (
                 lambda made: made["items"][3].update(新字段=1), lambda made: made["rules"][0]["requires"]["all"][0].update(op="like"),
                 lambda made: made["rules"][0]["requires"]["all"][0].update(ref="没有这条"), lambda made: made["rules"][0]["basis"].append("没有这条"),
-                lambda made: made.update(version="0.8"), lambda made: made["items"][3].update(quoteSha256="0" * 64), lambda made: made["items"].pop()):
+                lambda made: made["items"][3].update(quoteSha256="0" * 64), lambda made: made["items"].pop()):
             with self.subTest(change=change):
-                try:
-                    done = self.adapt(claims=broken(change))
-                except (ContractError, Refused):
-                    continue
-                self.assertIn(done["status"], ("GAP", "INVALID_INPUT"), done)
+                done = broken(change)
+                self.assertEqual(done["status"], "OK")
+                self.assertTrue(any("只停这一处" in line for line in done["notices"]))
+        self.assertEqual(broken(lambda made: made.update(version="0.8"))["status"], "GAP")
 
     def test_the_approved_file_is_the_only_one_taken(self):
         # 原文和摘要一起换掉，自己查自己是查不出的，要靠获准那一份的校验值。

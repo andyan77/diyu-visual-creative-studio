@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from contracts.codec import ContractError, digest, parse
 from contracts.review import ABSENT, UNKNOWN
 from contracts.search import (
-    LOCK, OPEN, Basis, Chosen, DeliveryDirection, Direction, Display, FixedItem, Isolated, Lock, Matrix, OperatorUse, Relation, SharedDefault, TaskSpec, View,
+    LOCK, OPEN, Basis, Chosen, DeliveryDirection, Direction, Display, FixedItem, Isolated, Lock, Matrix, OperatorUse, Relation, SharedDefault, Standing, TaskSpec, View,
 )
 
 DIMENSION_TYPES = {"open", "number", "interval", "ordinal", "category", "set"}
@@ -148,6 +148,8 @@ class CanonicalMatrix:
     aside: Aside
     levels: tuple[str, ...]
     display: Display | None = None
+    # 每个专业条目在本案的身份。为空是以前的版本做的，没有记录。
+    standings: dict[str, Standing] | None = None
 
     @property
     def isolated(self) -> tuple[Isolated, ...]:
@@ -331,14 +333,22 @@ def _known(ids, table, where: str) -> None:
 
 
 def frozen(matrix, ref: str) -> CanonicalMatrix:
-    """各入口都从这里取矩阵，只认本次搜索冻结的那份。"""
-    matrix = parse(Matrix, matrix)
-    if digest(matrix) != ref:
+    """各入口都从这里取矩阵，只认本次搜索冻结的那份。接连问同一个对象、同一个版本的，用上一次核过、整理好的。"""
+    global _KEPT
+    known, named, made = _KEPT
+    if known is matrix and named == ref and isinstance(matrix, Matrix):
+        return made
+    found = parse(Matrix, matrix)
+    if digest(found) != ref:
         raise ContractError("矩阵与本次搜索冻结的版本不一致")
-    return normalize(matrix)
+    made = normalize(found)
+    if isinstance(matrix, Matrix):
+        _KEPT = matrix, ref, made
+    return made
 
 
 _LAST: tuple = (None, None)
+_KEPT: tuple = (None, None, None)
 
 
 def read(matrix) -> CanonicalMatrix:
@@ -404,6 +414,12 @@ def _ladder(matrix: Matrix) -> dict[str, DeliveryDirection]:
     return found
 
 
+def _shut(standings: dict[str, Standing], name: str) -> str | None:
+    """这个条目本案能不能拿来构造。不适用和未知的不能，说明为什么。没有写身份的不拦。"""
+    found = standings.get(name)
+    return f"{name} 在本案{'不适用' if found.state == 'inapplicable' else '未知'}：{found.why or found.lacks or '没有写原因'}" if found and found.state in ("inapplicable", "unknown") else None
+
+
 def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
     """按影响范围隔离：只去掉用到坏处的操作、方向和引用。标识重复这类判断不了影响范围的，整份不收。
 
@@ -412,7 +428,7 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
     """
     dimensions, relations = _index(matrix.dimensions, "维度"), _index(matrix.relations, "关系")
     defaults, directions = _index(matrix.shared_defaults, "共同默认"), _index(matrix.search_directions, "搜索方向")
-    views, delivery, aside = _index(matrix.views, "视图"), _ladder(matrix), Aside()
+    views, delivery, aside, standings = _index(matrix.views, "视图"), _ladder(matrix), Aside(), _index(matrix.standings or (), "条目身份")
     variables, states, notes = _variables(matrix)
     for item in defaults.values():
         _known(item.directions, directions, f"共同默认 {item.id}")
@@ -457,6 +473,10 @@ def set_aside(matrix: Matrix) -> tuple[Matrix, Aside]:
         if lost := sorted(linked & set(aside.relations)):
             return f"{where} 用到的 {lost[0]} 用不了：{aside.relations[lost[0]]}", f"关系 {lost[0]}" not in aside.unsupported
         return None
+
+    for item in relations.values():
+        if item.id not in aside.relations and (why := _shut(standings, item.id)):
+            put(aside.relations, item.id, f"关系 {item.id}", why)
 
     kept = []
     for item in directions.values():
@@ -545,6 +565,12 @@ def _rules(matrix: Matrix, variables: dict[str, Variable], names: dict[Held, Hel
             aside.parts[f"互斥规则“{item.reason}”"] = (
                 f"引用了不存在的 {'、'.join(f'{c.dimension}={c.state}' for c in gone)}，说不清和什么互斥，含 {'、'.join(f'{a}={b}' for a, b in sorted(known))} 的组合先不采用")
         conflicts[known] = item.reason
+    standings = {item.id: item for item in matrix.standings or ()}
+    for item in matrix.dimensions if standings else ():
+        for state in item.states:
+            # 状态就是条目本身的，照条目的身份。已经另有互斥说明的不重复写。
+            if (why := _shut(standings, state.id)) and any(basis.id == state.id for basis in state.basis) and (item.id, state.id) in names:
+                conflicts.setdefault(frozenset([names[item.id, state.id]]), why)
     for item in matrix.conditions:
         state, needs = ((c.dimension, c.state) for c in (item.state, item.needs))
         if state not in names:
@@ -648,6 +674,7 @@ def normalize(matrix: Matrix) -> CanonicalMatrix:
         aside=aside,
         levels=levels,
         display=_display(matrix),
+        standings=None if matrix.standings is None else {item.id: item for item in matrix.standings},
     )
 
 

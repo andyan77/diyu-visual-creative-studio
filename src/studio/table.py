@@ -16,10 +16,10 @@ from cie.matrix import PARAMETERS
 from contracts.codec import ContractError, added, digest, parse, text_digest
 from contracts.search import (
     Adjustment, Basis, Chosen, Commission, Condition, Conflict, DeliveryDirection, Dimension, Direction, FixedItem, Force, Goal, Judgment, Material, Matrix, OperatorUse, Prepared,
-    Relation, RequiredTask, Requirement, Rule, SharedDefault, State, View, Want, together,
+    Relation, RequiredTask, Requirement, Rule, SharedDefault, Standing, State, View, Want, together,
 )
 from studio import experts
-from studio.intake import ample, freeze, sure
+from studio.intake import ample, current, freeze, sure
 
 
 
@@ -136,6 +136,9 @@ class Table:
     unused: tuple[Unused, ...] = ()
     kinds: tuple[Kind, ...] = added(())
     exclusive: tuple[Exclusive, ...] = added(())
+    # 下面两栏只由专业声明算出来。standings 是逐条的本案身份，lifted 是判过之后放开的临时限定。
+    standings: tuple[Standing, ...] = added(())
+    lifted: tuple[str, ...] = added(())
 
 
 # 使用表各栏和每一项的类型。
@@ -209,6 +212,8 @@ def adjusted(inventory: Inventory, changes: tuple[Adjustment, ...]) -> list[str]
             wrong.append(f"要增加的条目 {item.item} 资料里已经有了，请换编号，或改写成 limit")
         if item.change != "add" and item.item not in known:
             wrong.append(f"要调整的条目 {item.item} 资料里没有")
+        if item.unless and item.change != "limit":
+            wrong.append(f"{item.item} 写了什么时候放开，只有限定（limit）能这样写")
         if item.change != "stop" and not item.text:
             wrong.append(f"{item.item} 的调整没有写明内容（text）")
     repeated = [name for name, count in Counter(item.item for item in changes).items() if count > 1]
@@ -378,7 +383,7 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
     """维度依据的原文从清单照抄。受限的条目把限制连同原文一起送到用它的任务。专家的展示规范由程序照抄，使用表不能改。"""
     quotes = {item.id: item.quote for item in inventory.entries} | {item.item: item.text for item in material.adjustments if item.change == "add"}
     limits = {item.id: f"这次只在这个范围里可用：{item.why}" for item in table.entries if item.use == "limited"}
-    changed = {item.item: item.text for item in material.adjustments if item.change == "limit"}
+    changed = {item.item: item.text for item in material.adjustments if item.change == "limit" and item.item not in table.lifted}
 
     def basis(name: str) -> list[Basis]:
         notes = [note for note in (limits.get(name), changed.get(name)) if note]
@@ -393,7 +398,17 @@ def compose(table: Table, inventory: Inventory, material: Material, expert: str)
         shared_defaults=table.defaults, delivery_directions=table.delivery,
         views=tuple(replace(item, label=(item.label or "").removesuffix("图") or item.label) for item in table.views),  # 各处都会在后面加“图”字
         conflicts=_conflicts(table), conditions=table.conditions,
-        settled=tuple(Chosen(item.id, item.settled) for item in table.variables if item.settled), material=material)), expert)
+        settled=tuple(Chosen(item.id, item.settled) for item in table.variables if item.settled), material=material,
+        standings=table.standings or standing(table, material))), expert)
+
+
+STANDS = {"open": "open", "fixed": "fixed", "limited": "limited", "none": "inapplicable", "unclear": "unknown", "idle": "open"}
+
+
+def standing(table: Table, material: Material) -> tuple[Standing, ...]:
+    """没有逐条声明的，只写得出能不能用和为什么。种类、许可和关联没有依据，留空，不补造。"""
+    return (*(Standing(item.id, STANDS[item.use], why=item.why) for item in table.entries),
+            *(Standing(item.item, "inapplicable", basis=(f"adjust:{item.item}",), why=f"本次停用：{item.basis}") for item in material.adjustments if item.change == "stop"))
 
 
 def settle(
@@ -421,7 +436,7 @@ def settle(
         found.append(replace(item, fixed=name, required=fate.required, wanted=fate.wanted, open=fate.open, between=fate.between, minor=fate.minor,
                              why=None if item.distinct and count.said else fate.why))
     return replace(
-        commission, fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
+        current(commission), fixed=(*commission.fixed, *fixed), required=_gathered(required), wanted=tuple(wanted.values()), open=tuple(opened),
         distinct=count.distinct, goal=count.goal,
         prepared=Prepared(digest(commission), tuple(found)))
 
@@ -453,7 +468,7 @@ def check(
     """两头对账，再用正常入口的 freeze 和 plan 试排一次。从上往下：要求 → 任务 → 视图 → 交付方向。从下往上：任务 → 状态 → 条目 → 要求。"""
     wrong = [
         *_entries(table, inventory, material), *_variables(table), *_requirements(table, requirements, count), *_directions(table, commission, requirements),
-        *_dependent(table, commission), *_premises(table), *_needed(table)]
+        *_dependent(table, commission), *_premises(table), *_needed(table), *_stood(table, inventory, material)]
     if wrong:
         # 编号对不上的表拼不出可靠的矩阵，先把这些列全。
         return Checked(tuple(dict.fromkeys(wrong)))
@@ -641,6 +656,21 @@ def _entries(table: Table, inventory: Inventory, material: Material) -> list[str
         wrong += [
             f"变量 {item.id} 依据的条目 {name} {'这次已停用，不能引用' if name in stopped else '资料里没有'}" for name in item.basis if name not in wanted]
     return wrong
+
+
+def _stood(table: Table, inventory: Inventory, material: Material) -> list[str]:
+    """逐条身份写全了没有，和使用表说的是不是一回事。没有逐条声明的由 compose 从使用表写，不用核。"""
+    if not table.standings:
+        return []
+    found, wanted = {item.id: item for item in table.standings}, {*(item.id for item in inventory.entries), *(item.item for item in material.adjustments if item.change == "add")}
+    wrong = _twice((item.id for item in table.standings), "条目身份")
+    wrong += [f"条目 {name} 没有写本案身份" for name in sorted(wanted - {*found})] + [f"条目身份 {name} 资料里没有" for name in sorted({*found} - wanted)]
+    wrong += [f"条目 {item.id} 不是开放，没有写为什么" for item in table.standings if item.state != "open" and not item.why]
+    wrong += [f"条目 {item.id} 写了{'受限' if item.state == 'limited' else '不适用'}，指不出依据" for item in table.standings if item.state in ("limited", "inapplicable") and not item.basis]
+    wrong += [f"条目 {item.id} 的用途超出了资料的许可" for item in table.standings if item.kind and (
+        {"free", "observe", "inspire"} & {*item.purposes} - {*item.permits} or {"alone", "together"} & {*item.purposes} and "compute" not in item.permits)]
+    return wrong + [f"搜索方向 {item.id} 要改的关系在本案{'不适用' if found[item.relation].state == 'inapplicable' else '未知'}" for item in table.directions
+                    if item.relation in found and found[item.relation].state in ("inapplicable", "unknown")]
 
 
 def _variables(table: Table) -> list[str]:

@@ -32,7 +32,7 @@ class Helper(ControlledExecutor):
         self.asked.append(text)
         usual = super()._answer(request, text, None, pictures)
         if self.answer is None:
-            return Receipt("failed", "", received_digest=usual.received_digest, note="这次没有做成")
+            return Receipt("failed", "", received_digest=usual.received_digest, reason="这次没有做成")
         fields = {"answers": [], "states": [], "limits": [], "requirements": [], **self.answer}
         return Receipt("completed", json.dumps([{name: json.dumps(value, ensure_ascii=False) for name, value in fields.items()}], ensure_ascii=False), received_digest=usual.received_digest)
 

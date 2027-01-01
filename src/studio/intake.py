@@ -8,7 +8,7 @@ from pathlib import Path
 
 import cie
 from contracts.codec import ContractError, digest
-from contracts.search import Commission, Matrix, OperatorUse, RequiredTask, SearchSpec
+from contracts.search import Commission, Fact, Matrix, OperatorUse, RequiredTask, SearchSpec
 from harness.images import inspect
 
 OPPORTUNITIES = 4
@@ -153,6 +153,24 @@ def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, e
         pool=commission.distinct if commission.goal and (commission.distinct or 0) > commission.goal.count else None,
         minor=tuple(sorted({names.get(key, key) for item in (commission.prepared.requirements if commission.prepared else ()) for key in item.minor or ()})),
     )
+
+
+STALE = "这是看以前那一版图得来的，图换过之后还没有重核，不能当成事实"
+
+
+def stale(commission: Commission) -> tuple[Fact, ...]:
+    """写明了看哪张图得来、而委托现在附的不是那一版的事实。"""
+    have = {(item.source, item.version) for item in commission.images}
+    return tuple(item for item in (*commission.facts, *(fact for thing in commission.things for fact in thing.facts)) if item.seen and (item.seen.source, item.seen.version) not in have)
+
+
+def current(commission: Commission) -> Commission:
+    """现在还作数的委托。旧图上看来的事实去掉可判断的值，文字照留并写明待重核，所以不会再当成真，也不会当成没有。别的一字不动。"""
+    old = {item for item in stale(commission) if item.value is not None or STALE not in item.text}
+    if not old:
+        return commission
+    now = lambda facts: tuple(replace(item, value=None, text=f"{item.text}（{STALE}）") if item in old else item for item in facts)
+    return replace(commission, facts=now(commission.facts), things=tuple(replace(item, facts=now(item.facts)) for item in commission.things))
 
 
 def attach(commission: dict, folder: Path) -> tuple[dict, dict[str, Path]]:

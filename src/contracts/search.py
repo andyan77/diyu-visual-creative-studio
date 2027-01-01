@@ -15,12 +15,24 @@ Mode = Literal["PREPLAN", "FEEDBACK_REASSIGN"]
 
 
 @dataclass(frozen=True)
+class Seen:
+    """一条事实是看哪一张图的哪一版得来的。"""
+
+    source: str
+    version: str
+
+
+@dataclass(frozen=True)
 class Fact:
-    """value 是能直接拿来判断的那个值，供专业声明的适用条件用。没有写就只有文字。"""
+    """value 是能直接拿来判断的那个值，供专业声明的适用条件用。没有写就只有文字，看不出来的也不写，不当成没有。
+
+    seen 写了的，只在委托还附着那一版图时才作数。图换了版就要重核。
+    """
 
     id: str
     text: str
     value: str | None = added(None)
+    seen: Seen | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -483,18 +495,29 @@ class Condition:
 
 
 @dataclass(frozen=True)
-class Adjustment:
-    """只在本次委托有效的临时调整：增加、停用或改适用范围。正式资料不改。
+class Unless:
+    """一项临时限定什么时候放开。item 是专业声明里管这种判断的那一条，lifts 写明它成立还是不成立时放开，facts 是判断所据的事实。缺证据的不放开。"""
 
-    needs 是限定时另外还要成立的输入，编号照专业声明写，都是真假值。原来的条件照旧。
+    item: str
+    lifts: Literal["holds", "fails"]
+    facts: tuple[Fact, ...]
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    """只在本次委托有效的临时调整：增加、停用、改适用范围，或等专业方确认。正式资料不改。
+
+    hold 是资格照留、先不拿来构造，撤掉这一条就恢复。needs 是限定时另外还要成立的输入，编号照专业声明写，都是真假值。原来的条件照旧。
+    unless 写了的，是一项可以再判的临时限定：那条规则判出来合乎 lifts，这一项限定就放开，别的限定和用户的要求不动。
     """
 
-    change: Literal["add", "stop", "limit"]
+    change: Literal["add", "stop", "limit", "hold"]
     item: str
     by: str
     basis: str
     text: str | None = None
     needs: tuple[str, ...] = added(())
+    unless: Unless | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -505,6 +528,41 @@ class Material:
     version: str
     ref: str
     adjustments: tuple[Adjustment, ...] = ()
+
+
+Purpose = Literal["alone", "together", "free", "limit", "observe", "inspire"]
+
+
+@dataclass(frozen=True)
+class Standing:
+    """一个专业条目在本案的身份。三件事分开写：资料怎么说，这一案能不能用，这一案拿来做什么。
+
+    资料怎么说：kind、permits（许可）、default（缺省处置）、same_as，照抄声明，换委托不变。没有专业声明的 kind 为空。
+    能不能用：state 为 open 开放、fixed 固定、limited 只在许可部分、inapplicable 不适用、unknown 未知。basis 是所据的规则、事实、调整和要求，
+    写作 law:、fact:、adjust:、ask: 加编号，靠的那一条自己坏了的写 gap:。needs 是还要满足的条件，lacks 是还缺什么，why 是为什么不是开放。
+    做什么：purposes 可以兼几样，alone 独立探索、together 联合探索、free 格内自主、limit 筛选约束、observe 观察、inspire 取材。
+    must 是哪几条要求要它必试，assigned 是哪条要求指定了它取什么。两样都不决定能不能用，撤掉之后资格照旧。
+    其余五栏是关联，照资料分开写：joint 要一起动，paths 手段，hold 要保持，alternatives 可替代，related 只供参阅。没有写就是资料没有写，不当成禁止。
+    """
+
+    id: str
+    state: Literal["open", "fixed", "limited", "inapplicable", "unknown"]
+    kind: str | None = added(None)
+    permits: tuple[str, ...] = added(())
+    default: str | None = added(None)
+    same_as: str | None = added(None)
+    purposes: tuple[Purpose, ...] = added(())
+    must: tuple[str, ...] = added(())
+    assigned: dict[str, str] | None = added(None)
+    basis: tuple[str, ...] = added(())
+    needs: str | None = added(None)
+    lacks: str | None = added(None)
+    why: str | None = added(None)
+    joint: tuple[str, ...] = added(())
+    paths: tuple[str, ...] = added(())
+    hold: tuple[str, ...] = added(())
+    alternatives: tuple[str, ...] = added(())
+    related: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)
@@ -585,6 +643,7 @@ class Display:
 class Matrix:
     """discovery 是专业方为开放发现声明的操作，不属于任何搜索方向。settled 是本次已经定下、不再变化的状态。
     expert 是这份矩阵归哪位专家，display 是那位专家的展示规范，没有就为空。
+    standings 逐条写明每个专业条目在本案的身份，新做的一定写。为空是以前的版本做的，没有记录，不替它补。
     """
 
     schema: Literal["matrix/2"]
@@ -603,6 +662,7 @@ class Matrix:
     material: Material | None = added(None)
     expert: str | None = added(None)
     display: Display | None = added(None)
+    standings: tuple[Standing, ...] | None = added(None)
 
 
 @dataclass(frozen=True)

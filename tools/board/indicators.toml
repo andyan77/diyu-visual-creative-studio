@@ -1467,6 +1467,7 @@ layer = "sys"
 lines = [1, 3]
 works = [2, 3]
 title = "交换声明照原样读，读不懂的整份拒收"
+na = "用户 2027-01-01 改了口径：坏一处只停那一处，由 02-23 取代"
 expect = "缺值、冲突、错型和由创作者定的分开记，只有事实说不成立的才排除。一种手段不成立，别的照用。停用只停那条路"
 clause = "1.3.2 补充执行指令，第四至六节"
 since = 2026-12-29T18:45:40-08:00
@@ -1487,6 +1488,76 @@ since = 2026-12-29T18:45:40-08:00
 tests = []
 code = []
 down = []
+
+[[indicator]]
+id = "02-20"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "资料怎么说、这一案能不能用、拿来做什么，三样分开交到规划手里"
+expect = "每个专业条目都有身份。换委托，种类、许可、缺省处置和关联不变。撤掉指定，资格照旧。同一条可以兼几样用途。总数不变、只错一条也查得出"
+clause = "M2 承接的基础责任，专业用途交到计算端"
+since = 2027-01-01T08:00:00-08:00
+tests = ["studio.test_adapted.OpenTest.test_each_item*", "studio.test_adapted.AskedTest.*", "studio.test_adapted.HandedTest.*", "studio.test_adapted.BareTest.*"]
+code = ["src/studio/pcm.py", "src/studio/table.py", "src/cie/matrix.py", "src/contracts/search.py"]
+down = ["03", "05"]
+
+[[indicator]]
+id = "02-21"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "相邻不相邻不判资格，一条手段要几套不说整项不行"
+expect = "去掉或连满相邻引用，身份不变。列出的手段都要几套的记待核，写明资料没有说清。多列一条一套里走得通的就放行。改编号结论不变"
+clause = "M2 承接的基础责任，规则判断贯通到矩阵"
+since = 2027-01-01T08:00:00-08:00
+tests = ["studio.test_adapted.OpenTest.test_one_way*", "studio.test_adapted.OpenTest.test_being_next*", "studio.test_adapted.OpenTest.test_another*", "studio.test_adapted.OpenTest.test_seed*"]
+code = ["src/studio/pcm.py"]
+down = ["03", "04"]
+
+[[indicator]]
+id = "02-22"
+node = "02"
+layer = "sys"
+lines = [1, 2, 4]
+works = [2, 3]
+title = "同一条规则分清没触发、缺证、不成立和成立，判断要能改变可用范围"
+expect = "四种结果各不相同，影响写到用这种做法的那几条。临时限定没必要的放开，必要的、缺证的和用户自己定的不动"
+clause = "M2 承接的基础责任，规则判断贯通到矩阵、判断要能改变下游可用的范围"
+since = 2027-01-01T08:00:00-08:00
+tests = ["studio.test_adapted.WeighedTest.*"]
+code = ["src/studio/pcm.py", "src/studio/table.py"]
+down = ["03", "04"]
+
+[[indicator]]
+id = "02-23"
+node = "02"
+layer = "sys"
+lines = [1, 6]
+works = [2, 3]
+title = "声明坏一处，只停那一处和必须靠它的"
+expect = "坏一条停那一条和必须靠它的，别的一个字不变，停了哪些告诉人。版本不对、编号重复或说不清影响到哪里的，整份不收。2026-12-29 定的整份拒收由这一条取代"
+clause = "M2 正常入口验收与反例；用户 2027-01-01 决定"
+since = 2027-01-01T08:00:00-08:00
+tests = ["studio.test_adapted.BrokenTest.*", "studio.test_exchange.*"]
+code = ["src/studio/pcm.py", "src/studio/adapt.py", "src/studio/table.py"]
+down = ["03"]
+
+[[indicator]]
+id = "02-24"
+node = "02"
+layer = "sys"
+lines = [1, 3]
+works = [2, 3]
+title = "从图上看来的事实：有、看不出、没有，分得开；图换了版就重核"
+expect = "看不出的记未知，不当成没有。图换了版，旧事实不再算，只影响靠它的那几条。只验怎样处理，看得准不准另验"
+clause = "M2 正常入口验收与反例；用户 2027-01-01 决定"
+since = 2027-01-01T08:00:00-08:00
+tests = ["studio.test_adapted.SeenTest.*"]
+code = ["src/studio/intake.py", "src/studio/pcm.py"]
+down = ["05", "06"]
 
 [[indicator]]
 id = "03-7"
@@ -1812,7 +1883,7 @@ user = "CVF、组包与专业复核"
 kind = "组包"
 goal = "有据可算的、实际参与的、只供自主或观察的、未用和待证的各有几项，件件查得到去向"
 seen = ["own.专业去向", "own.程序求值"]
-lack = "待建：逐条交出资格和用途，判断要能改变可用范围，有联系、不相容、没写分开，能否分交传到 M4。现在 209 条只写没用到，人物条目没有进矩阵。PCM 1.3.4 只作联调，没有正式采用"
+lack = "逐条资格和用途已经交到规划，构建方自验，等独立审查。真实模型和真实看图没有验。七项关系等专业方确认一套里能不能成立。人物条目拿来出题归 M3。PCM 1.3.4 只作联调，没有正式采用"
 
 [[unit]]
 id = "M3"

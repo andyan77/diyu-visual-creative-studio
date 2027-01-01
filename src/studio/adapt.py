@@ -23,7 +23,7 @@ from contracts.search import Adjustment, Commission, Confirmed, Material, Part
 from harness import Harness, Refused
 from studio import accept, declared, experts, pcm, table
 from studio.express import given, segments
-from studio.intake import chances
+from studio.intake import STALE, chances, current, stale
 from studio.review import UNCONFIRMED, untold
 from studio.table import Asked, Checked, Fate, Inventory, Item, Table, Unsure
 
@@ -216,7 +216,7 @@ why：这次不安排的，写明原因。没有这样的疑问就写 []"""}
 
 def _claims(data):
     """专业声明有两种写法，照它自己写的 schema 认。"""
-    return parse(pcm.Pcm if isinstance(data, pcm.Pcm) or isinstance(data, dict) and data.get("schema") == pcm.SCHEMA else declared.Declared, data, "专业声明")
+    return pcm.load(data) if isinstance(data, pcm.Pcm) or isinstance(data, dict) and data.get("schema") == pcm.SCHEMA else parse(declared.Declared, data, "专业声明")
 
 
 class Adapter:
@@ -343,11 +343,14 @@ class Adapter:
             "schema": "usage/1", "run": self.run_id, "expert": self.expert, "commission_ref": digest(self.commission), "intake": dump(got), "material": dump(self.material),
             "table": dump(found.table), "doubts": [], "inventory": dump(inventory), "matrix": digest(checked.matrix), "declared": {
                 "ref": kit.ref(made), "schema": made.schema, "confirmed": made.standing, "inputs": found.inputs, "structured": got.structured, "entries": found.entries, "laws": found.laws,
-                "things": found.things, "unresolved": found.unresolved, "left_out": list(dict.fromkeys(found.left_out)), "assist": helped}}
+                "things": found.things, "unresolved": found.unresolved, "left_out": list(dict.fromkeys(found.left_out)), "assist": helped,
+                **({"isolated": found.isolated} if found.isolated else {}), **({"lifted": found.lifted} if found.lifted else {})}}
         self.harness.record(self.run_id, "usage", "usage", usage, revise=True)
         return self._finished(found.table, checked, inventory, usage, got, [
             *(["专业声明是工程用的合成声明，不是正式专业资料，不能据此说正式资料已经接入"] if made.standing["stand_in"] else []),
             *([f"专业声明是候选稿（{made.schema}，{made.version} 版），用户只授权联调，没有正式采用"] if made.standing.get("draft") else []),
+            *(f"专业声明坏了一处，只停这一处：{f'{item['id']}　' if item['id'] else ''}{item['why']}" for item in found.isolated),
+            *(f"临时限定“{item['text']}”（{item['item']}）：{item['law']} 判为{item['verdict']}，{'已放开' if item['lifted'] else '照旧限定'}" for item in found.lifted),
             *([helped["note"]] if helped["note"] else []), *(f"没有采用的解读：{line}" for line in helped["refused"]),
             *(f"只记下、等专业方确认的限制：{item['text']}（“{item['quote']}”）" for item in helped["proposed"]),
             *(f"待证：{item['text']}" for item in found.unresolved)])
@@ -659,7 +662,7 @@ class Adapter:
             *([MEANS] if isinstance(self.declared, pcm.Pcm) else []),
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
-            *got.notices,
+            *got.notices, *(f"待重核：{item.id}，{item.text.removesuffix(f'（{STALE}）')}。{STALE}" for item in stale(self.commission)),
             *(f"要求 {item.id}“{item.text}”{untold(item)}" for item in prepared.requirements if item.why),
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
@@ -815,6 +818,7 @@ def _numbered(text: str) -> list[str]:
 
 def _commission(commission: Commission, seen: bool) -> dict[str, list[str]]:
     """委托原文。seen 表示随附了图片。用户已经写明的必保任务和约定作用照列，编号不能改。"""
+    commission = current(commission)
     if not seen and commission.images:
         named = [f"委托另附图片：{'、'.join(image.source for image in commission.images)}，这一步不看图"]
         parts = given(replace(commission, images=()))

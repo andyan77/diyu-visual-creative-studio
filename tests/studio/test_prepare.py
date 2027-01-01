@@ -40,6 +40,14 @@ class DirectTest(PackingCase):
         short = self.studio().run("r2", {**commission, "opportunities": 1}, done["files"]["matrix"], self.grant)
         self.assertEqual((short["status"], short["complete"]), ("GAP", False))
 
+    def test_without_claims_every_entry_still_has_a_standing(self):
+        """资料没有专业声明，走模型起草：每条照样写能不能用和为什么，种类和许可没有依据，就写没有，不补造。"""
+        done = self.made()
+        found = {item["id"]: item for item in done["files"]["matrix"]["standings"]}
+        self.assertEqual(set(found), {item["id"] for item in done["files"]["inventory"]["entries"]})
+        self.assertFalse(any({"kind", "permits", "purposes"} & set(item) for item in found.values()))
+        self.assertTrue(all(item["state"] == "open" or item.get("why") for item in found.values()))
+
     def test_a_requirement_left_out_is_never_called_delivered(self):
         """徒步写成做不到：会议那份合格了，做没做完照旧是做完，约定仍没有交齐，处处写明缺哪条、为什么、怎么补。写了别的去向又写做不到的，也算。"""
         def drop(required, open_=None):
