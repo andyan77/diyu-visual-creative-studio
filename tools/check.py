@@ -137,13 +137,22 @@ def build() -> tuple[Path, dict]:
     return target, manifest
 
 
+# 一个测试文件最多跑多少秒，只用来防卡死，不是性能要求。最长的一个在本机约 140 秒，远端慢的机器要三四倍。
+LONGEST = 900
+
+
 def run_tests(group: str, file: str) -> tuple[list[str], int, dict[str, list[str]]]:
     """在独立进程中运行一个测试文件，返回失败明细、用例数和逐条结果。各文件互不依赖，由调用方并行启动。"""
     paths = [str(BUILD / f"{package}.zip") for package in GROUPS[group]]
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", BOOT, json.dumps(paths), str(TESTS / group), file],
-        cwd=BUILD, capture_output=True, text=True, timeout=300,
-    )
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", BOOT, json.dumps(paths), str(TESTS / group), file],
+            cwd=BUILD, capture_output=True, text=True, timeout=LONGEST,
+        )
+    except subprocess.TimeoutExpired as error:
+        # 照样算失败，写明是哪个文件。别的文件的结果不跟着丢。
+        said = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else error.stderr or ""
+        return [f"{file} 跑了 {LONGEST} 秒还没有完，已停下", *said.strip().splitlines()[-20:]], 0, {}
     summary = done.stderr.strip().splitlines()
     ran = sum(int(line.split()[1]) for line in summary if re.match(r"Ran \d+ tests? in", line))
     try:
