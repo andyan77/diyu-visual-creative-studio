@@ -246,6 +246,22 @@ class MeaningTest(IntakeCase):
         got = self.read("给我 20 套。", heard((("给我 20 套", "must", {"distinct": 20}),)))
         self.assertEqual((got["goal"], got["distinct"], len(self.told(got, "count"))), (None, None, 1), "没有读出怎么算的不加重")
 
+    def test_a_number_and_being_unlike_are_read_however_the_model_lays_them_out(self):
+        """两种写法都是真实模型答过的，只把大衣换成陶瓶。写在一条里的照读。拆成两条的，套数要在，要不同这一层不能不声不响地丢。"""
+        text = "请给我恰好 4 套明显不同的摆法，只换颜色或只换朝向不算不同。"
+        number, rest = {"distinct": 4, "rule": "exact"}, [("只换颜色或只换朝向不算不同", "differ", {}), ("只换朝向不算不同", "differ", {})]
+        goal = {"count": 4, "rule": "exact"}
+        whole = self.read(text, heard((("恰好 4 套明显不同的摆法", "differ", number), *rest)))
+        self.assertEqual(({name: whole["goal"][name] for name in goal}, whole["distinct"], self.told(whole, "count")), (goal, 4, []))
+        for quote in ("恰好 4 套明显不同的摆法", "恰好 4 套"):
+            with self.subTest(quote=quote):
+                split = self.read(text, heard(((quote, "must", number), ("明显不同", "differ", {}), *rest)))
+                self.assertEqual({name: split["goal"][name] for name in goal}, goal)
+                self.assertTrue(split["distinct"] == 4 or any("“明显不同”" in line for line in self.told(split, "count")), "没有读成要 4 种的，要告诉用户")
+        # 只说怎样不算另一套，没有要求彼此不同，不替用户加。
+        plain = self.read("至少 20 套摆法，只换颜色不算另一套。", heard((("至少 20 套摆法", "must", {"distinct": 20, "rule": "least"}), ("只换颜色不算另一套", "differ", {}))))
+        self.assertEqual((plain["goal"]["count"], plain["goal"]["rule"], plain["distinct"]), (20, "least", None))
+
     def test_what_does_not_count_is_not_what_is_banned(self):
         got = self.read("只换颜色不算另一套。不许换颜色。务必试一次反穿。", heard((
             ("只换颜色不算另一套", "differ", {}), ("不许换颜色", "forbid", {}), ("务必试一次反穿", "must", {}))))
