@@ -235,7 +235,7 @@ class CheckedTest(PackingCase):
             "没有去向": lambda found: found["requirements"][2].update(fixed=False),
             "也没有标明是自主探索": lambda found: found["directions"][1].update(explore=None),
             "不进任何交付方向": lambda found: found["delivery"].pop(1),
-            "却没有挂视图": lambda found: found["relations"][0].update(confirmed_by="preview"),
+            "却没有挂视图": lambda found: (found["relations"][0].update(confirmed_by="preview"), found.update(views=[{"id": "whole", "label": "整包", "text": "整只包打开"}])),
             "不同状态不到两个": lambda found: found["variables"][0].update(states=found["variables"][0]["states"][:1]),
             "创作者看不到它": lambda found: (found["directions"][1]["operators"][0].update(varies=["opening"]), found["relations"][1].update(dimensions=["opening"])),
         }
@@ -273,20 +273,49 @@ class CheckedTest(PackingCase):
         self.assertEqual(self.adapt(studio), done)
         self.assertEqual(self.steps(), asked)
 
-    def test_more_must_haves_than_chances_is_sent_back_once(self):
-        """起草方知道这次有几次机会。必保写多了，带着试排的结果再问一次，仍放不下就列给人，文件照写。"""
+    def test_must_haves_are_not_cut_to_fit_a_default(self):
+        """委托没有说做几项的，起草方收不到任何数目，必保写了几项就安排几项，不退回去叫它删。
+        委托写明了执行上限的，告诉它只限执行，表照写全；排不下的列给人，文件照写，也不退回。"""
         def greedy(found):
             found["requirements"][2]["required"] = [{"direction": "structure", "operator": "Vary", "states": [{"dimension": "opening", "state": name}]} for name in ("top", "side", "front")]
         many = self.changed("usage", greedy)
-        Scribe.script["usage"] = [many, self.good["usage"]]
-        self.assertEqual(self.made()["status"], "OK")
-        first, again = [text for name, text in Scribe.asked if name == "usage"]
-        self.assertIn("这次最多派出 4 项任务，每项交给一位创作者，有余量时其中 1 项留给开放发现。必保任务合起来不能超过 4 项。", first)
-        self.assertIn("试排的结果：", again)
         Scribe.script["usage"] = [many]
+        done = self.made()
+        text, = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertIn("委托没有限定做几项任务，执行几项由程序照表另排。", text)
+        self.assertNotRegex(text, r"最多(派出|执行) \d+ 项|不能超过 \d+ 项")
+        self.assertEqual(len(done["files"]["commission"]["required"]), 5)
+        ran = self.go(done)
+        self.assertEqual((ran["status"], len(ran["plan"]["rows"])), ("OK", 5), "五项都排上")
+        self.commission["opportunities"], Scribe.asked = 3, []
         done = self.adapt(run_id="a2")
+        text, = [text for name, text in Scribe.asked if name == "usage"]
+        self.assertIn("委托写明这次最多执行 3 项任务。这只限执行几项。", text)
         self.assertEqual((done["status"], done["complete"], set(done["files"])), ("GAP", False, {"intake", "usage", "commission", "matrix", "inventory"}))
-        self.assertEqual(self.go(done)["status"], "GAP")
+        self.assertEqual(len(done["files"]["commission"]["required"]), 5, "资格一项不少")
+        self.assertEqual(self.go(done, "r2")["status"], "GAP")
+
+    def test_a_softer_word_never_becomes_a_must(self):
+        """偏好、参考和留给创作者定的，不能落成每份都要守、少了不行或必须交出的。退回时写明委托说的是哪一种。"""
+        for force, told in (("prefer", "偏好"), ("reference", "只作参考"), ("open", "留给创作者定")):
+            with self.subTest(force=force):
+                Scribe.asked = []
+                Scribe.script["requirements"] = [self.changed("requirements", lambda found: found["requirements"][2].update(force=force, each=False))]
+                Scribe.script["usage"] = [self.good["usage"], self.changed("usage", lambda found: found["requirements"][2].update(fixed=False, open="照委托说的来"))]
+                done = self.made(run_id=f"a-{force}")
+                first, again = [text for name, text in Scribe.asked if name == "usage"]
+                self.assertIn(f"R3（{told}）：", first)
+                self.assertIn(f"委托说的是{told}，却写成了固定条件", again)
+                self.assertNotIn("req-R3", [item["id"] for item in done["files"]["commission"]["fixed"]])
+
+    def test_who_is_what_reaches_the_drafter(self):
+        """没有专业声明时，委托写成字段的东西各是什么身份、要求落在哪一处，照样送到起草的一方。"""
+        self.commission["things"] = [{"id": "bag", "text": "双肩包", "role": "core"}, {"id": "cup", "text": "水杯", "role": "choice"}, {"id": "desk", "text": "照片里的木桌", "role": "reference"}]
+        self.commission["asks"] = [{"id": "R1", "quote": "既要适合开会", "text": "要有适合开会的装法", "force": "must", "wanted": [{"relation": "reach", "effect": "seated", "count": 1}]}]
+        self.adapt()
+        text = next(text for name, text in Scribe.asked if name == "usage")
+        for line in ("bag：双肩包（核心商品，已经定下", "cup：水杯（可以选用，不等于必须用）", "desk：照片里的木桌（只供参考，不等于要用", "R1（必须）：要有适合开会的装法", '"wanted": [{"relation": "reach", "effect": "seated"'):
+            self.assertIn(line, text)
 
     def test_what_the_lead_must_settle_first_is_listed_with_a_trial_plan(self):
         """要解除一条前提，得主责先核。问题与 run 问的是同一个，答一次就能用。"""

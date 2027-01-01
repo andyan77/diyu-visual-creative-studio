@@ -281,7 +281,7 @@ def compare(case: dict, prefix: dict, seen: dict) -> list[dict]:
         due = {**asked, "goal": want["goal"], **{name: value for name, value in want["m2"].items() if name != "draft"}}
         found += both(AT[4], "生效委托", "effective", *({name: value for name, value in item.items() if name not in apart} for item in (due, real)))
         found += listed(AT[4], "生效委托.", want["requirements"], real["prepared"]["requirements"], FATES)
-        found += both(AT[4], "生效委托的来历", "prepared", {"commission_ref": summed(seen["input"]["commission"])}, {name: value for name, value in real["prepared"].items() if name != "requirements"})
+        found += both(AT[4], "生效委托的来历", "prepared", {"commission_ref": summed(seen["input"]["commission"]), **({"browse": want["browse"]} if "browse" in want else {})}, {name: value for name, value in real["prepared"].items() if name != "requirements"})
         numbered = {item["text"]: {"id": f"req-{item['id']}", "text": item["text"]} for item in want["requirements"]}
         found += [finding(AT[4], item["text"], "生效的固定条件", numbered[item["text"]], bare(item)) for item in real["fixed"] if item["text"] in numbered and bare(item) != numbered[item["text"]]]
         for name, label, rows in (("fixed", "生效的固定条件", [item["text"] for item in real["fixed"]]), ("open", "生效的开放项", list(real["open"]))):

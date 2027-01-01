@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import fields, replace
+from typing import NamedTuple
 
 from cie.allot import Need, Split, allot
 from cie.matrix import frozen, reach
 from cie.observing import fits, weakest
 from cie.questions import answered
+from cie.spread import match
 from contracts.codec import ContractError, parse
 from contracts.review import (
     ABSENT, UNKNOWN, Action, AdvanceResult, Cell, Convergence, Coverage, Due, Event, Gap, Progress, SearchStart, SearchState,
@@ -176,13 +178,86 @@ def gain(state: SearchState, wanted: tuple[Want, ...], more) -> int:
     return sum(map(len, _given(state, wanted, more))) - sum(map(len, _given(state, wanted)))
 
 
-def _given(state: SearchState, wanted: tuple[Want, ...], more=()) -> list[list]:
-    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数，分法见 allot。more 是假设再有的几份。"""
+# 用一份换下几份，最多核几次。
+SWAPS = 2000
+
+
+class Offer(NamedTuple):
+    """手上的一份：做成了能算作什么。counts 算不算一套，aim 是能抵哪一类作用，能抵几类的写成（关系，作用）的集合，task 是哪项任务，serves 是它能抵第几项必做的。fixed 是已经花出去的，keep 是用户点名或本次自己要探索的。"""
+
+    task: str
+    counts: bool = False
+    aim: object = None
+    serves: frozenset = frozenset()
+    fixed: bool = False
+    keep: bool = False
+
+
+def worth(state: SearchState, offers, short: int | None = None, theirs=(), done=(), bars: dict | None = None) -> list[bool]:
+    """这几份里真要做的是哪几份：都做成以后能补上的，少了它就补不上，才做。排在后面的先去掉，能补的样数少的先去掉。
+
+    几种需求各按完成判定的同一种分法数：套数只数够没够，约定作用照 allot，必做的每项各配一项不同的任务。一份可以同时补几种，同一种里不当两份。
+    short 是还差几套，没有约定为空。theirs 是别处先占着的各份，各能抵哪几类，写法同 Offer.aim，done 是已经做过的任务和各能抵第几项必做的。
+    state 里判了合格的算已经有，bars 是其中哪几对可以互换、同一类里只算一份，见 allot。
+    """
+    musts = sorted({at for _, serves in done for at in serves} | {at for item in offers for at in item.serves})
+    aimed = any(item.aim for item in offers)
+
+    def cover(chosen) -> tuple[int, int]:
+        """约定作用和必做各补上几样。"""
+        aims, given = [*theirs, *(item.aim for item in chosen if item.aim)], {**{item.task: item.serves for item in chosen}, **dict(done)}
+        return (sum(map(len, _given(state, state.wanted, aims, bars))) if aimed else 0,
+                len(match([[task for task, serves in given.items() if at in serves] for at in musts])) if musts else 0)
+
+    def enough(chosen) -> bool:
+        return sum(item.counts for item in chosen) >= suits and (not special or cover(chosen) == full)
+
+    def kinds(at: int) -> int:
+        """除了算一套，还能补几种。"""
+        return bool(offers[at].aim) + bool(offers[at].serves)
+
+    def chosen(names) -> list:
+        return [offers[at] for at in sorted(names)]
+    suits, special = min(short or 0, sum(item.counts for item in offers)), any(item.aim or item.serves for item in offers)
+    full = cover(offers) if special else (0, 0)
+    free = [at for at, item in enumerate(offers) if not (item.fixed or item.keep)]
+    kept, order = {*range(len(offers))}, sorted(free, key=lambda at: (kinds(at), -at))
+    for at in order:
+        if enough(chosen(kept - {at})):
+            kept.discard(at)
+    # 少到不能再少的证明：哪一种需求单独都要这么多份。证明不了的，再试用一份换下两份。
+    # 只顶一样的，最多补回一样，换不下两份，不试。试的次数有上限：给出的一定够用，不保证在所有组合里最少。
+    base = chosen({*range(len(offers))} - {*free})
+    least = max(1, suits - sum(item.counts for item in base), *(a - b for a, b in zip(full, cover(base)))) if special else 0
+    tries = SWAPS
+    while special and tries > 0 and len(mine := [at for at in order if at in kept]) > least:
+        tight = sum(offers[at].counts for at in kept) == suits > 0
+        better = None
+        for new in (at for at in free if at not in kept and kinds(at) + (tight and offers[at].counts) > 1):
+            loose = []
+            for at in mine if tries > 0 else ():
+                tries -= 1
+                if enough(chosen(kept - {at} | {new})):
+                    tries -= len(loose)
+                    if (pair := next((one for one in loose if enough(chosen(kept - {at, one} | {new}))), None)) is not None:
+                        better = kept - {at, pair} | {new}
+                        break
+                    loose.append(at)
+            if better:
+                break
+        if not better:
+            break
+        kept = better
+    return [at in kept for at in range(len(offers))]
+
+
+def _given(state: SearchState, wanted: tuple[Want, ...], more=(), bars: dict | None = None) -> list[list]:
+    """每一项约定由哪几份方案抵。还缺几份、补哪一类有用，都只从这一处数，分法见 allot。more 是假设再有的几份，每份写一类作用，能抵几类的写成（关系，作用）的集合。"""
     # 要用的关系已隔离的，没有方案能抵。
     able = {name: {(key, trait.effect) for key, trait in state.features[name].traits.items() if trait.level == "confirmed"}
             for name, verdict in sorted(state.verdicts.items()) if verdict.verdict == "qualified"}
-    able |= {number: {(item.relation, item.effect)} for number, item in enumerate(more)}
-    return allot([Need(want.count, [name for name, effects in able.items() if (want.relation, want.effect) in effects], bool(want.shared)) for want in wanted]).given
+    able |= {number: item if isinstance(item, frozenset) else {(item.relation, item.effect)} for number, item in enumerate(more)}
+    return allot([Need(want.count, [name for name, effects in able.items() if (want.relation, want.effect) in effects], bool(want.shared)) for want in wanted], bars).given
 
 
 def expected(wanted: tuple[Want, ...], aims: list) -> Split:

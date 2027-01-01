@@ -16,7 +16,7 @@ from contracts.codec import digest, dump
 from contracts.search import (
     Ask, Chosen, Commission, Confirmed, Conflict, DeliveryDirection, Material, Part, Relation, Requirement, SharedDefault, State, View,
 )
-from studio.table import Fate, Inventory, Item, Kind, Opened, Table, Use, Way
+from studio.table import Fate, Inventory, Item, Kind, Opened, Table, Use, Way, strength
 
 MOST = 5000  # 一条约束最多逐一核多少种组合。更多的不猜，触发它的取法先写待证。
 FORCES = {"prefer": "偏好，不是必须，可以不照", "reference": "只作参考，不等于要用"}
@@ -414,8 +414,8 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         if not on("relation", item.id) or not dims:
             made.left_out.append(f"关系 {item.id}：{'这次不适用或适用条件待证' if dims else '涉及的变量这次都用不上'}")
             continue
-        kept = tuple(name for name in item.views if name in shown)
-        relations[item.id] = replace(item, dimensions=dims, views=kept, confirmed_by=item.confirmed_by if kept else "text")
+        # 这次不出图的，要看图的关系没有图可看，成果只能记为待证，不改成文字就能确证。
+        relations[item.id] = replace(item, dimensions=dims, views=tuple(name for name in item.views if name in shown))
     several = {name for name, found in pool.items() if len(found) > 1 and name not in settled}
     ways, serves = [], {}
     for item in declared.directions:
@@ -480,7 +480,7 @@ def fated(requirements: tuple[Requirement, ...], asks: dict, fates: dict[str, Fa
         if not ask:
             fate = _plain(item) or (fates or {}).get(item.id)
             if not fate and not item.distinct:
-                made.unresolved.append({"id": item.id, "kind": "ask", "text": f"{worded(item)}没有写成字段，不知道落到哪里", "blocks": []})
+                made.unresolved.append({"id": item.id, "kind": "ask", "text": f"{worded(item)}（{strength(item)}）没有写成字段，不知道落到哪里", "blocks": []})
             told.append(fate or Fate(item.id, why="还没有可靠的落点，等补成字段或由主责定"))
             continue
         told.append(Fate(

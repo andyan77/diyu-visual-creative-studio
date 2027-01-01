@@ -9,7 +9,7 @@ from __future__ import annotations
 import cie
 from contracts.execution import Segment
 from contracts.review import DECLINED, CandidateVersion
-from contracts.search import OPEN, Matrix, SearchSpec, TaskSpec, View
+from contracts.search import OPEN, Matrix, SearchSpec, TaskSpec, Thing, View
 from studio import experts
 
 FIELDS = ("proposal", "key_relations", "conditions")
@@ -28,8 +28,19 @@ DISPLAY = "display"
 FRAME = "frame"
 
 
+THINGS = {"core": "核心商品，已经定下，不拿来变化", "choice": "可以选用，不等于必须用", "reference": "只供参考，不等于要用，也不是必选"}
+HOLDS = {"yes": "能", "no": "不能"}
+
+
+def known(item: Thing) -> list[str]:
+    """委托写明的一件东西：身份、已经定下的状态、只属于它的事实和确认过的部位。不清楚的部位不写，不替它下结论。"""
+    return [
+        f"{item.id}：{item.text}（{THINGS[item.role]}）", *(f"{item.id} 已经定下：{state.dimension}={state.state}" for state in item.states),
+        *(f"{item.id} 的事实：{fact.text}" for fact in item.facts), *(f"{item.id} 的{part.id}：{HOLDS[part.holds]}{part.can}" for part in item.parts or () if part.holds in HOLDS)]
+
+
 def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
-    """委托、商品事实、必须保持的条件和随附图片。"""
+    """委托、商品事实、委托写明的东西、必须保持的条件和随附图片。不看预期的独立观察不用它。"""
     commission = [f"委托：{spec.text}"]
     if spec.open and brief:
         commission.append(f"开放项：{'、'.join(spec.open)}")
@@ -40,7 +51,7 @@ def given(spec: SearchSpec, *, brief: bool = True) -> dict[str, list[str]]:
             # 同一个编号写了两条不同的，两条都带上，不让后一条盖掉前一条。
             lines = told.setdefault(f"{name[0]}:{item.id}", [])
             lines += [line for line in (f"{name[1]}：{item.text}",) if line not in lines]
-    return told
+    return told | {f"thing:{item.id}": known(item) for item in spec.things}
 
 
 def norm(matrix: Matrix) -> dict[str, list[str]]:

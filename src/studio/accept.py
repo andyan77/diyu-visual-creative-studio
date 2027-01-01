@@ -15,10 +15,11 @@ from contracts.codec import canonical, digest, dump
 from contracts.execution import Grant
 from contracts.search import Commission, Goal, Material, Requirement
 from studio import table
-from studio.table import Asked, Unsure
+from studio.table import FORCES, SOFT, Asked, Unsure
 
 CLAUSE = re.compile(r"[，。；！？,;!?\n]+")
-FORCES = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference": "只作参考", "open": "留给创作者定", "differ": "说的是几份之间怎样才算不同"}
+# 只用来提醒一句，不据此加要求。
+UNLIKE = re.compile("不同|不一样|不重复|不重样|各异|差异|差别|区别")
 # 委托里可以写成字段的数目和约定。没有写的不补，由后面推算或照未说明处理。
 NUMBERS = ("goal", "distinct", "separate", "opportunities", "opportunity_limit", "max_outputs", "max_candidates", "discovery")
 # 两版对照时不比的几栏：认委托用的、原话本身（看要求和引文）、程序写的来历，和只用来打散次序的种子。此外写了什么都比，新加的字段也一样。
@@ -98,6 +99,8 @@ def misfit(commission: Commission) -> list[str]:
         ("要求", (item.id for item in asks)),
         ("东西", (item.id for item in commission.things)), ("图片", (item.source for item in commission.images)))
         for name, count in Counter(names).items() if count > 1]
+    wrong += [f"要求 {item.id} 写的是{FORCES[item.force]}，又写了{'、'.join(up)}，两处对不上。要做到的请把强度改成必须，不必做到的请去掉那几栏" for item in asks if item.force in SOFT and (
+        up := [told for told, value in (("必保任务", item.required), ("约定作用", item.wanted), ("几份之间必须一起变", item.between)) if value])]
     wrong += table.misquoted(commission, asks)
     if goal and goal.quote:
         wrong += table.misquoted(commission, (Asked(goal.quote, goal.quote),)) or (
@@ -115,6 +118,10 @@ def accepted(
         requirements = table.numbered(commission, asks)
     count, vague = table.counted(commission, requirements)
     points = [Point("count", vague)] if vague else []
+    said = requirements if commission.asks is None else commission.asks
+    if count.goal and count.distinct is None and not table.together(count.goal, said):
+        loose = [item.quote for item in said if item.force == "differ" and not item.between and not item.minor] or [count.goal.quote] * bool(UNLIKE.search(count.goal.quote or ""))
+        points += [Point("count", f"“{quote}”没有写明是不是一共要几种彼此不同的，所以没有当成数目要求。要的话请写明 distinct", quote) for quote in dict.fromkeys(loose)]
     points += [*_clash(commission, requirements), *_unsure(commission, unsure, count)]
     quotes = [*(item.quote for item in requirements), commission.goal and commission.goal.quote, *(quote for item in unsure for quote in item.quotes)]
     points += [Point("loose", f"委托里“{part}”没有归入任何一条要求，可能是背景，也可能是漏了，请看一眼", part) for part in unplaced(commission.text, quotes)]

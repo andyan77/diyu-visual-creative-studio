@@ -11,6 +11,9 @@ from itertools import combinations
 import cie
 from contracts.review import ABSENT, UNKNOWN
 
+# 还有没有没做过的，只有规划时才算得出。提示只写明这个条件，不在清单里另算一遍。
+SPENT = "。没有做过的做法不够补时，接续会写明还剩几个，不派发"
+
 
 @dataclass(frozen=True)
 class Swaps:
@@ -61,6 +64,16 @@ class Apart:
         """下界和上界不相等就是未知。"""
         least = len(self.least())
         return least if least == self.most() else None
+
+    def told(self) -> list[str]:
+        """实得几种证不清的，把范围和还有几对待核写进清单的说明，没有约定要几套几种的也写。数得清的只报数，见 tally。"""
+        least, most, unsure = len(self.least()), self.most(), self.unsure
+        if least == most:
+            return []
+        fresh, vague = (sum(pair in found for pair in unsure) for found in (self.swaps.open, self.swaps.asked.keys() - self.swaps.open))
+        why = "，".join(f"{count} 对{what}" for count, what in (
+            (fresh, "还没有核过能不能互换"), (vague, "核过仍说不清"), (len(unsure) - fresh - vague, "的作用还没有都确证，还没法核能不能互换")) if count)
+        return [f"合格的 {len(self.names)} 份里，实质不同的至少 {least} 种，最多 {most} 种，待核：{why}"]
 
     def _doubt(self) -> dict[str, set[str]]:
         """不能当成确实不同的：可以互换的，和说不清的。"""
@@ -250,16 +263,62 @@ def refill(matrix, state, apart: Apart, due, required, count: int, only=None, do
     return "接续补不了，另开一次运行，把 opportunities 写大"
 
 
-def lacking(wanted: int, matrix, state, apart: Apart, due, required, done: bool, rule: str = "least") -> dict | None:
-    """约定几个实质不同的合格方案，现在还差什么。够了为空。rule 是这个数怎么算，只说了大概的照报实数，够不够由用户定。"""
-    most, told = apart.most(), {"kind": "distinct", "what": f"{cie.RULES[rule]} {wanted} 个实质不同的合格方案", "count": wanted}
+def settle(names) -> str:
+    """有几份待核的，怎样接着做：判完，或者明说不带它。"""
+    return f"把待核的 {'、'.join(names)} 判成合格或不合格（deliver --reviews）。不等它的，接续时用 --candidate 只带其余的"
+
+
+def _pending(state, afar) -> list[str]:
+    """手里待核的几份。别处后来已经判合格、算作别处有的不在内。"""
+    there = {name for gave, wait in afar.ready.values() for name in (*gave, *wait)} if afar else set()
+    return sorted({name for place in state.progress.values() for name in place.candidates if (found := state.verdicts.get(name)) and found.verdict == "pending"} - there)
+
+
+def fewer(goal, state, apart: Apart, done: bool, afar=None, handed=frozenset(), stuck=frozenset()) -> dict | None:
+    """约定交几套，还差几套没有交。一份方案算一套，可以互换的也各算一套，同一份被引用几次只算一套。彼此同不同另外数，见 lacking。
+
+    合格的够不够决定要不要新做，交过的够不够决定算不算交齐，两样分开。handed 是交过的，哪次交的都算。
+    afar 是同一份委托在别的运行里补出来的：交过的算有，合格而没有交的先补交，不新做。
+    """
+    there, places = afar.handed if afar else 0, state.progress.values()
+    have, gave = len(apart.names) + there, len({*apart.names} & {*handed}) + there
+    if gave >= goal.count:
+        return None
+    if have >= goal.count:
+        return {"kind": "goal", "what": f"{cie.RULES[goal.rule]} {goal.count} 套合格的方案", "count": goal.count, "short": goal.count - gave,
+                "why": f"合格的有 {len(apart.names)} 套，交过的只有 {gave - there} 套" + (f"。{afar.told}" if afar else ""), "next": "执行 deliver，不限定只看几个，把合格的都列出来，不用新做"}
+    unjudged, pending = [name for place in places for name in place.candidates if name not in state.verdicts and name not in stuck], _pending(state, afar)
+    coming = sum(place.state not in ("returned", "stopped", "abandoned") for place in places) + len(pending)
+    why = f"现在合格的有 {len(apart.names)} 套" + (f"，另有 {len(pending)} 套待核" if pending else "") + (f"。{afar.told}" if afar else "")
+    if have + len(unjudged) + coming < goal.count and (coming or unjudged):
+        why += f"。这次计划全部做完也最多 {have + len(unjudged) + coming} 套，不会自动加机会"
+    if goal.rule == "about":
+        why += "。委托只说了一个大概的数目，现在这些够不够由你定，不自动补做"
+    step = "先照各位置的 next 把这次运行做完，不够再接续" if not done else "先执行 deliver，把还没有判的方案判完，不够再接续" if unjudged else f"先{settle(pending)}。不够再接续" if pending else (
+        f"用 extend --count {goal.count} 接续，只新做差的 {goal.count - have} 套，仍在授权和余额之内{SPENT}")
+    if afar and done and not (unjudged or pending):
+        step = afar.step(goal.count - have, "套") or step
+    return {"kind": "goal", "what": f"{cie.RULES[goal.rule]} {goal.count} 套合格的方案", "count": goal.count, "short": goal.count - gave, "why": why, "next": step}
+
+
+def lacking(ideas, matrix, state, apart: Apart, due, required, done: bool, afar=None, stuck=frozenset()) -> dict | None:
+    """约定几个实质不同的合格方案（ideas），现在还差什么。够了为空。只说了大概的照报实数，够不够由用户定。
+    afar 是同一份委托在别的运行里补出来的：交过的合起来数，合格而没有交的先补交。"""
+    wanted, rule = ideas.count, ideas.rule
+    if afar and len(afar.group.least()) >= wanted:
+        return None
+    most, told = (afar.group if afar else apart).most(), {"kind": "distinct", "what": f"{cie.RULES[rule]} {wanted} 个实质不同的合格方案", "count": wanted}
     if most >= wanted:
+        if afar and (step := afar.step(0, "种")):
+            return {**told, "why": f"连同别处交过的，能证明彼此不同的有 {len(afar.group.least())} 个。{afar.told}", "next": step}
+        if afar:
+            return {**told, "why": f"连同别处交过的，能证明彼此不同的只有 {len(afar.group.least())} 个，有的作用还没有看清", "next": f"对运行 {'、'.join(afar.ready)} 和这一次各执行 deliver，照 actions 核清作用"}
         return None if len(apart.least()) >= wanted else {**told, **unsettled(matrix, state, apart, due, required, apart.unsure)}
     placed = [name for place in state.progress.values() for name in place.candidates]
-    unjudged = [name for name in placed if name not in state.verdicts]
-    coming = sum(place.state not in ("returned", "stopped", "abandoned") for place in state.progress.values())
+    unjudged, pending = [name for name in placed if name not in state.verdicts and name not in stuck], _pending(state, afar)
+    coming = sum(place.state not in ("returned", "stopped", "abandoned") for place in state.progress.values()) + len(pending)
     merged = "，".join(f"{'、'.join(group)} 已确认可以互换，只算一个" for group in apart.same())
-    why = f"现在合格且实质不同的最多 {most} 个" + (f"：{merged}" if merged else "")
+    why = f"现在合格且实质不同的最多 {most} 个" + (f"：{merged}" if merged else "") + (f"，另有 {len(pending)} 份待核" if pending else "") + (f"。{afar.told}" if afar else "")
     if (limit := most + len(unjudged) + coming) < wanted and (coming or unjudged):
         why += f"。这次计划全部做完也最多 {limit} 个，不会自动加机会"
     if rule == "about":
@@ -268,6 +327,10 @@ def lacking(wanted: int, matrix, state, apart: Apart, due, required, done: bool,
         step = "先照各位置的 next 把这次运行做完，不够再接续"
     elif unjudged:
         step = "先执行 deliver，把还没有判的方案判完，不够再接续"
+    elif pending:
+        step = f"先{settle(pending)}。不够再接续"
     else:
-        step = refill(matrix, state, apart, due, required, wanted - most)
-    return {**told, "short": wanted - most, "why": why, "next": step}
+        step = afar.step(wanted - most, "种") or f"用 extend --count {afar.count} 接续，只新做差的，仍在授权和余额之内{SPENT}" if afar else refill(matrix, state, apart, due, required, wanted - most)
+    if afar and afar.alike:
+        why += "。" + "、".join(f"{a} 与 {b}" for a, b in afar.alike) + " 分在两次运行里，看出的作用完全相同，没有核过能不能互换，先不算两种"
+    return {**told, **({} if ideas.loose else {"short": wanted - most}), "why": why, "next": step}

@@ -45,8 +45,16 @@ PASSED = ("PATH", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "
 ANSWER_S, STOP_S = 20, 3
 
 
+# app-server 收不下时的错误代码（Server overloaded; retry later），和 HTTP 的限流代码。
+OVERLOADED = (-32001, 429)
+
+
 class CodexError(Exception):
-    """Codex 明确拒绝了一次调用。"""
+    """Codex 明确拒绝了一次调用。limited 是它报的错误代码属于过载或限流，不看文字。"""
+
+    def __init__(self, error: dict):
+        super().__init__(error.get("message"))
+        self.limited = error.get("code") in OVERLOADED
 
 
 class _Stopped(Exception):
@@ -94,7 +102,7 @@ class CodexExecutor:
                     "developerInstructions": instructions(request), **({"model": self.model} if self.model else {}),
                 })
             except CodexError as error:
-                return Receipt("not_accepted", reason=f"Codex 没有开始会话：{error}")
+                return Receipt("not_accepted", reason=f"Codex 没有开始会话：{error}", limited=error.limited)
             if started.get("instructionSources"):
                 return Receipt("not_accepted", reason="CODEX_HOME 里有额外的指令文件，请改用干净的目录")
             record = {
@@ -117,6 +125,10 @@ class CodexExecutor:
                 lambda m: m.get("method") == "turn/completed" or (m.get("id") == turn and "error" in m),
                 lambda: (spot / "stop").exists() or time.monotonic() > deadline + 1,
             )
+            if ended and "error" in ended and CodexError(ended["error"]).limited:
+                # 明确说收不下，这一回合没有开始，也没有动过额度。退回没有受理，过一阵用原来的身份再发。
+                self._save(spot / "record.json", {"accepted": False})
+                return Receipt("not_accepted", reason=f"Codex 没有开始这一回合：{ended['error'].get('message')}", limited=True)
             if ended and "error" in ended:
                 self._save(spot / "record.json", {**record, "accepted": True, "note": str(ended["error"].get("message"))})
         found = self.lookup(request.request_id)
@@ -175,8 +187,11 @@ class CodexExecutor:
         reasons = [(turn.get("error") or {}).get("message")] + [
             f"出图没有成功：{(item.get('failure') or {}).get('type') or item.get('status')}" for item in drawn if not item.get("savedPath")]
         outcome = {"completed": "completed", "failed": "failed"}.get(turn["status"], "stopped")
+        # 没有出成图的次数单独计量，不算收到的图。
+        failed = len(drawn) - len(images)
+        metered = {**(received["metered"] or {}), **({"failed_images": failed} if failed else {})} or None
         return Receipt(
-            outcome, raw, {"images": len(drawn)} if drawn or contract.get("images") else None, received["metered"],
+            outcome, raw, {"images": len(images)} if drawn or contract.get("images") else None, metered,
             received["text"], "。".join(filter(None, reasons)) or None, images, received["images"], host)
 
     def _received(self, rollout: str | None) -> dict:
@@ -305,7 +320,7 @@ class _App:
         if answer is None:
             raise ConnectionError(f"Codex 没有回答 {method}")
         if "error" in answer:
-            raise CodexError(answer["error"].get("message"))
+            raise CodexError(answer["error"])
         return answer["result"]
 
     def wait(self, wanted, give_up) -> dict | None:

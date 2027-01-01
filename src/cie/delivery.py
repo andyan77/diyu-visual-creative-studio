@@ -91,7 +91,7 @@ def _directions(rules: CanonicalMatrix, policy: DeliveryPolicy, new: list[Delive
     known = rules.delivery
     if not known:
         raise ContractError("矩阵没有声明交付方向，不能组织清单")
-    if not policy.top or policy.total == 0:
+    if 0 in (policy.top, policy.total):
         raise ContractError("每方向上限和总限至少为 1")
     levels = rules.levels
     if policy.level not in levels:
@@ -241,11 +241,19 @@ def _top(direction, eligible, joined, ranking: Ranking, policy, held) -> list[tu
                 continue
             others = tuple(other for other in joined[name] if other != name and other in ordered)
             done |= {name, *others}
+            if stay := [item for item in (name, *others) if item in policy.keep]:
+                # 用户点名留下的，各列各的。同组交过的不再列，没有交过的仍由第一个代表。
+                rest = tuple(item for item in (name, *others) if item not in stay)
+                held.update({item: HANDED if item in policy.skip else f"与 {stay[0]} 可互换，由它代表" for item in rest})
+                picks += [(item, Placement(
+                    direction.id, rank, ranking.reasons[item], ranking.by, ranking.stand_in, () if at else tuple(other for other in rest if other not in policy.skip), ranking.model))
+                    for at, item in enumerate(stay)]
+                continue
             if gone := next((item for item in (name, *others) if item in policy.skip), None):
                 held.update({item: HANDED if item in policy.skip else f"与以前交过的 {gone} 可互换，不算新的" for item in (name, *others)})
                 continue
             held.update({other: f"与 {name} 可互换，由它代表" for other in others})
-            if len(picks) < policy.top:
+            if policy.top is None or len(picks) < policy.top:
                 picks.append((name, Placement(
                     direction.id, rank, ranking.reasons[name], ranking.by, ranking.stand_in, others, ranking.model)))
             else:

@@ -1,19 +1,23 @@
 """用户只给套数，从正常入口走到清单：安排几次由系统定，交几套、欠几套、多做的怎样处理，都如实写。"""
 
+import contextlib
 import json
 import re
 import threading
 import unittest
+from dataclasses import replace
+from unittest import mock
 
 from support import StudioCase
 
-from contracts.codec import dump, parse
+from contracts.codec import digest, dump, parse
 from contracts.execution import Receipt
-from contracts.review import Appraisal, Observation, Ranking
-from contracts.search import Question
+from contracts.review import Appraisal, Interchange, Observation, Ranking
+from contracts.search import Commission, Prepared, Question
 from harness import Harness
 from harness.controlled import ControlledExecutor
-from studio import Studio
+from studio import Studio, intake
+from studio.review import against, behind
 
 PLACES, KINDS = 3, 5
 
@@ -35,7 +39,7 @@ class Maker(ControlledExecutor):
         return Receipt("completed", json.dumps(items, ensure_ascii=False), received_digest=found.received_digest)
 
 
-class GoalTest(StudioCase):
+class GoalCase(StudioCase):
     case = "four-pick-three"
 
     def setUp(self):
@@ -77,8 +81,8 @@ class GoalTest(StudioCase):
 
     def deliver(self, run_id="r1", renew=None, keep=(), **policy):
         self.texts = {item["id"]: item["proposal"] for item in self.now.harness.candidates(run_id)["candidates"]}
-        kinds, reviews = {"observation": "observations", "appraisal": "appraisals", "ranking": "rankings"}, {"schema": "reviews/1"}
-        for _ in range(4):
+        kinds, reviews = {"viewing": "viewings", "observation": "observations", "appraisal": "appraisals", "ranking": "rankings", "interchange": "interchanges"}, {"schema": "reviews/1"}
+        for _ in range(5):
             done = self.now.deliver(run_id, policy, reviews, renew=renew, keep=keep)
             if done["status"] != "NEEDS":
                 break
@@ -93,6 +97,25 @@ class GoalTest(StudioCase):
         """实际封存的计划。"""
         return self.now.harness.recorded("r1", "plan")["plan"]
 
+    def four(self, unlike=(), swap="confirmed", **more):
+        """恰好四套，做成同一种作用。unlike 里的几套在另一项关键作用上确证不同，其余两两问过能不能互换。"""
+        self.setUp()
+        self.begin(4, space={"places": 1, "choices": 4}, **more)
+        plain = self.answer
+
+        def answer(question):
+            if question.kind == "interchange":
+                return Interchange(answer=swap, basis="只换了配饰", question_id=question.id, by=question.answer_by, stand_in=True)
+            found = plain(question)
+            if question.kind != "observation":
+                return found
+            mine = {"r0": "e0", **({"more": "e1"} if sorted(self.texts).index(question.subject) in unlike else {})}
+            return replace(found, effects={name: mine.get(name, "not_applicable") for name in found.effects})
+        with mock.patch.object(self, "answer", answer):
+            return self.deliver()
+
+
+class GoalTest(GoalCase):
     def test_only_a_count_is_enough(self):
         """只说恰好 40 套：安排 40 次，做出 40 套两两不同的，清单照套数列齐，不停在每个方向 3 个。"""
         ran = self.begin(40, distinct=40)
@@ -103,7 +126,7 @@ class GoalTest(StudioCase):
         self.assertEqual(done["amounts"]["goal"], {"count": 40, "rule": "exact", "qualified": 40, "listed": 40, "delivered": 40, "short": 0})
         few = self.deliver(top=3)
         self.assertEqual((len(few["list"]), few["amounts"]["goal"]["short"], few["amounts"]["goal"]["qualified"]), (3, 37, 40), "自己写明只看 3 个的，照写明的列，欠的照写")
-        self.assertTrue(any("还欠 37 套。合格的有 40 套" in line for line in few["notices"]))
+        self.assertTrue(any("比约定的少 37 套。合格的有 40 套" in line for line in few["notices"]))
 
     def test_what_is_made_beyond_the_count_is_not_handed_over(self):
         """一次交两份，恰好 25 套要做 26 份：清单只列 25，多的一份照留。约定作用只有排在最后的那一份做得到，也不会被挤掉。"""
@@ -123,7 +146,7 @@ class GoalTest(StudioCase):
         self.rejected = (min(item["id"] for item in self.now.harness.candidates("r1")["candidates"]),)
         done = self.deliver()
         self.assertEqual((done["complete"], done["fulfilled"], done["amounts"]["goal"]["short"], len(done["list"])), (True, False, 1, 39))
-        self.assertTrue(any("还欠 1 套。合格的一共只有 39 套" in line for line in done["notices"]))
+        self.assertTrue(any("比约定的少 1 套。合格的一共只有 39 套" in line for line in done["notices"]))
 
     def test_nothing_is_sent_when_the_count_cannot_be_reached(self):
         """授权只够 39 次：派发之前报缺，一次也不发。"""
@@ -207,7 +230,7 @@ class GoalTest(StudioCase):
         third = self.deliver(renew="all", top=30, total=20)
         self.assertEqual((len(third["list"]), {item["id"] for item in third["list"]} & (now | {*names})), (6, set()), "剩下从没交过的只有 6 套")
         self.assertTrue(any("以前交过，这次要换一批" in reason for item in third["not_listed"] for reason in item["reasons"]))
-        self.assertTrue(any("还欠 24 套" in line for line in third["notices"]))
+        self.assertTrue(any("比约定的少 24 套" in line for line in third["notices"]))
         only = self.deliver(renew=[first["delivery"]], top=30)
         self.assertEqual(len(only["list"]), 10, "只避开第一份清单的")
         self.assertEqual(only["amounts"]["calls"], calls, "换来换去都没有新做")
@@ -217,6 +240,107 @@ class GoalTest(StudioCase):
         self.assertEqual((ran["status"], len(ran["plan"]["rows"])), ("OK", 10), ran.get("reasons"))
         fresh = self.deliver("r2", renew="all")
         self.assertEqual((len(fresh["list"]), fresh["amounts"]["first"]), (10, 10), "父运行交过的也记得")
+
+    def test_every_branch_knows_what_was_handed_over(self):
+        """同一份委托共 10 套，父运行交 3，两次接续各换 3，再回父运行换：四次都不重复，池里取完为止，一直没有新做。"""
+        self.begin(10, distinct=10)
+        self.commission["goal"]["count"] = 10
+        shown = [self.deliver(top=30, total=3)]
+        sent = len(self.now.harness.executor.ledger())
+        for name in ("r2", "r3"):
+            done = self.now.extend(name, "r1", {**self.grant, "id": f"g{name}"})
+            self.assertEqual(done["status"], "OK", done.get("reasons"))
+            shown.append(self.deliver(name, renew="all", top=30, total=3))
+        shown.append(self.deliver("r1", renew="all", top=30, total=3))
+        names = [[item["id"] for item in done["list"]] for done in shown]
+        self.assertEqual(([len(found) for found in names], len({*sum(names, [])})), ([3, 3, 3, 1], 10))
+        self.assertEqual([(done["amounts"]["first"], done["amounts"]["again"]) for done in shown], [(3, 0), (3, 0), (3, 0), (1, 0)])
+        again = self.deliver("r2", top=30)
+        self.assertEqual((again["amounts"]["first"], again["amounts"]["again"], len(again["list"])), (0, 10, 10), "重列旧件，一份也不算首次")
+        kept = names[0][:2]
+        held = self.deliver("r3", renew="all", keep=kept, top=30)
+        self.assertEqual(({item["id"] for item in held["list"]}, held["amounts"]["first"]), ({*kept}, 0), "要留的照留")
+        self.assertEqual(self.deliver("r2", renew="all", keep=kept, top=30, total=3)["amounts"]["again"], 2)
+        first = self.deliver("r1", top=30, total=3)
+        self.assertEqual((first["delivery"], first["amounts"]["first"]), (shown[0]["delivery"], 3), "再打开旧清单，数目不变")
+        self.assertEqual(len(self.now.harness.executor.ledger()), sent)
+
+    def test_another_commission_does_not_mix_in(self):
+        """换一份委托，前一份交过的不算它交过。"""
+        self.begin(4, distinct=4)
+        self.deliver()
+        Maker.made = {}
+        other = {**self.commission, "id": "另一份"}
+        self.assertEqual(self.now.run("r9", other, self.matrix, {**self.grant, "id": "g9"})["status"], "OK")
+        done = self.deliver("r9", renew="all")
+        self.assertEqual((len(done["list"]), done["amounts"]["first"]), (4, 4))
+
+    def test_suits_and_ideas_are_counted_apart(self):
+        """四套只换配饰、六对都可互换：四套，一种创意，四个同向成员。没有要求彼此不同，不报欠；要求了，就差三种。"""
+        done = self.four()
+        (entry,) = done["list"]
+        self.assertEqual(({entry["id"], *entry["placements"][0]["members"]}, len(done["not_listed"])), ({*self.texts}, 3), "四个都在，三个收在代表下面")
+        self.assertEqual((done["amounts"]["goal"]["delivered"], done["amounts"]["goal"]["short"], done["goal"]["distinct"], done["fulfilled"]), (4, 0, [1, 1], True))
+        asked = self.four(distinct=4)
+        lack, = asked["lacking"]
+        self.assertEqual((lack["kind"], lack["short"], asked["amounts"]["distinct"], asked["fulfilled"], asked["amounts"]["candidates"]), ("distinct", 3, 1, False, 4), "原件都在")
+
+    def test_a_different_key_effect_is_another_idea(self):
+        """其中一套的配饰改变了关键作用，又有确证：四套，两种。"""
+        done = self.four(unlike=(3,))
+        self.assertEqual((done["amounts"]["goal"]["delivered"], done["amounts"]["distinct"], done["fulfilled"]), (4, 2, True))
+        self.assertEqual(sorted(len(item["placements"][0]["members"]) for item in done["list"]), [0, 2])
+
+    def test_means_do_not_stand_for_effects(self):
+        """手段和作用各变一次。手段不同、作用相同：一种，由一个代表。同一项任务、手段相同，作用确证不同：两种，两份都列。"""
+        same = self.four()
+        ways = {tuple(task["states"][0].values()) for task in self.sealed()["tasks"]}
+        self.assertEqual((len(ways), same["amounts"]["distinct"], len(same["list"])), (4, 1, 1))
+        for effects, distinct in ((("e0", "e1"), 2), (("e0", "e0"), 1)):
+            with self.subTest(effects):
+                self.setUp()
+                self.begin(2, outputs=2, space={"places": 1, "choices": 1}, opportunities=1, max_outputs=2)
+                self.assertEqual(len(self.sealed()["rows"]), 1, "一项任务，手段只有一种")
+                plain = self.answer
+
+                def answer(question):
+                    if question.kind == "interchange":
+                        return Interchange(answer="confirmed", basis="起的是同一个作用", question_id=question.id, by=question.answer_by, stand_in=True)
+                    found = plain(question)
+                    return replace(found, effects={"r0": effects[sorted(self.texts).index(question.subject)], "more": "not_applicable"}) if question.kind == "observation" else found
+                with mock.patch.object(self, "answer", answer):
+                    done = self.deliver()
+                self.assertEqual((done["amounts"]["distinct"], len(done["list"]), done["amounts"]["goal"]["short"]), (distinct, distinct, 0))
+
+    def test_what_was_not_settled_stays_open(self):
+        """没有核清能不能互换：套数按身份数，四套都列，不当成相同，也不当成不同。"""
+        done = self.four(swap="unknown")
+        self.assertEqual((len(done["list"]), done["amounts"]["goal"]["short"], done["amounts"]["distinct"], done["goal"]["distinct"]), (4, 0, None, [1, 4]))
+
+    def test_how_many_ideas_is_told_without_a_count(self):
+        """没有说要几套：照样报实得几种，证不清的报范围，清单里写明还有几对待核。不生出目标，不叫人补做。"""
+        for unlike, swap, exact, spread, told in (
+                ((), "unknown", None, [1, 4], ["至少 1 种，最多 4 种，待核：6 对核过仍说不清"]), ((), "confirmed", 1, [1, 1], []), ((3,), "confirmed", 2, [2, 2], []), ((3,), "unknown", None, [2, 4], ["至少 2 种，最多 4 种，待核：3 对核过仍说不清"])):
+            with self.subTest(unlike=unlike, swap=swap):
+                done = self.four(unlike, swap, goal=None, opportunities=4, text="充分开发这件商品", things=[{"id": "core", "role": "core", "text": "外套"}])
+                self.assertEqual((done["amounts"]["distinct"], done["amounts"]["distinct_range"]), (exact, spread))
+                self.assertEqual([line.partition("实质不同的")[2] for line in done["notices"] if "实质不同的" in line], told)
+                self.assertEqual((done["fulfilled"], "goal" in done, "goal" in done["amounts"], done.get("lacking")), ("没有约定", False, False, None))
+        self.assertEqual(self.four(swap="unknown")["amounts"]["distinct_range"], [1, 4], "说了几套的也一样报")
+
+    def test_one_suit_named_four_times_is_one_suit(self):
+        """只做出一套，在四个方向里都用得上：一套，还差三套。"""
+        self.begin(1, space={"places": 4, "choices": 1})
+        self.commission["goal"].update(count=4, quote="恰好 4 套")
+        self.commission["text"] = "恰好 4 套"
+        self.matrix["delivery_directions"] = [{"id": f"g{n}", "level": "L2", "relations": [f"r{n}"]} for n in range(4)]
+        self.assertEqual(self.now.run("r2", self.commission, self.matrix, {**self.grant, "id": "g2"}, dispatch=False)["status"], "GAP")
+        given = {"schema": "commission/1", "id": "one", "version": "1", "project": self.commission["project"], "lead": "主责", "text": "先试一套", "discovery": 0, "opportunities": 1}
+        self.assertEqual(self.now.run("r3", given, self.matrix, {**self.grant, "id": "g3"})["status"], "OK")
+        done = self.deliver("r3")
+        self.assertEqual((len(done["list"]), len(done["list"][0]["placements"])), (1, 4))
+        goal = parse(Commission, self.commission)
+        self.assertEqual(against(goal.goal, 1, len(done["list"]), len(behind(goal, done)), len(done["list"]))["short"], 3)
 
     def test_answers_that_changed_places_are_not_credited_to_the_row(self):
         """甲乙两行各交了对方要的：两行都算没有照做。约定要的只是这两种作用各一份，东西确实都在，照样交齐，不因此补做。"""
@@ -247,6 +371,61 @@ class GoalTest(StudioCase):
         self.assertEqual(self.now.deliver("r1", keep=["C-0"])["status"], "INVALID_INPUT")
         self.assertEqual(self.now.deliver("r1", renew="all", keep=["C-0"])["status"], "NOT_FOUND")
         self.assertEqual(self.now.deliver("r1", renew=["D-0"])["status"], "NOT_FOUND")
+
+
+class WholeListTest(GoalCase):
+    """开放的单品搭配，五组各十件，互不相同，都合格。没有说只看几个的，默认全都找得到。"""
+
+    shared = False
+
+    def rules(self, outputs=1, **space):
+        found = super().rules(outputs, places=5, choices=5)
+        kinds = [{"id": f"e{n}", "text": f"第{n}类"} for n in range(10)]
+        for item in found["relations"][:6]:
+            item["effects"] = kinds
+        found["delivery_directions"] = [{"id": f"g{n}", "level": "L2", "relations": [f"r{n}"]} for n in range(5)]
+        return found
+
+    def answer(self, question):
+        found = super().answer(question)
+        if question.kind != "observation":
+            return found
+        group, kind = divmod(sorted(self.texts).index(question.subject), 10)
+        mine = {f"r{group}": f"e{kind}", **({"r4": "e9"} if self.shared and (group, kind) == (0, 0) else {})}
+        return replace(found, effects={name: mine.get(name, "not_applicable") for name in found.effects})
+
+    def test_all_are_found_then_three_of_each_then_all_again(self):
+        self.look({f"{group}{at}" for group in range(5) for at in range(3)})
+
+    def test_one_that_belongs_twice_is_counted_once(self):
+        """第一组的头一件也归第五组，在第五组排第一：全列仍是 50 件，各取三件时少占一个。"""
+        self.shared = True
+        self.look({f"{group}{at}" for group in range(5) for at in range(3)} - {"42"})
+
+    def look(self, wanted):
+        browse = Prepared(digest("原委托"), (), browse="all")
+        ran = self.begin(50, goal=None, opportunities=50, prepared=dump(browse))
+        self.assertEqual((ran["status"], len(ran["plan"]["rows"])), ("OK", 50))
+        whole, sent = self.deliver(), len(self.now.harness.executor.ledger())
+        every = sorted(self.texts)
+        self.assertEqual((len(every), sorted(item["id"] for item in whole["list"])), (50, every))
+        few = self.deliver(top=3)
+        self.assertEqual({item["id"] for item in few["list"]}, {every[int(at)] for at in wanted}, "照主责的次序，各组前三件")
+        self.assertEqual(sorted(item["id"] for item in (*few["list"], *few["not_listed"])), every, "没有列出的也都查得到")
+        again = self.deliver()
+        self.assertEqual((again["delivery"], [item["id"] for item in again["list"]]), (whole["delivery"], [item["id"] for item in whole["list"]]))
+        self.assertEqual(len(self.now.harness.executor.ledger()), sent, "切换不新做")
+        self.assertEqual(self.now.deliveries("r1", self.now.rehearsal("r1"))[few["delivery"]]["list"], few["list"], "精选过的那份清单照留")
+
+    def test_the_range_is_set_when_it_is_frozen(self):
+        """没有经过 prepare、直接写明一件商品的，也全部列出。别的委托没有另约，仍是每组三件。以前冻结的没有写缺省的，写明一件商品也照原来每组三件。"""
+        coat = [{"id": "coat", "text": "一件大衣", "role": "core"}]
+        for things, old, listed in ((coat, False, 50), ([], False, 15), (coat, True, 15)):
+            with self.subTest(things=len(things), old=old):
+                self.setUp()
+                with mock.patch("studio.app.freeze", lambda *given: replace(intake.freeze(*given), browse=None)) if old else contextlib.nullcontext():
+                    self.begin(50, goal=None, opportunities=50, things=things)
+                self.assertEqual(len(self.deliver()["list"]), listed)
 
 
 if __name__ == "__main__":

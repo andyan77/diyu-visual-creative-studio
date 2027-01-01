@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import cie
 from contracts.codec import digest, dump, parse
@@ -118,6 +118,11 @@ class Places:
         return joined(*found)
 
 
+def taken(requests) -> bool:
+    """有没有真的交出去过：执行端收下过，或说不清收没收下。能证明从未收下的不算，试过几次都一样。做没做过，各处都只问这里。"""
+    return any(row["taken"] is not False for row in requests)
+
+
 def progress(plan, pool: dict, barred) -> list[Progress]:
     """计划中每个输出位置的进展。barred(任务, 位置) 说明还没有请求的位置现在为什么不能派发。"""
     found = {place["position"]: place for place in pool["positions"]}
@@ -143,7 +148,7 @@ def progress(plan, pool: dict, barred) -> list[Progress]:
             if last["visibility"] == "mismatch" and state in ("returned", "incomplete"):
                 state = "misdelivered"
             result.append(Progress(
-                position, row.task_id, state, sent=any(r["attempts"] for r in place["requests"]),
+                position, row.task_id, state, sent=taken(place["requests"]),
                 visible=source["visibility"] == "confirmed", candidates=mine, request_id=last["request_id"],
                 note="。".join(filter(None, [last["note"], place["next"]])) or None, barred=place["barred"],
                 revised=tuple(name for name in mine if name in revised), declined=declined[position]["why"] if position in declined and state == "returned" else None,
@@ -269,15 +274,15 @@ def notices(features, judgments, places, pictures=(), gaps=()) -> list[str]:
 
 def owed(account: dict) -> list[str]:
     """约定需要、或这次答应补而还交不出的，写进清单的说明。约定里已经写了的不重复。"""
-    due = {(item["relation"], item["effect"]): item for item in account.get("due", []) if item["short"]}
-    more = [item for item in account.get("promised", []) if item["short"] and (item["relation"], item["effect"]) not in due]
+    due = {(item["relation"], item["effect"]): item for item in account.get("due", []) if item.get("owed", item["short"])}
+    more = [item for item in account.get("promised", []) if item.get("owed", item["short"]) and (item["relation"], item["effect"]) not in due]
     group = account.get("group", {"apart": True})
     doubt = [] if group["apart"] else [
         f"约定的各类作用由 {'、'.join(group['candidates'])} 来抵。交出的这几份之间是不是实质不同，还没有核实：{'，'.join(' 与 '.join(pair) for pair in group['unclear'])}。"
         "约定的“至少几个实质不同”数的是全部合格方案，不替这几份作证"]
     return [
         *doubt, *(f"{' 与 '.join(item['pair'])} 不能同时采用：{item['why']}" for item in account.get("clash", ())),
-        *(f"{word}要 {item['count']} 个“{item['text']}”，现在合格{'且实质不同' if 'same' in item else ''}的有 {len(item['have'])} 个，还缺 {item['short']} 个"
+        *(f"{word}要 {item['count']} 个“{item['text']}”，现在合格{'且实质不同' if 'same' in item else ''}的有 {len(item['have'])} 个{_there(item)}，还缺 {item.get('owed', item['short'])} 个"
           for word, items in (("约定", due.values()), ("这次接续答应", more)) for item in items),
         *(f"约定要{item['what']}，{item['why']}" for item in account.get("lacking", ()) if item.get("kind") == "distinct" or "count" in item and "short" not in item)]
 
@@ -315,9 +320,12 @@ def _ready(matrix, state) -> dict[str, str | None]:
     每个位置都要收到，必要的图都在、都看过、没有问题，也没有待复核的。改过几版的，有一版已判合格就够。没有要求判合格：必保管的是必须做出来，必须交得出的另写约定作用。
     """
     blocked, good, found = waiting(matrix, state.gaps.values(), state.doubts.values()), {name for name, item in state.verdicts.items() if item.verdict == "qualified"}, {}
+    made = set()
+    # 一项几份是上限，不必填满：有一份完整、看过能用就算做成。都没有的，写第一份的原因。
     for place in state.progress.values():
-        if found.setdefault(place.task_id, None):
+        if place.task_id in made:
             continue
+        before, found[place.task_id] = found.get(place.task_id), None
         if place.state != "returned":
             found[place.task_id] = UNMADE
         elif place.declined:
@@ -328,13 +336,17 @@ def _ready(matrix, state) -> dict[str, str | None]:
                 found[place.task_id] = f"方案收到了，还不能用：{'。'.join(stuck)}"
             elif unseen:
                 found[place.task_id] = f"方案和图收到了，{'、'.join(unseen)} 的图还没有看过，能不能用还不知道"
+        if found[place.task_id] is None:
+            made.add(place.task_id)
+        else:
+            found[place.task_id] = before or found[place.task_id]
     return found
 
 
-def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None, first=lambda *key: (), resumed=()) -> dict:
+def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apart | None = None, first=lambda *key: (), resumed=(), afar: Afar | None = None, handed=frozenset(), elsewhere=((), {}), stuck=frozenset(), going=None) -> dict:
     """用户约定要的，现在都有了没有。与这次运行做没做完（complete）分开回答：额外探索没做完不算欠交，做完了也不等于都有了。
 
-    约定有四种：必保任务，要有完整方案，必要的图看过能用；约定作用（连同接续答应补的），要有够数的合格方案；至少几个实质不同的合格方案；几份之间要一起变的，要有同一对合格方案都变了。
+    约定有四种：必保任务，要有完整方案，必要的图看过能用；约定作用（连同接续答应补的），要有够数的合格方案；约定几套的，要真正列出并交过够数（handed）；至少几个实质不同的合格方案；几份之间要一起变的，要有同一对合格方案都变了。
     每一种只看自己要的证据，证据没有到就还欠着。重出没有得到结果时，用的还是前一版，照现在采用的那一版算。
     这里只回答，不停下、不取消、不派发，接着做什么仍由各位置的 next 和 actions 写明。
     都没有就是没有约定，不写成已交齐。程序自己写成必保的几项（pinned）只保证排得上，不算约定。resumed 是接续时续做的机会，没有答应补哪一项的只是接着探索，不算约定。
@@ -347,7 +359,7 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
     state, done, lacking = found.state, account["complete"], []
     musts = tuple(item for item in commission.required if not commission.prepared or item not in commission.prepared.pinned)
     ready, planned = _ready(matrix, state), [*state.tasks.values(), *(item.task for item in resumed if item.task.id not in state.tasks)]
-    whole = [task for name, task in state.tasks.items() if name in ready and not ready[name]]
+    whole = [*(task for name, task in state.tasks.items() if name in ready and not ready[name]), *elsewhere[0]]
     for item, ok, coming in zip(musts, cie.met(matrix, musts, whole), cie.met(matrix, musts, planned)):
         if ok:
             continue
@@ -357,49 +369,80 @@ def fulfilled(commission, matrix, plan, found, account: dict, counted: apart.Apa
         # 没有找到不等于做不成，资料没有坏，不叫人去修资料。
         again = lost and lost.startswith(f"{mine} 这次没有排上")
         why = next((ready[task.id] for task in planned if ready.get(task.id) and cie.met(matrix, (item,), [task])[0]), UNMADE) if coming else "这次没有它的方案"
+        mine_open = any(place.state not in ("stopped", "abandoned") and cie.met(matrix, (item,), [state.tasks[place.task_id]])[0] for key, place in state.progress.items() if going is None or key in going)
+        if not mine_open and (waits := [run for run, tasks in elsewhere[1].items() if cie.met(matrix, (item,), tasks)[0]]):
+            lacking.append({"kind": "required", "what": f"必保任务 {name}", "short": 1, "why": f"运行 {'、'.join(waits)} 排着或正在做，还没有完整方案", "next": f"先对运行 {'、'.join(waits)} 执行 resume 和 deliver，不用另外补"})
+            continue
         lacking.append({
             "kind": "required", "what": f"必保任务 {name}", "short": 1, "why": lost or why,
             "next": "把委托的 seed 换一个数，另开运行再找。仍找不到，就把一起变的变量减少几个。再执行 resume 补不回来" if again else
                     "资料修好以后另开运行补它，再执行 resume 补不回来" if lost else "另开运行补它" if not coming else
-                    "执行 resume 接着做。做不成的，照它所在位置的 next 再做" if why == UNMADE else
-                    "执行 deliver，看 declined 里他写的原因和替代。要放宽条件、换掉这一项还是照旧再请一次，由你定，另开运行" if why.startswith(REFUSED) else "执行 deliver 看图，还有问题的照 actions 里这一版写明的接着做"})
+                    "执行 resume 接着做。做不成的，照它所在位置的 next 再做" if why == UNMADE and (mine_open or going is None) else
+                    "恢复不会再做它，照它所在位置的 next 处理。试满次数的，执行 resume --request 那一笔 --decide reexecute --basis 依据。撤了权的不能原样续做，又要它就另开运行" if why == UNMADE else
+                    "执行 deliver，看 declined 里他写的原因和替代。要放宽条件、换掉这一项还是照旧再请一次，由你定，另开运行" if why.startswith(REFUSED) else
+                    "执行 deliver 看图，还有问题的照 actions 里这一版写明的接着做" if "待补图" not in why or going is None else
+                    "执行 resume 补图，不重做构思，再执行 deliver 看图" if mine_open else
+                    "这张图不会自动再补，原因看 actions 里这一版。试满次数的，执行 resume --request 那一笔 --decide reexecute --basis 依据。撤了权又要它的，另开接续，用 --candidate 和 --view 点名补"})
     gone = {item.part.removeprefix("关系 "): item.reason for item in plan.isolated}
     known, seen = {item.id for item in cie.usable(matrix).relations}, set()
+    blind = {item.id for item in matrix.relations if item.confirmed_by == "preview" and not item.views}
     # 机会不够时，约定的作用可能一项任务也没排上，派发之前就要看得到。
     aimed = {(aim.relation, aim.effect) for place in state.progress.values() for aim in state.tasks[place.task_id].fills}
     # 专做它的那一项还在路上，先做完再说，不另占一次机会。
     underway = {(aim.relation, aim.effect) for place in state.progress.values() if place.state not in ("returned", "stopped", "abandoned") for aim in state.tasks[place.task_id].fills}
     for item, beside in ((item, account[name]) for name in ("due", "promised") for item in account.get(name, ())):
-        key = item["relation"], item["effect"]
-        if not (item["short"] or item.get("unclear")) or key in seen:
+        # short 是连同别处补到的还缺几个。
+        key, short = (item["relation"], item["effect"]), item.get("owed", item["short"])
+        if not (short or item.get("unclear")) or key in seen:
             continue
         seen.add(key)
         usable = item["relation"] in known
-        if not item["short"]:
+        if usable and short and item.get("waiting"):
+            runs = "、".join(item["waiting"])
+            lacking.append({
+                "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": short,
+                "why": f"现在合格的有 {len(item['have'])} 个{_there(item)}。运行 {runs} 已经补到还没有出清单，或正在补",
+                "next": f"先对运行 {runs} 执行 resume 和 deliver，等它有结果、出了清单，再看还差不差，不用另外补。那边没有做到的，从那次运行接续再补"})
+            continue
+        if not short:
             lacking.append({"kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"],
                             **apart.unsettled(matrix, state, counted, found.due, musts, item["unclear"], key)})
             continue
         if usable and "same" in item:
             lacking.append({
-                "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
-                "why": f"现在合格且实质不同的有 {len(item['have'])} 个：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
-                "next": apart.refill(matrix, state, counted, found.due, musts, item["short"], key)})
+                "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": short,
+                "why": f"现在合格且实质不同的有 {len(item['have'])} 个{_there(item)}：{'，'.join('、'.join(group) + ' 已确认可以互换，只算一个' for group in item['same'])}",
+                "next": apart.refill(matrix, state, counted, found.due, musts, short, key)})
+            continue
+        if usable and item["relation"] in blind:
+            said = [name for name, feature in sorted(state.features.items()) if (trait := feature.traits.get(item["relation"])) and trait.effect == item["effect"] and trait.level == "claimed"]
+            lacking.append({
+                "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": short,
+                "why": f"这项要看图才能确证，这次没有安排出图。{f'{len(said)} 份的文字写明做到了（' + '、'.join(said) + '），先记为待证' if said else '还没有哪一份的文字写明做到'}",
+                "next": "再补文字方案也核不清。要核清，请在委托里附上商品图、写明要出图，重新执行 prepare，另开运行"})
             continue
         steps, elsewhere = first(*key), _elsewhere(state, item, beside) if usable else ""
         lacking.append({
-            "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": item["short"],
-            "why": f"现在合格的有 {len(item['have'])} 个{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}{elsewhere}{_unasked(state, item)}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
+            "kind": "wanted", "what": f"“{item['text']}”（{item['relation']}={item['effect']}）", "count": item["count"], "short": short,
+            "why": f"现在合格的有 {len(item['have'])} 个{_there(item)}{'' if key in aimed else '，这次的计划里没有排到专做它的任务'}{elsewhere}{_unasked(state, item)}" if usable else f"要用的关系这次用不了：{gone.get(item['relation'], '已不在矩阵里')}",
             "next": f"{'先照各位置的 next 把专做它的那一项做完，不够再接续。接续时' * (key in underway)}{'先' * bool(steps)}{'，'.join(steps)}{'，再' * bool(steps)}用 extend --fill {item['relation']}={item['effect']} 补{_either(state, key, first)}，每补一个占一次机会，仍在授权和余额之内" if usable else "先修好资料，再补这一项"})
     if late := [name for name in state.unplanned if name not in {item.origin for item in resumed if not item.fills}]:
         lacking.append({"kind": "required", "what": f"答应补的 {'、'.join(late)}", "why": "还没有排进计划", "next": "执行 resume"})
-    if commission.kinds and (gap := apart.lacking(commission.kinds, matrix, state, counted, found.due, musts, done, commission.goal.rule if commission.goal else "least")):
+    if (ideas := commission.ideas) and (gap := apart.lacking(ideas, matrix, state, counted, found.due, musts, done, afar, stuck)):
+        lacking.append(gap)
+    if commission.suits and (gap := apart.fewer(commission.goal, state, counted, done, afar, handed, stuck)):
         lacking.append(gap)
     left, (compared, unlike) = unplaced(commission), between(commission, matrix, state, done, first)
     lacking += unlike
-    if not (left or musts or compared or unlike or commission.kinds or account.get("due") or account.get("promised") or late or plan.unplanned):
+    if not (left or musts or compared or unlike or ideas or commission.suits or account.get("due") or account.get("promised") or late or plan.unplanned):
         return {"fulfilled": NOTHING_AGREED}
     lacking += left
     return {"fulfilled": not lacking, **({"compared": compared} if compared else {}), **({"lacking": lacking} if lacking else {})}
+
+
+def _there(item: dict) -> str:
+    """同一份委托在别的运行里补到、那边清单里写着的。"""
+    return "".join(f"，另有 {len(names)} 个在运行 {run} 的清单里" for run, names in item.get("elsewhere", {}).items())
 
 
 def _elsewhere(state, item: dict, due) -> str:
@@ -490,7 +533,7 @@ def _other(matrix, good: dict, near, keys: list[str]) -> list[tuple[str, str]]:
 
 def agreed(commission) -> bool:
     """委托里有没有约定过什么要交的。"""
-    return bool(commission.required or commission.wanted or commission.kinds or (
+    return bool(commission.required or commission.wanted or commission.ideas or commission.suits or (
         commission.prepared and any(item.between for item in commission.prepared.requirements)))
 
 
@@ -533,8 +576,50 @@ def isolated(plan) -> list[str]:
     return [f"{item.part} 这次用不了：{item.reason}" for item in plan.isolated]
 
 
-def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None, delivered: int | None = None, goal: dict | None = None) -> dict:
-    """各种数量分开列。还没有证据的写 None，就是未知。没有轮到的状态按原因归在一起。goal 是约定要交几套、这份清单交齐了几套。"""
+@dataclass(frozen=True)
+class Afar:
+    """同一份委托在别的运行里补出来的。ready 是合格的，每次运行分成（交过的，还没有交的）。held 是还没有结果或待核的份数，unsure 是照旧版专业资料判的、要求已经变了的。
+
+    group 是这一次的连同别处交过的一起，哪些彼此确实不同。alike 是分在两次运行里、作用完全相同又没法核的几对，不算两种。count 是一共要几套。
+    """
+
+    ready: dict[str, tuple[list[str], list[str]]]
+    held: dict[str, int]
+    unsure: dict[str, list[str]]
+    group: apart.Apart
+    alike: list[tuple[str, str]]
+    count: int
+
+    @property
+    def grounds(self) -> tuple:
+        """这份账读了别处的什么。存清单的那一刻照它核还作不作数。"""
+        return self.ready, self.held, self.unsure, self.alike, self.group.least(), self.group.most()
+
+    @property
+    def handed(self) -> int:
+        return sum(len(gave) for gave, _ in self.ready.values())
+
+    @property
+    def waiting(self) -> dict[str, list[str]]:
+        return {run: wait for run, (_, wait) in self.ready.items() if wait}
+
+    def step(self, short: int, unit: str) -> str | None:
+        """别处已经做好或正在做的先等先交，不叫人新做。short 是只算交过的还差几个。"""
+        if wait := self.waiting:
+            more = short - sum(map(len, wait.values()))
+            return f"先补交已经做好的：对运行 {'、'.join(wait)} 执行 deliver，列全那几套（缺省只列一部分的，用 --top 写大），不用新做" + (f"。还差的 {more} {unit}再接续" if more > 0 else "")
+        return f"先对运行 {'、'.join(self.held)} 执行 resume 和 deliver，等它有结果，待核的判完，再看还差不差" if self.held else None
+
+    @property
+    def told(self) -> str:
+        return "，".join([
+            *(f"另有 {len(gave)} 套在运行 {run} 里交过" for run, (gave, _) in self.ready.items() if gave), *(f"有 {len(wait)} 套在运行 {run} 里已经合格、还没有交" for run, wait in self.waiting.items()),
+            *(f"运行 {run} 还有 {count} 份没有结果或待核" for run, count in self.held.items()), *(f"运行 {run} 有 {len(found)} 套是照旧版专业资料判的，待核，没有算" for run, found in self.unsure.items())])
+
+
+def tally(plan, positions, pool: dict, run_id: str, counted=None, delivered: int | None = None, goal: dict | None = None) -> dict:
+    """各种数量分开列。还没有证据的写 None，就是未知。没有轮到的状态按原因归在一起。goal 是约定要交几套、这份清单交齐了几套。
+    distinct 是实得几种，证不清的未知，distinct_range 写至少几种、最多几种。有没有约定要几套都写。"""
     space = plan and plan.amounts
     waiting: dict[str, list[str]] = {}
     for item in space.untried if space else ():
@@ -542,23 +627,48 @@ def tally(plan, positions, pool: dict, run_id: str, distinct: int | None = None,
     return {
         **{name: getattr(space, name) if space else None for name in ("variables", "states", "combinations", "counted", "opportunities", "arranged")},
         "calls": sum(row["attempts"] for place in positions for row in place["requests"] if row["run_id"] == run_id),
-        "candidates": len(pool["candidates"]), "distinct": distinct, "delivered": delivered, **({"goal": goal} if goal else {}),
+        "candidates": len(pool["candidates"]), "distinct": counted and counted.exact(), "distinct_range": counted and [len(counted.least()), counted.most()], "delivered": delivered, **({"goal": goal} if goal else {}),
         "untried": [{"reason": reason, "states": states} for reason, states in waiting.items()]}
 
 
-def against(goal, qualified: int, listed: int, delivered: int) -> dict:
-    """约定的套数对这份清单。合格几套、列出几套、接收端核过打得开的几套，分开写。short 是按交齐的算还欠几套，最多几套的不算欠。"""
+def behind(commission, arranged: dict) -> list[str]:
+    """与列出的可以互换、收在它下面的几份。它们各有方案和图，照样各算一套，有几种实质不同另外数；恰好、最多几套的只算到约定的数，其余是备选。"""
+    goal, listed = commission.goal, {item["id"] for item in arranged["list"]}
+    if not goal:
+        return []
+    found = [name for name in dict.fromkeys(name for item in arranged["list"] for place in item["placements"] for name in place["members"]) if name not in listed]
+    return found[:max(goal.count - len(listed), 0)] if goal.rule in ("exact", "most") else found
+
+
+def handed(content: dict) -> list[str]:
+    """一份存下的清单交了哪几版：列出的，和收在代表下面、当时也算了套数的。"""
+    listed, beside = [item["id"] for item in content["list"]], (content.get("goal") or {}).get("beside", 0)
+    under = dict.fromkeys(name for item in content["list"] for place in item["placements"] for name in place["members"] if name not in listed)
+    return [*listed, *list(under)[:beside]]
+
+
+def against(goal, qualified: int, listed: int, beside: int, delivered: int, afar: Afar | None = None) -> dict:
+    """约定的套数对这份清单。合格几套、列出几套、收在列出的下面几套（beside）、接收端核过打得开的几套，分开写。short 是这份清单比约定的少几套，最多几套的不算少。
+    整份委托交齐没有看 fulfilled，那里连同以前各份清单交过的一起算。
+    elsewhere 是别的运行里的：交过的抵实交，合格而没有交的只写明在哪里，不抵。"""
     return {
-        "count": goal.count, "rule": goal.rule, "qualified": qualified, "listed": listed, "delivered": delivered,
-        "short": 0 if goal.rule == "most" else max(0, goal.count - delivered)}
+        "count": goal.count, "rule": goal.rule, "qualified": qualified, "listed": listed, **({"beside": beside} if beside else {}), "delivered": delivered,
+        **({"elsewhere": [{"run": run, "delivered": gave, "waiting": wait} for run, (gave, wait) in afar.ready.items()]} if afar and afar.ready else {}),
+        "short": 0 if goal.rule == "most" else max(0, goal.count - delivered - (afar.handed if afar else 0))}
 
 
-def unmet(goal, qualified: int, listed: int) -> list[str]:
+def unmet(goal, qualified: int, listed: int, beside: int = 0, afar: Afar | None = None) -> list[str]:
     """清单列的套数与约定的对不上，写进说明。合格的够不够与列没列出是两回事。"""
-    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套，这份清单列了 {listed} 套"
-    if goal.rule != "most" and listed < goal.count:
-        return [f"{told}，还欠 {goal.count - listed} 套。" + (
-            f"合格的有 {qualified} 套，没有列的各写了原因" if qualified > listed else f"合格的一共只有 {qualified} 套")]
+    told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套，这份清单列了 {listed} 套" + (f"，另有 {beside} 套与它们可以互换，收在各自的代表下面，一共 {listed + beside} 套" if beside else "")
+    if afar:
+        told += f"。{afar.told}"
+        if listed + beside < goal.count <= listed + beside + afar.handed:
+            return [f"{told}，合起来够了"]
+    if goal.rule != "most" and (given := listed + beside + (afar.handed if afar else 0)) < goal.count:
+        return [f"{told}，比约定的少 {goal.count - given} 套。" + (
+            f"合格的有 {qualified} 套，没有列的各写了原因" if qualified > given else f"合格的一共只有 {qualified} 套")]
+    if beside:
+        return [f"{told}。套数够不够，与有几种实质不同的创意是两回事，后者另看 distinct"]
     return [f"{told}，多出 {listed - goal.count} 套"] if goal.rule in ("exact", "most") and listed > goal.count else []
 
 

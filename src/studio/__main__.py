@@ -99,7 +99,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--run", required=True)
     command.add_argument("--reviews", type=Path, help="主责的观察、评价、互换判断和排序")
     command.add_argument("--level", default="L2", help="交付层级，默认 L2")
-    command.add_argument("--top", type=int, help="每个方向最多几个。不写时，委托约定了要几套就照套数列，没有约定的每个方向 3 个")
+    command.add_argument("--top", type=int, help="每个方向最多几个。不写时，委托约定了要几套就照套数列，没有约定的每个方向 3 个；开放的单品搭配全部列出")
     command.add_argument("--total", type=int, help="整份清单最多几个，默认不限")
     command.add_argument("--renew", action="append", metavar="清单", help="换一批：写 all 不再列以前交过的，写清单编号只避开那一份的，可写多次")
     command.add_argument("--keep", action="append", default=[], metavar="方案", help="换一批时留下这一版，可写多次")

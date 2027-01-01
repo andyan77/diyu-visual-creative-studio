@@ -8,7 +8,7 @@ from pathlib import Path
 
 import cie
 from contracts.codec import ContractError, digest
-from contracts.search import Commission, Matrix, OperatorUse, SearchSpec
+from contracts.search import Commission, Matrix, OperatorUse, RequiredTask, SearchSpec
 from harness.images import inspect
 
 OPPORTUNITIES = 4
@@ -46,7 +46,8 @@ def freeze(commission: Commission, matrix: Matrix) -> SearchSpec:
         amount, told = arranged(commission, matrix)
         return fixed(amount, told)
     if commission.opportunity_limit is None:
-        return fixed(default(commission.opportunities, OPPORTUNITIES))
+        # 默认次数只是起点，不是上限：委托点名要的更多，就照要的安排。
+        return fixed(default(commission.opportunities, max(OPPORTUNITIES, min(owed(commission, matrix), MOST_OPPORTUNITIES))))
     if commission.opportunities is not None:
         raise ContractError("机会上限（opportunity_limit）和确定的机会数（opportunities）只能写一个")
     if not commission.opportunity_limit:
@@ -70,7 +71,7 @@ def arranged(commission: Commission, matrix: Matrix) -> tuple[int, str]:
     不自动补做：全部做完仍不够的照实报缺，要不要再投由用户定。
     """
     goal, least = commission.goal, min((use.outputs for use in uses(matrix, False)), default=1)
-    kinds = max(goal.count, commission.kinds or 0)
+    kinds = max(goal.count, commission.distinct or 0)
     enough = -(-kinds // max(least, 1))
     told = f"委托要{cie.RULES[goal.rule]} {goal.count} 套{f'，另约定要有 {kinds} 个实质不同的可选' if kinds > goal.count else ''}，每次至少交 {least} 份，要 {enough} 次"
     if goal.rule == "about" and enough > cie.STAGE:
@@ -85,13 +86,33 @@ def arranged(commission: Commission, matrix: Matrix) -> tuple[int, str]:
     return amount, f"{told}，定为 {amount} 次"
 
 
+def sure(ways, task: RequiredTask) -> set[tuple[str, str]]:
+    """这项必保任务不论由哪个操作去做，都冲着去的几类作用。ways 是（方向，操作）。方向已被隔离、没有操作能做的没有。"""
+    found = [{(aim.relation, aim.effect) for aim in use.fills} for name, use in ways
+             if name == task.direction and task.operator in (None, use.op) and (task.aim is None or task.aim in use.fills)]
+    return set.intersection(*found) if found else set()
+
+
+def owed(commission: Commission, matrix: Matrix) -> int:
+    """委托点名要的，至少要派几次：每项必保各一次，加上它们抵不了的约定作用。准许兼证的，同一关系上的几类仍要各做一份，不同关系的可以同做。"""
+    if not commission.wanted:
+        return len(commission.required)
+    ways = [(way.id, use) for way in cie.usable(matrix).search_directions for use in way.operators]
+    given = cie.expected(commission.wanted, [sure(ways, task) for task in commission.required]).given
+    alone, shared = 0, {}
+    for want, found in zip(commission.wanted, given):
+        if want.shared:
+            shared[want.relation] = shared.get(want.relation, 0) + want.count - len(found)
+        else:
+            alone += want.count - len(found)
+    return len(commission.required) + alone + max(shared.values(), default=0)
+
+
 def chances(commission: Commission) -> str:
-    """这份委托最多探索几次，写给起草使用表的一方，免得必保写得比机会还多。"""
-    kinds = max(commission.goal.count, commission.kinds or 0) if commission.goal else 0
-    most = commission.opportunities or (min(kinds, commission.opportunity_limit or kinds) if commission.goal else min(
-        commission.opportunity_limit or OPPORTUNITIES, MOST_OPPORTUNITIES))
-    kept = 0 if commission.discovery == 0 else commission.discovery or 1
-    return f"这次最多派出 {most} 项任务，每项交给一位创作者" + (f"，有余量时其中 {kept} 项留给开放发现" if kept else "") + f"。必保任务合起来不能超过 {most} 项。"
+    """委托写明的执行上限，照实告诉起草使用表的一方。只限执行几项，不限表里写几项。没有写明的不替它定一个数。"""
+    most = commission.opportunities or commission.opportunity_limit
+    whole = "表里的变量、状态、方向、必保任务和约定作用照委托与资料写全，不为次数删减、合并或改成不打开"
+    return f"委托写明这次最多执行 {most} 项任务。这只限执行几项。{whole}，排不下的由程序逐项列出。" if most else f"委托没有限定做几项任务，执行几项由程序照表另排。{whole}。"
 
 
 def _left(spec: SearchSpec, matrix: Matrix) -> bool:
@@ -127,7 +148,9 @@ def _spec(commission: Commission, matrix: Matrix, default, opportunities: int, e
         estimate=estimate,
         separate=commission.separate,
         goal=commission.goal,
-        pool=commission.kinds if commission.goal and (commission.kinds or 0) > commission.goal.count else None,
+        things=commission.things,
+        browse="all" if commission.whole else None,
+        pool=commission.distinct if commission.goal and (commission.distinct or 0) > commission.goal.count else None,
         minor=tuple(sorted({names.get(key, key) for item in (commission.prepared.requirements if commission.prepared else ()) for key in item.minor or ()})),
     )
 

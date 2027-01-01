@@ -155,7 +155,7 @@ class DeliverTest(CodexCase):
                 found = [(item["index"], harness.open_image("r1", item["images"][0])["data"]) for item in done["position"]["items"]]
                 self.assertEqual((found, done["position"]["complete"]), (kept, len(kept) == items))
                 self.assertEqual(len(done["request"]["result"]["images"]), 2)
-                self.assertEqual(before - done["balance"]["images"], 2)
+                self.assertEqual(before - done["balance"]["images"], max(items, 2), "少收不退，超收按实收")
 
     def test_what_codex_really_submitted_decides_visibility(self):
         """提交时被缩小算送达不符。会话记录读不出只算不能核实，结果照常采用。"""

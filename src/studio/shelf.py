@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from cie.delivery import OVER_TOP, OVER_TOTAL
 from contracts.codec import dump
 from studio.carry import sent
 
 # 接续的计划是按封存时的锁定做的，之后变了就不再照旧发出。
 SHIFTED = "计划是按封存时的锁定做的，锁定后来变了"
+# 别处已经补上或正在补，现在恢复也不会发。
+MET, MADE = "要补的别处已经有了或正在补，没有派发", "同一种做法别处已经做过，没有派发"
 
 # 清单里一版方案要一起留给人看的内容。
 SHOWN = ("id", "proposal", "key_relations", "conditions", "images", "cea", "verdict", "positions")
@@ -78,11 +82,21 @@ def _draft(item: dict, places: dict[str, dict]) -> dict:
     return {"kind": "incomplete", **item, "next": place["next"]}
 
 
-def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: str | None, kept: tuple | None, first: dict[str, tuple[str, ...]]) -> dict[str, dict]:
+@dataclass(frozen=True)
+class Barred:
+    """一个机会现在不该再发。kind 是哪一种：不缺了（MET），还是同一项做过了（MADE）。runs 是在补同一类作用的各次运行。"""
+
+    kind: str
+    why: str
+    runs: str = ""
+
+
+def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: str | None, kept: tuple | None, first: dict[str, tuple[str, ...]], met: dict[str, Barred]) -> dict[str, dict]:
     """还没有派发的机会 → 为什么没有派发，怎样接着做。每条都照做得通。
 
     moved 是已由接续运行接过去的，shifted 表示锁定在封存之后变了，closed 是原运行现在不能派发的原因。
     kept 是留着等改派的机会和它接下来怎样。first 是各机会接续之前先要做的，由与执行时相同的判断给出。先要做的相同的写成一条命令。
+    met 是现在恢复也不会发的机会和原因，由派发前的同一道核对给出。
     """
     revoked, found, groups, tasks = {item["position"] for item in view["revoked"]}, {}, {}, {task.id: task for task in plan.tasks}
     for row in plan.rows:
@@ -95,12 +109,12 @@ def onward(run_id: str, plan, view: dict, moved: dict, shifted: bool, closed: st
         elif any(name.startswith(f"{place}/") for name in revoked):
             found[place] = {"reason": "已由用户单独撤权，没有派发", "next": f"不能原样续做。{refill(run_id, row.fills, tasks[row.task_id], first[place])}"}
         else:
-            groups.setdefault((kept[1] if kept and kept[0] == place else None, first[place]), []).append(place)
-    for (waiting, steps), places in groups.items():
+            groups.setdefault((kept[1] if kept and kept[0] == place else None, first[place], met.get(place)), []).append(place)
+    for (waiting, steps, enough), places in groups.items():
         names = "、".join(places)
-        here = f"现在不能在原运行派发：{closed}" if closed else "锁定回到封存时那样，执行 resume 就接着发" if shifted else waiting or "可以在原运行执行 resume"
-        told = f"{f'{SHIFTED}，{names} 不再照旧发出，已经发出的照旧。' if shifted else ''}{here}。要另行接续 {names}：{route(run_id, steps, ' '.join(f'--resume {place}' for place in places))}"
-        found |= {place: {"reason": "；".join(filter(None, [SHIFTED if shifted else None, closed and f"没有派发，{closed}"])) or "计划了还没有派发", "next": told} for place in places}
+        here = f"现在不能在原运行派发：{closed}" if closed else "锁定回到封存时那样，执行 resume 就接着发" if shifted else f"{enough.why}。现在不用做" if enough and enough.kind == MET else f"{enough.why}。还缺的，接续时另排没有做过的" if enough else waiting or "可以在原运行执行 resume"
+        told = f"{f'{SHIFTED}，{names} 不再照旧发出，已经发出的照旧。' if shifted else ''}{here}。{('仍想多做' if enough.kind == MET else '仍想照原样再做一次') if enough else '要另行接续'} {names}：{route(run_id, steps, ' '.join(f'--resume {place}' for place in places))}"
+        found |= {place: {"reason": "；".join(filter(None, [SHIFTED if shifted else None, closed and f"没有派发，{closed}"])) or (enough.kind if enough else "计划了还没有派发"), "next": told} for place in places}
     return found
 
 

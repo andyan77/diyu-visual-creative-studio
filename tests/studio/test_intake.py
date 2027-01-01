@@ -114,8 +114,9 @@ class ReadTest(IntakeCase):
         # 接着往下做，M2 起草那一次收到的就是这九条。
         Reader.turns = []
         self.adapt(full, declared=None, intake=False)
+        words = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference": "只作参考", "open": "留给创作者定", "differ": "说的是几份之间怎样才算不同"}
         for item in full["asks"]:
-            self.assertIn(f"{item['id']}：{item['text']}（原话“{item['quote']}”）", Reader.asked[0])
+            self.assertIn(f"{item['id']}（{words[item['force']]}）：{item['text']}（原话“{item['quote']}”）", Reader.asked[0], "强度和原话一起送到")
         self.assertFalse([text for text in Reader.asked if "把委托里提出的要求逐条列出来" in text])
         # 没有写成字段的照旧读一次原话。
         Reader.asked, told = [], self.said("full")
@@ -229,12 +230,19 @@ class MeaningTest(IntakeCase):
                 self.assertEqual(len([line for line in self.told(self.read("请做搭配。", copy.deepcopy(doubt), facts=facts), "clash") if one in line and two in line]), 1)
 
     def test_a_number_is_kept_as_it_was_said(self):
-        for text, rule, least in (("给我 20 套。", "about", None), ("约 20 套。", "about", None), ("恰好 20 套。", "exact", 20), ("至少 20 套。", "least", 20), ("最多 20 套。", "most", None)):
+        """只说要几套的，不替用户加上“彼此要不同”。原话说了要不同，那个数才也是至少几个不同的。"""
+        for text, rule, least in (("给我 20 套。", "about", None), ("约 20 套。", "about", None), ("恰好 20 套。", "exact", None), ("至少 20 套。", "least", None), ("最多 20 套。", "most", None),
+                                  ("恰好 20 套不同的。", "exact", 20), ("至少 20 套，彼此不重复。", "least", 20), ("给我 20 套不同的。", "about", None)):
             with self.subTest(text=text):
-                got = self.read(text, heard(((text[:-1], "must", {"distinct": 20, "rule": rule}),)))
+                unlike = "不同" in text or "不重复" in text
+                got = self.read(text, heard(((text[:-1], "differ" if unlike else "must", {"distinct": 20, "rule": rule}),)))
                 self.assertEqual((got["goal"], got["distinct"]), ({"count": 20, "rule": rule, "quote": text[:-1]}, least))
-                wrote = self.got({**self.said("single"), "text": text, "asks": [], "goal": {"count": 20, "rule": rule, "quote": text[:-1]}})
+                goal, ask = {"count": 20, "rule": rule, "quote": text[:-1]}, {"id": "a1", "quote": text[:-1], "text": "这几套要彼此不同", "force": "differ"}
+                wrote = self.got({**self.said("single"), "text": text, "asks": [ask] if unlike else [], "goal": goal})
                 self.assertEqual((wrote["goal"], wrote["distinct"]), (got["goal"], least), "写成字段的和原话说的一样")
+                # 字段里没有写要不同，不凭字眼替用户加，只提醒一句。
+                silent = self.got({**self.said("single"), "text": text, "asks": [], "goal": goal})
+                self.assertEqual((silent["distinct"], len(self.told(silent, "count"))), (None, int(unlike)))
         got = self.read("给我 20 套。", heard((("给我 20 套", "must", {"distinct": 20}),)))
         self.assertEqual((got["goal"], got["distinct"], len(self.told(got, "count"))), (None, None, 1), "没有读出怎么算的不加重")
 
@@ -506,7 +514,7 @@ class HandedOnTest(IntakeCase):
                 self.assertEqual(((effective["goal"]["count"], effective["goal"]["rule"]), effective.get("opportunities")), (goal, None))
                 # 试排和履约真正读的那几栏。套数不直接当成格数，格数由试排推算，写明怎样算的。
                 spec = freeze(parse(Commission, effective), parse(Matrix, done["files"]["matrix"]))
-                self.assertEqual(((spec.goal.count, spec.goal.rule), parse(Commission, effective).kinds, bool(spec.estimate)), (goal, goal[0], True))
+                self.assertEqual(((spec.goal.count, spec.goal.rule), parse(Commission, effective).suits, bool(spec.estimate)), (goal, goal[0], True))
                 self.assertEqual(done["files"]["usage"]["commission_ref"], digest(self.now.harness.recorded(name, "input")["commission"]))
 
 

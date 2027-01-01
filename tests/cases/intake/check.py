@@ -521,8 +521,9 @@ def _changed(item: dict, former: dict, want: dict, commission: dict) -> list | N
 
 
 def _least(want: dict) -> int | None:
-    """至少要做到的数。只说了一个数目的是近似目标，最多几套是上限，都不算。"""
-    return want["goal"]["count"] if want["goal"] and want["goal"]["rule"] in ("exact", "least") else None
+    """至少几个不同的。委托说了要不同，那个数又是恰好或至少的才有。只说要几套的不替用户加；只说了一个数目的是近似目标，最多几套是上限，都不算。"""
+    unlike = any(item.get("force") == "differ" for item in want["requirements"])
+    return want["goal"]["count"] if unlike and want["goal"] and want["goal"]["rule"] in ("exact", "least") else None
 
 
 def finding(field: str, name: str, one, two, say: str = "", sure: bool = True) -> dict:

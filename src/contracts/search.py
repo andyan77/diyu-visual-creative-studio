@@ -92,6 +92,15 @@ class Goal:
 
 
 @dataclass(frozen=True)
+class Ideas:
+    """约定要几种实质不同的，和这个数怎么算。loose 是没有另外写明几种，只是说套数的那一句要彼此不同：报实得几种，不写成欠几种。"""
+
+    count: int
+    rule: Rule
+    loose: bool = False
+
+
+@dataclass(frozen=True)
 class Requirement:
     """从委托文字里列出的一条要求和它的去向：成为固定条件（fixed 是编号）、必保任务、约定作用、开放项，或写明这次为什么不安排。
 
@@ -135,6 +144,7 @@ class Prepared:
     """生效委托的来历：出自哪份原委托，各条要求怎样落实。没有 confirmed 就是要求是否列全未确认。
 
     separate 是委托里说各项能不能分开交的那句原话，委托没有说就为空。
+    browse 为 all 的，清单缺省全部列出：新的开放单品搭配按这条，别的委托缺省每个方向 3 个。
     pinned 是程序为了不让约定作用被挤掉而写成必保的几项。它们只保证排得上，不是用户点名要的做法，那一类作用由别的方案交出来了也算数。
     """
 
@@ -143,6 +153,7 @@ class Prepared:
     confirmed: Confirmed | None = None
     separate: str | None = None
     pinned: tuple[RequiredTask, ...] = added(())
+    browse: Literal["all"] | None = added(None)
 
 
 @dataclass(frozen=True)
@@ -205,7 +216,7 @@ class Commission:
     opportunity_limit 是机会上限：没有写明 opportunities 时，按可行的状态试排，不超过它。
     separate 是各项能不能分开交：必保的一项受损时，可以分开交的先做其余各项，须一起成立或没有写的整份先停。
     distinct 是至少要几个合格且实质不同的方案，由应用入口在成果判过之后核。只写它不会因此多派，与 goal 同写时按两个数里大的安排。
-    goal 是要交付几套和这个数怎么算。没有写明 opportunities 时，安排几次由它推算。
+    goal 是要交付几套和这个数怎么算。没有写明 opportunities 时，安排几次由它推算。只写它，一套就是一份合格的方案，不要求彼此实质不同；要求不同的另写 distinct。
     """
 
     schema: Literal["commission/1"]
@@ -239,9 +250,35 @@ class Commission:
     things: tuple[Thing, ...] = added(())
 
     @property
-    def kinds(self) -> int | None:
-        """合格且实质不同的至少要几个。只写了要几套的就是那个数，最多几套不是至少要做到的数。"""
-        return self.distinct if self.distinct is not None or not self.goal or self.goal.rule == "most" else self.goal.count
+    def suits(self) -> int | None:
+        """合格的至少要几套，按各份方案的身份数，不管彼此是不是实质不同。最多几套不是至少要做到的数。"""
+        return self.goal.count if self.goal and self.goal.rule != "most" else None
+
+    @property
+    def whole(self) -> bool:
+        """没有另约每个方向最多几个时，清单全部列出：开放的单品搭配，由 prepare 核过写明。没有经过 prepare 的，写明恰好一件核心商品就按这条。"""
+        return self.prepared.browse == "all" if self.prepared else sum(item.role == "core" for item in self.things) == 1
+
+    @property
+    def ideas(self) -> Ideas | None:
+        """约定要几种实质不同的，没有约定为空。判断、提示、接续和派发都读它，不各自拿套数再推一遍。
+
+        写明了几种的照写明的。没有写明，而说套数的那一句同时说了要彼此不同的，照那一句的数和说法（大约、恰好）。别的句子说怎样算不同的，不算。
+        """
+        goal = self.goal if self.goal and self.goal.rule != "most" else None
+        if self.distinct:
+            return Ideas(self.distinct, goal.rule if goal and goal.count == self.distinct else "least")
+        said = self.asks if self.asks is not None else self.prepared.requirements if self.prepared else ()
+        return Ideas(goal.count, goal.rule, True) if goal and together(goal, said) else None
+
+
+def together(goal: Goal, said) -> bool:
+    """这几条要求里，有没有一条就是说套数的那一句，说的又是彼此不同。不看字眼：从原话读出的看它有没有数目，写成字段的看引的是不是同一句。
+
+    只说怎样才算不同（minor）、哪几样要一起变（between）的，夹在同一句里也不算。
+    """
+    return any(item.force == "differ" and not item.between and not item.minor and bool(
+        item.distinct if isinstance(item, Requirement) else goal.quote and (item.quote in goal.quote or goal.quote in item.quote)) for item in said)
 
 
 @dataclass(frozen=True)
@@ -306,7 +343,7 @@ class SearchSpec:
     """本次搜索已冻结的唯一规范，所有默认值均已补齐。
 
     round 大于 1 是接续：只做 fill（获准补的缺项，一条占一次机会）和 resumed，不重新探索。
-    tried 是前面各次运行派发过的任务。past 是带来的旧任务当时带着的锁定要求，只用来读懂它们，不表示现在还有效。
+    做过哪些任务不写在这里，每次规划时从执行记录取。tried 是 1.3.0 以前留下的副本，只为读得出旧规范，不写也不用，规划时有它又没有另给 explored 就拒绝。past 是带来的旧任务当时带着的锁定要求，只用来读懂它们，不表示现在还有效。
     现在有效的锁定不在这里，封存计划时才写进计划。
     """
 
@@ -342,6 +379,10 @@ class SearchSpec:
     goal: Goal | None = added(None)
     # 委托写明只在这几项关系上不同不算不同。
     minor: tuple[str, ...] = added(())
+    # 委托写明的东西：身份、已经定下的状态和只属于它的事实。各角色都从这里取，以前冻结的没有。
+    things: tuple[Thing, ...] = added(())
+    # 清单缺省全部列出。新委托冻结时定一次，以前冻结的没有写，照原来每个方向 3 个。
+    browse: Literal["all"] | None = added(None)
     # 可选的要比交付的多时，一共要做到几份。
     pool: int | None = added(None)
 

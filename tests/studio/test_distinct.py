@@ -334,7 +334,7 @@ class WordsTest(PackingCase):
 
     def listed(self, distinct, quote=ASKED, rule=None):
         def change(found):
-            found["requirements"].append({"quote": quote, "text": "装法要有几套明显不同的", **({"distinct": distinct} if distinct else {}), **({"rule": rule} if rule else {})})
+            found["requirements"].append({"quote": quote, "text": "装法要有几套明显不同的", "force": "differ", "each": False, **({"distinct": distinct} if distinct else {}), **({"rule": rule} if rule else {})})
         return self.changed("requirements", change)
 
     def placed(self, **fate):

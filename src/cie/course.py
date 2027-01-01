@@ -26,6 +26,8 @@ MOST_JOINT = 4096
 MOST_SWEPT = 20_000
 # 错位的圈数不多于这个数，才逐圈比先走哪一圈。
 MOST_ROUNDS = 256
+# 各种费用各排几行，最多比多少种配法。超过的只能说没有比完。
+MOST_MIXES = 100_000
 
 
 def _orbits(axes: list, values: dict) -> list[tuple]:
@@ -247,7 +249,10 @@ class Way:
 
 @dataclass(frozen=True)
 class Laid:
-    """tasks 按封存的先后排好，first 是开头有几行必保。unmet 是没有一行能算数的必保任务。possible 是可行的不同命题有几个，没有逐一核过的为空。"""
+    """tasks 按封存的先后排好，first 是开头有几行必保。unmet 是没有一行能算数的必保任务。possible 是可行的不同命题有几个，没有逐一核过的为空。
+
+    lanes 是各项操作的样子和各有几种取法，次序与 marks 里的 lane 相同，只用来看一行要用多少、还能排几行。
+    """
 
     tasks: tuple[TaskSpec, ...]
     marks: dict[str, Mark]
@@ -256,6 +261,7 @@ class Laid:
     joints: tuple[str, ...]
     possible: int | None
     order: str
+    lanes: tuple[tuple[TaskSpec, int | None], ...] = ()
 
     def reached(self, tasks) -> tuple[Stop, ...]:
         """只做这几项时，每个可停的位置做到多少。开放发现的不计。"""
@@ -275,18 +281,19 @@ def ways(spec: SearchSpec, matrix, answers, order, kept=frozenset()) -> list[Way
     return found
 
 
-def lay(spec: SearchSpec, matrix, answers, order, opens=(), kept=frozenset()) -> Laid:
+def lay(spec: SearchSpec, matrix, answers, order, opens=(), kept=frozenset(), quota: tuple[int, ...] | None = None, avoid=frozenset()) -> Laid:
     """排出整程的行：必保任务各占一行在最前，其余各方向轮流、方向内各项操作轮流，直到够数或造不出新的。开放发现放在第一批末尾。
 
-    接续时，以前派发过的（spec.tried）照样轮到，但不再占一行，新的接着往后排。kept 是已锁定的关系，会改动它们的操作不用。
+    avoid 是做过的和别处占着的，照样轮到，但不占一行，新的接着往后排。kept 是已锁定的关系，会改动它们的操作不用。
+    quota 写明必保以外各项操作各排几行，见 mixed。没有写就轮着来，不看费用。
     """
-    able, found, marks_, tried = ways(spec, matrix, answers, order, kept), {}, {}, {*spec.tried}
+    able, found, marks_ = ways(spec, matrix, answers, order, kept), {}, {}
 
     def take(at: int, asked=(), aim=None) -> bool:
         way = able[at]
         while (row := way.lane.take(asked)) is not None:
             task = written(spec, matrix, way.direction, way.use, row)
-            if task.id in tried:
+            if task.id in avoid:
                 continue
             if task.id in found and aim and aim not in found[task.id].fills:
                 # 分别点名、想要的作用不同，做法相同的，各算一项，各有编号。
@@ -307,11 +314,13 @@ def lay(spec: SearchSpec, matrix, answers, order, opens=(), kept=frozenset()) ->
         if not take(whose[i], named[i], spec.required[i].aim) and not any(take(at, named[i], spec.required[i].aim) for at in fit[i]):
             unmet.append(spec.required[i])
     first, whole = len(found), max(spec.opportunities - len(opens), 0)
-    groups = [[at for at, _ in mine] for _, mine in itertools.groupby(enumerate(able), key=lambda item: item[1].direction.id)]
+    groups, owing = [[at for at, _ in mine] for _, mine in itertools.groupby(enumerate(able), key=lambda item: item[1].direction.id)], list(quota or ())
     while groups and len(found) < whole:
         for mine in list(groups):
             while mine and len(found) < whole:
-                if take(mine[0]):
+                if (quota is None or owing[mine[0]] > 0) and take(mine[0]):
+                    if quota is not None:
+                        owing[mine[0]] -= 1
                     mine.append(mine.pop(0))
                     break
                 mine.pop(0)
@@ -324,4 +333,73 @@ def lay(spec: SearchSpec, matrix, answers, order, opens=(), kept=frozenset()) ->
     return Laid(
         (*tasks[:at], *opens, *tasks[at:]), marks_, first, tuple(unmet),
         tuple(f"{way.direction.id} 的 {way.use.op}：{'、'.join(name for _, name in joint)}" for way in able for joint in way.lane.joints),
-        None if None in totals else sum(totals), why)
+        None if None in totals else sum(totals), why, tuple((written(spec, matrix, way.direction, way.use, ()), way.lane.total) for way in able))
+
+
+@dataclass(frozen=True)
+class Kind:
+    """费用和份数都一样的几项操作。cost 按同一次序写各样资源，room 是最多还能排几行，least 是为了每个方向都有，至少几行，usual 是不看费用时排了几行。"""
+
+    cost: tuple[int, ...]
+    worth: int
+    outputs: int
+    room: int
+    least: int = 0
+    usual: int = 0
+
+
+def mixed(kinds: list[Kind], rows: int, left: tuple[int, ...], outputs: int, enough: int | None) -> tuple[tuple[int, ...] | None, bool]:
+    """各类各排几行：先求做得最多（够 enough 就行），再求离不看费用时的配法最近。返回（各类几行，是不是全都比过）。凑不出一种守得住 least 的，为空。
+
+    kinds 至少两类。先算出至少要空几行，从那里往上找。最后两类不逐一试，由各样限额直接算出能取的一段，所以只有两三种费用时，几千行也一次算清。
+    """
+    limits, use = (*left, outputs), [(*kind.cost, kind.outputs) for kind in kinds]
+    best, tried, a, b = None, 0, len(kinds) - 2, len(kinds) - 1
+
+    def score(made: tuple[int, ...]) -> tuple:
+        done = sum(count * kind.worth for count, kind in zip(made, kinds))
+        return done if enough is None else min(done, enough), -sum(abs(count - kind.usual) for count, kind in zip(made, kinds)), made
+
+    def cheapest(at: int) -> int:
+        """只看一样限额、从最省的排起，最多排得下几行。"""
+        room, count = limits[at], 0
+        for cost, kind in sorted(zip((one[at] for one in use), kinds), key=lambda item: item[0]):
+            more = min(kind.room, room // cost) if cost else kind.room
+            room, count = room - more * cost, count + more
+        return count
+
+    def ends(head: tuple[int, ...], rest: int):
+        """前面几类定了，最后两类能取的一段里值得比的几处：最好的不是在两头，就在够数或等于原来配法的那一处。"""
+        low, high = max(kinds[a].least, rest - kinds[b].room), min(kinds[a].room, rest - kinds[b].least)
+        for at, limit in enumerate(limits):
+            free, slope = limit - sum(count * cost[at] for count, cost in zip(head, use)) - rest * use[b][at], use[a][at] - use[b][at]
+            if slope > 0:
+                high = min(high, free // slope)
+            elif slope < 0:
+                low = max(low, -(free // -slope))
+            elif free < 0:
+                return
+        if low > high:
+            return
+        spots = {low, high, kinds[a].usual, rest - kinds[b].usual}
+        if enough is not None and (gain := kinds[a].worth - kinds[b].worth):
+            need = enough - sum(count * kind.worth for count, kind in zip(head, kinds)) - rest * kinds[b].worth
+            spots |= {need // gain, -(-need // gain)}
+        yield from ((*head, x, rest - x) for x in {min(max(spot, low), high) for spot in spots})
+
+    def heads(at: int, count: int):
+        if at == a:
+            yield ()
+            return
+        for n in range(kinds[at].least, min(kinds[at].room, count) + 1):
+            yield from ((n, *more) for more in heads(at + 1, count - n))
+    for full in range(min(rows, *map(cheapest, range(len(limits)))), -1, -1):
+        if best and (enough is not None and best[0] >= enough or full * max(kind.worth for kind in kinds) <= best[0]):
+            break
+        for head in heads(0, full):
+            tried += 1
+            if tried > MOST_MIXES:
+                return best and best[2], False
+            for made in ends(head, full - sum(head)):
+                best = max(filter(None, (best, score(made))))
+    return best and best[2], True

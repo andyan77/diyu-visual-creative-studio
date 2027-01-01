@@ -12,7 +12,7 @@ from contracts.codec import Verbatim, added
 
 @dataclass(frozen=True)
 class Grant:
-    """用户给出的授权与限额。limits 中没有列出的资源视为 0。
+    """用户给出的授权与限额。limits 中没有列出的资源不能用。图片张数没有写的，对外照实说没有写明，不说成 0，也不当成不限：先向用户问清，问清之前不派发。
 
     calls 是发送次数，未受理和重试也各算一次。次数、并发和时长为硬限，token 等只在回执中计量。
     """
@@ -139,6 +139,7 @@ class Receipt:
 
     not_accepted 表示确认没有受理，可沿用原身份重试。cancelled 表示已被取消、不计费，该请求号不会再被受理。
     stopped 表示核实执行已经停止、不会再有新动作，但没有结果，是否计费也不清楚：让出并发，费用按预留上界计。
+    limited 只与 not_accepted 同用：执行端明确是暂时限流或过载，过一阵可以再发。由执行端照它收到的状态写，不从 reason 的文字里猜。
     """
 
     outcome: Literal["completed", "failed", "not_accepted", "cancelled", "stopped"]
@@ -152,6 +153,7 @@ class Receipt:
     received_images: tuple[str, ...] | None = added(None)
     # 执行端实际报告的程序版本、模型等。没有报告就为空，不用请求里的设置代替。
     host: dict[str, str] | None = added(None)
+    limited: bool = added(False)
 
 
 @dataclass(frozen=True)

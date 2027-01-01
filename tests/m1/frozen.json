@@ -15,6 +15,7 @@
    "proves": "没有说数量、搭档、人群、风格和场景，就一样也不能有",
    "want": {
     "structured": false,
+    "browse": "all",
     "requirements": [
      {
       "id": "R1",
@@ -39,28 +40,7 @@
      }
     }
    },
-   "known": [
-    {
-     "id": "B10",
-     "finding": {
-      "at": "M2 读取",
-      "object": "起草端收到的任务上限",
-      "field": "draft.limit",
-      "due": null,
-      "got": 4
-     }
-    },
-    {
-     "id": "B07",
-     "finding": {
-      "at": "M2 读取",
-      "object": "起草端收到的要求强度",
-      "field": "draft.force",
-      "due": "open",
-      "got": null
-     }
-    }
-   ],
+   "known": [],
    "control": [
     {
      "path": [
@@ -82,6 +62,7 @@
    "proves": "用户写成字段的照原样保留，不再请模型重读",
    "want": {
     "structured": true,
+    "browse": "all",
     "requirements": [
      {
       "id": "R1",
@@ -706,7 +687,7 @@
   "tests/cases/intake/revised.json": "4b3cc2b3ab1d6fffa59c64009c516976add45c08327b874099a3a213f043a1ad",
   "tests/cases/intake/raw.json": "23df3fd528e4fcfec2a9ad75f8788b4eed71adffe58436c24387e21d9b5e91ae",
   "tests/cases/intake/replies.json": "d461d2020cac5439422c4175f2a367154e0ec13281f72ba5ebcc49fb5d360633",
-  "tests/cases/intake/asked.txt": "7e4aa5671bf2e629eab2f047b7f36313ea89727392d53c66f5be57d37cd70863",
+  "tests/cases/intake/asked.txt": "32ed776315b0417231cf1ddef13b28aff49941f3ce5bf525f0959dc5aee0a64a",
   "tests/cases/exchange/material.md": "d7409742ef93bec8e6c23a9de9bb755e647af1fa6bce5ea0ed4931eb84912ac8",
   "tests/cases/exchange/inventory.json": "a41ebf8159d6f25ddabdbcf2dad02ebbe260d4d4244583a4d2ea9f2e76f04dd6",
   "tests/cases/exchange/declarations.json": "74dca2560eaef7732bb70549cf0438ca38de84f3ffc921a003ba72874b9e2e3b",

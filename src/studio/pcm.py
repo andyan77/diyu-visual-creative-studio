@@ -32,6 +32,7 @@ OPS = ("eq", "neq", "gte", "in", "withinClosed")
 # 声明里的操作编号 → 搜索用的操作。解除假设要先有写明的前提，这里不自动派。
 MOVES = {"opVary": "Vary", "opInvert": "Invert", "opReframe": "Reframe", "opTransfer": "Transfer", "opRecombine": "Recombine"}
 ENTRY, MATE, OTHER = "entry", "mate", "other"
+UNLIMITED = "委托没有限定搭档来源，按开放"
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,14 @@ def leaves(tree) -> list[dict]:
     if not isinstance(tree, dict):
         return []
     return [leaf for key in ("all", "any") for branch in (tree[key] if isinstance(tree.get(key), list) else ()) for leaf in leaves(branch)] if {"all", "any"} & set(tree) else [tree]
+
+
+def undecided(tree, given) -> list[dict]:
+    """还定不了的条件里，仍能改变结果的那几条叶子。已经成立、或已经排除的分支不再问。几条合起来才定得了的，逐条都在。"""
+    if holds(tree, given) is not None:
+        return []
+    branch = next((tree[key] for key in ("all", "any") if key in tree), None)
+    return [tree] if branch is None else [leaf for item in branch for leaf in undecided(item, given)]
 
 
 def refs(leaf: dict) -> list[str]:
@@ -293,16 +302,21 @@ def spoken(tree: dict, given: Given) -> str:
 # ---- 本案 ----
 
 
-def _ours(made: Pcm, commission: Commission, expert: str) -> dict[str, list]:
-    """程序自己就知道的几条，和各条的出处：几件核心商品、这位专家做哪一类委托、展示规范、交付数怎样算、一格交几套。声明没有这条输入的不写。"""
+def _ours(made: Pcm, commission: Commission, expert: str, given: int | None = None) -> dict[str, list]:
+    """程序自己就知道的几条，和各条的出处：几件核心商品、这位专家做哪一类委托、搭档来源、展示规范、交付数怎样算、一格交几套。声明没有这条输入的不写。
+    given 是委托自己写明的件数。"""
     found, inputs = {}, {item.id: item for item in made.inputs}
     core = [item for item in commission.things if item.role == "core"]
-    anchors = len(core) or len({item.source for item in commission.images if item.role == "product"})
+    # 几张图可能是同一件的几面，一张图也可能照了几件，张数不是件数。没有写明的，件数未知，见 uncounted。
+    anchors = given or len(core)
     if anchors:
-        found["anchorCount"] = anchors, "委托里的核心商品"
+        found["anchorCount"] = anchors, "委托里的核心商品" if core else "委托写明的件数"
         kind = f"{'单品' if anchors == 1 else '货盘'}{'搭配' if '搭配' in expert else '买手' if '买手' in expert else ''}"
         if code := next((code for code, label in ((inputs["briefKind"].values if "briefKind" in inputs else None) or {}).items() if label == kind), None):
             found["briefKind"] = code, f"{anchors} 件核心商品，交给{expert}"
+    if "memberPolicy" in inputs and "open" in (inputs["memberPolicy"].values or {}):
+        # 没有提搭档就是没有限定，与写明不限一样开放。写明只用清单里的才收紧。
+        found["memberPolicy"] = "open", UNLIMITED
     if norm := experts.NORMS.get(expert):
         found["whiteOnly"] = any("纯白" in line for line in norm.text), "展示规范"
         found["propBan"] = any("禁止" in line and "道具" in line for line in norm.text), "展示规范"
@@ -340,7 +354,8 @@ def _bound(made: Pcm, commission: Commission, expert: str, extra) -> _Case:
         put(case.said if thing is None else case.things.setdefault(thing, {}), name, value if read is None else read, source, value)
         if read is None:
             case.wrong.append(f"{name}（{inputs[name].name}）写的是“{value}”，类型或范围不对，按没有核实算")
-    for name, (value, source) in _ours(made, commission, expert).items():
+    counted = Given(made, case.said).get("anchorCount") if "anchorCount" in inputs else None
+    for name, (value, source) in _ours(made, commission, expert, counted).items():
         # 委托自己写明的以委托为准。
         if name not in case.said:
             put(case.said, name, value, source, value)
@@ -375,21 +390,37 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
 
     # 一、入口。规则准许的机会打开它列出的条目。没有一条机会适用的，各个视角都还有资格。
     entries: list[str] = []
+    uncounted = {"anchorCount", "briefKind"} & {*inputs} if "anchorCount" in inputs and not case.said.get("anchorCount") else set()
+    if uncounted:
+        out.unresolved.append({"id": "anchorCount", "kind": "input", "text": "没有写明委托要做的是几件商品，写一个整数。只看委托的文字，不数图片，同一件可以附几面图。文字没有说清几件的不答，也可以在 things 里一件写一条", "blocks": []})
+
+    def doubt(name: str, why: str, blocks: list[str]) -> None:
+        item, told = inputs[name], ""
+        if item.values:
+            told = "，取值：" + "；".join(f"{key}={text}" for key, text in item.values.items())
+        elif item.type == "string":
+            told = "，用一个短词写明是哪件事。两处说的是同一件事就写同一个词，只是叫法不同也算同一件事"
+        # 委托的文字里可能说到的，请人凭原句读。商品、供给这些要另有事实，不从文字里猜。
+        out.unresolved.append({"id": name, "kind": "input" if item.source in ("commission", "verified_context") else "fact", "text": f"没有写明{item.name}{told}。{why}", "blocks": blocks})
     for item in (item for item in items.values() if item.kind == "opportunity" and item.id in rules):
-        found = judge(rules[item.id], Given(made, case.said))
-        note(rules[item.id], {"keep": "成立，打开它列出的入口", "exclude": "不成立，不打开", "pending": "待证，先不打开", "inactive": "没有触发"}[found])
+        rule = rules[item.id]
+        found = judge(rule, Given(made, case.said))
+        # 要先有人提出来核的，没有人提出就是没有触发，与触发之后缺依据是两回事，不拿它去问。
+        unasked = {name: [False] for leaf in leaves(rule.when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean" and not case.said.get(name)}
+        if found == "pending" and unasked and holds(rule.when, Given(made, {**case.said, **unasked})) is False:
+            note(rule, "没有触发：这次没有提出要核它")
+            continue
+        note(rule, {"keep": "成立，打开它列出的入口", "exclude": "不成立，不打开", "pending": "待证，先不打开", "inactive": "没有触发"}[found])
         if found == "keep":
             entries += item.opens
         if found == "pending":
-            for name in dict.fromkeys(name for leaf in leaves({"all": [rules[item.id].when, rules[item.id].requires]}) for name in refs(leaf)):
-                if not case.said.get(name) and inputs[name].source != "proposed_path":
-                    item_, told = inputs[name], ""
-                    if item_.values:
-                        told = "，取值：" + "；".join(f"{key}={text}" for key, text in item_.values.items())
-                    elif item_.type == "string":
-                        told = "，用一个短词写明是哪件事。两处说的是同一件事就写同一个词，只是叫法不同也算同一件事"
-                    # 委托的文字里可能说到的，请人凭原句读。商品、供给这些要另有事实，不从文字里猜。
-                    out.unresolved.append({"id": name, "kind": "input" if item_.source in ("commission", "verified_context") else "fact", "text": f"没有写明{item_.name}{told}。{label(item.id)}先不打开", "blocks": [f"law:{rules[item.id].id}"]})
+            for name in dict.fromkeys(name for leaf in undecided({"all": [rule.when, rule.requires]}, Given(made, case.said)) for name in refs(leaf)):
+                if not case.said.get(name) and inputs[name].source != "proposed_path" and name not in uncounted:
+                    doubt(name, f"{label(item.id)}先不打开", [f"law:{rule.id}"])
+    # 按开放算，是因为没有写成字段。硬要求只写成一句话的，里面可能就有限定，请人凭原句读一次。
+    if UNLIMITED in str(case.told.get("memberPolicy")) and any(
+            item.force in ("must", "forbid", None) and not item.distinct and not ((ask := asks.get(item.id)) and (ask.states or ask.need or ask.required or ask.wanted)) for item in requirements):
+        doubt("memberPolicy", "先按开放", [])
     needed = dict.fromkeys(ask.need for ask in asks.values() if ask.need in items and ask.force in ("must", "prefer"))
     for ask in asks.values():
         if ask.need and ask.need not in items:
@@ -518,10 +549,9 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
 
     # 四、每个条目和每条输入的去向。
     norm = experts.NORMS.get(expert)
+    # 关系说的是整身实际成了什么样，要看图。这次没有图的，成果只能记为待证，不改成文字就能确证。
     if commission.images and norm:
         relations = [replace(item, views=(norm.view.id,)) for item in relations]
-    else:
-        relations = [replace(item, confirmed_by="text") for item in relations]
     took = {name: "进入构造：切入处" for name in entries} | {name: "随任务送到，取值由创作者定" for name in bare if name not in entries} | {way.id: "进入构造：要改的关系" for way in ways}
     for way in ways:
         for path in (path for path in items[way.id].paths if path in rules and computes(path)):
@@ -569,6 +599,12 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         delivery=(DeliveryDirection("whole", "L2", tuple(item.id for item in relations), label="整套搭配"),) if relations else (),
         requirements=fated(requirements, asks, fates, out), conflicts=tuple({item.states: item for item in ruled}.values()), views=(norm.view,) if commission.images and norm else ())
     return out
+
+
+def outfit(inputs: list[dict]) -> bool:
+    """这次是不是开放的单品搭配：核心商品恰好一件，搭档来源开放。inputs 是逐条输入的来历，读不准的不算。"""
+    given = {item["id"]: [each["value"] for each in item["values"]] for item in inputs if item["state"] == "有值"}
+    return [str(value) for value in given.get("anchorCount", ())] == ["1"] and given.get("memberPolicy") == ["open"]
 
 
 def ref(made: Pcm) -> str:

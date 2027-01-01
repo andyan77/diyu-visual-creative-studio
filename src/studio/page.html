@@ -166,12 +166,13 @@ function draw() {
 function controls() {
   const policy = data.policy, level = policy?.level || wanted.get("level") || "L2";
   const chosen = policy ? policy.directions : wanted.getAll("direction");
-  const top = Number(policy?.top || wanted.get("top") || 3);
+  // 自己选过的才写数目，没有选的是缺省。打开以前的清单，照当时的写。
+  const top = Number((data.saved ? policy?.top : wanted.get("top")) || 0), usual = policy ? (policy.top ? `默认（${policy.top} 个）` : "默认（全部）") : "默认";
   const pick = (value, items, name) => h("select", {onchange: e => change({[name]: e.target.value})},
     items.map(([key, text]) => h("option", {value: key, selected: String(key) === String(value)}, text)));
   return h("div", {class: "bar"},
     h("label", {}, "层级", pick(level, data.levels.map(l => [l, l]), "level")),
-    h("label", {}, "每个方向最多", pick(top, [...new Set([1, 2, 3, 5, 10, top])].sort((a, b) => a - b).map(n => [n, n + " 个"]), "top")),
+    h("label", {}, "每个方向最多", pick(top || "", [["", top ? "恢复默认" : usual], ...[...new Set([1, 2, 3, 5, 10, top])].filter(Boolean).sort((a, b) => a - b).map(n => [n, n + " 个"])], "top")),
     h("label", {}, "整份最多", h("input", {type: "number", min: 1, value: policy?.total || wanted.get("total") || "", placeholder: "不限", onchange: e => change({total: e.target.value})})),
     h("div", {}, h("p", {class: "soft"}, "方向"), h("div", {class: "chips"},
       h("button", {"aria-pressed": String(!chosen.length), onclick: () => change({direction: []})}, "全部"),
@@ -182,7 +183,7 @@ function controls() {
     h("label", {}, "看过的清单", h("select", {onchange: e => change({delivery: e.target.value})},
       h("option", {value: ""}, data.saved ? "回到现在的清单" : "现在的清单"),
       data.history.map(item => h("option", {value: item.key, selected: data.saved && item.key === data.delivery},
-        `${item.level} · 每方向 ${item.top} · ${item.directions.length ? item.directions.map(title).join("、") : "全部方向"}${item.total ? " · 最多 " + item.total : ""} · ${item.count} 案 · ${item.key.slice(2, 6)}`)))),
+        `${item.level} · ${item.top ? "每方向 " + item.top : "全部列出"} · ${item.directions.length ? item.directions.map(title).join("、") : "全部方向"}${item.total ? " · 最多 " + item.total : ""} · ${item.count} 案 · ${item.key.slice(2, 6)}`)))),
     h("button", {onclick: () => change({}, true)}, "恢复默认"));
 }
 const title = id => data.directions.find(d => d.id === id)?.label || id;

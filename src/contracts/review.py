@@ -497,7 +497,7 @@ class CompareResult:
 class Progress:
     """一个输出位置的进展。unclear 为结果不明，stopped 为撤权或授权到期，misdelivered 为收到的与实发不符。
 
-    visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
+    sent 表示真的交出去过：执行端收下过，或说不清收没收下。能证明从未收下的不算。visible 表示执行端确认收到的就是实发内容。barred 是下一步需要派发、而执行保障现在不放行的原因。
     revised 是 candidates 里由主责改出来的几版，它们不是任务的原返，不能说明任务做出了什么。
     declined 是创作者答复这个方向做不成立的原因，这时没有候选。
     """
@@ -746,18 +746,20 @@ class ReassignResult:
 
 @dataclass(frozen=True)
 class DeliveryPolicy:
-    """展示策略，只影响清单。top 是每个方向最多几个，total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。
+    """展示策略，只影响清单。top 是每个方向最多几个，写空就是全部列出。total 是整份清单去重后最多几个。first 是总限装不下全部时先列的几份，次序照旧。
 
     skip 是这次不列的几份：以前交过，用户要换一批。与它们确认可以互换的也不列，不拿同一个主意换个编号再交一次。
+    keep 是换一批时用户点名留下的几版，一定照列这几版本身，不由别的代表，也不因为同组的交过就跳过。
     """
 
     level: str = "L2"
-    top: int = 3
+    top: int | None = 3
     total: int | None = None
     directions: tuple[str, ...] = ()
     seed: int = 0
     first: tuple[str, ...] = added(())
     skip: tuple[str, ...] = added(())
+    keep: tuple[str, ...] = added(())
 
 
 @dataclass(frozen=True)

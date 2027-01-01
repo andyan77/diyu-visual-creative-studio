@@ -114,6 +114,8 @@ INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐�
 资料自己给了编号的，id 照抄它的编号，一字不改。没有编号的，自己起一个不重复的短 id。成段的专业要求没有编号也要列。拿不准算不算的，列上。
 只有标题、目录、分隔线、表头，和说明怎样读这份资料的话不列。"""
 
+MEANS = "这版专业声明只列了手段，没有写每种手段达到什么作用。几份同不同，现在比的是整身实际用成了哪种手段：手段不同只说明做法不同，起的作用是不是也不同，还要专业方定"
+
 REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条一条核对有没有落实。只看这份委托，不补充它没有说的，也不评价。
 一条只写一件能单独判断做没做到的事。一句话里有两件事就列成两条，例如“要甲和乙”是甲一条、乙一条。
 要什么、给谁、要几样、用什么、不能怎样、交成什么样，都算要求。明说留给创作者定的、只是偏好的、只作参考的，也各列一条，强度照原话写，不加重也不放宽。
@@ -144,7 +146,7 @@ states 有几个真正不同的就写几个，至少两个，不为凑数，也�
 写进关系 views 的，每份方案都一定会画，各占一张图的额度，没有“看不清时再补”这种写法。全身图放大就看得清的，只写全身图。委托只要文字的写 []""",
     "relations": """变量之间靠什么起作用。[{"id":"英文短名","label":"叫法","dimensions":["变量 id"],"observe":"在成果的什么地方看、看什么","confirmed_by":"preview","views":["视图 id"],"effects":[{"id":"英文短名","text":"成果里能认出来的一类作用"}]}]
 一项关系只看一种结果。effects 是这种结果的几个类别，互相排除：一份成果在一项关系上只记一类，同时做到了几类也只算一类。同一份成果能同时做到的，是几种结果，分成几项关系，各写各的 effects 和 observe。同一个变量可以写进几项关系的 dimensions。
-effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。没有做到、看不出来，不单独写成一类，看成果时另有“不涉及”和“看不清”两种记法，只有一类就写一类。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用，并按要比的那个结果分类，不按靠什么做到来分。例如要比位置变没变，就按落在哪里分，不按用什么标出来分。要看图才能确证的 confirmed_by 写 preview 并写 views。委托只要文字的写 text，不写 views。原文说几样东西要一起成立才有某种结果的，都写进看这种结果的那项关系，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
+effects 写一份成果自己就看得出来的作用，彼此不同，不写任务名。没有做到、看不出来，不单独写成一类，看成果时另有“不涉及”和“看不清”两种记法，只有一类就写一类。要拿几份对照才看得出的变化，不写成一类作用，写成各份各自的作用，并按要比的那个结果分类，不按靠什么做到来分。例如要比位置变没变，就按落在哪里分，不按用什么标出来分。要看图才能确证的 confirmed_by 写 preview 并写 views；委托只要文字的，这种关系照样写 preview、views 写 []，成果会记为待证。单凭文字就能核实的，例如数量、次序、有没有写明，才写 text，不写 views。原文说几样东西要一起成立才有某种结果的，都写进看这种结果的那项关系，不拆开。dimensions 写全起作用的变量，没有操作去变的也写，否则创作者看不到它的原文。""",
     "defaults": """多数人会不约而同采用、委托却没有要求的前提。[{"id":"英文短名","text":"前提","source":"model","directions":["搜索方向 id"],"states":[{"dimension":"变量 id","state":"状态 id"}]}]，没有就写 []。
 states 写取了就等于还在保留这条前提的状态，解除它的任务不会取这些。变量的每个状态都对照前提看一遍，只换了位置、程度而前提还在的也算。确实没有的写 []。source 写它从哪来：commission 委托，fact 事实，professional 资料，template 模板，model 你自己想到的，unknown 不清楚""",
     "directions": """搜索方向。[{"id":"英文短名","label":"叫法","relation":"关系 id","priority":1,"serves":["要求编号"],"explore":null,"operators":[{"op":"Vary","start":"这项关系原来是什么样","varies":["变量 id"],"text":"交给创作者的一句任务，不写答案","scope":"作用在什么上、到哪里为止","links":[],"fills":[]}]}]
@@ -255,10 +257,12 @@ class Adapter:
         def read(answer: dict):
             made, wrong = _table(answer)
             wrong += table.classed(made, (self.text, *(item.text for item in self.material.adjustments if item.text))) if made else []
+            if made and self.commission.images and not made.views and (blind := [item.id for item in made.relations if item.confirmed_by == "preview"]):
+                wrong.append(f"委托附了图、要出图，关系 {'、'.join(blind)} 要看图才能确证，却没有挂视图")
             checked = table.check(made, inventory, self.material, self.commission, requirements, self.expert, count) if made else None
             return (made, checked), [*wrong, *(checked.wrong if checked else ())], [
                 *(f"{line}。这一处会被整个隔离掉" for line in checked.aside), *checked.mixed, *checked.vague,
-                *(f"试排的结果：{line}" for line in checked.short)] if checked else []
+                *(() if checked.capped else (f"试排的结果：{line}" for line in checked.short))] if checked else []
         got, wrong = self._ask("usage", wanted, FIELDS, read, self.commission.images)
         if wrong:
             return self._stopped("使用表两次都没有通过核对", wrong, requirements)
@@ -495,8 +499,8 @@ class Adapter:
             wrong: list[str] = []
             found, unsure = _items(Asked, answer["requirements"], "requirements", wrong), _items(Unsure, answer.get("unsure"), "unsure", wrong)
             return (found, unsure), [*wrong, *table.misquoted(self.commission, found), *table.miscounted(found), *accept.misplaced(self.commission, unsure)], []
-        return self._ask("requirements-1", {**_commission(self.commission, seen=False), "question": REQUIREMENTS.splitlines()}, {
-            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂，不添原话没有的人、用途和倾向"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，或只说可以、允许，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
+        return self._ask("requirements-1", {**_commission(replace(self.commission, things=()), seen=False), "question": REQUIREMENTS.splitlines()}, {
+            "requirements": '[{"quote":"委托里的原话，只取说这件事的那几个字，逐字照抄","text":"一句话说清这条要求，不看原文也懂，不添原话没有的人、用途和倾向"}]，一条都没有写 []。原话写明了一共要交几套（几个）方案的那一条，再加 "distinct":数目 和 "rule":怎么算。数目只照抄原话里的；没有写数目、没有定成一个数（如“两三套”“3 到 5 套”）、或数目说的不是一共要几个方案的，两样都不加。rule 按原话的意思写：exact 恰好这么多，least 至少，most 最多，about 只说了一个数目，没说恰好、至少还是最多。这一条若明说这几套要彼此不同，force 写 differ；只说各套的某一处不同，或只说其中几套怎样，不算，另列一条。每条都写 "force"，照原话的强度：must 必须，forbid 不许，prefer 偏好、可以不照，reference 只作参考，open 明说留给创作者定，或只说可以、允许，differ 说的是几份之间怎样才算（或不算）不同；和 "each"：true 是每一份都要这样，false 是只对整批说，例如一共几套、其中有一套要怎样',
             "unsure": '[{"kind":"clash","quotes":["一处原话，逐字照抄","另一处原话"],"why":"一句话说清为什么没法同时照做"}]，没有就写 []。kind：clash 两处说法没法同时照做，quotes 两处都写；count 一共要几套没有定成一个数，如“两三套”“3 到 5 套”，quotes 写那一句。写了一个数目的（如“给我 3 套”“约 20 套”“至少 5 套”）不算。能同时照做的、留给创作者定的、委托没有提到的，都不写'}, read)
 
     def _space(self, name: str, wanted: dict) -> tuple[list[Doubt], list[str]]:
@@ -551,11 +555,17 @@ class Adapter:
         lines += [f"{item.item}｜本次增加｜{item.text}" for item in self.material.adjustments if item.change == "add"]
         told = f"。约定{count.said}，成果判过之后由程序核，这一条不必再写去向"
         view = [
-            f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起，后面接着写这张要看清什么。规范不管从哪个角度拍，正面、侧面和站姿，委托或资料定了的才写，没有定的不写死，留给创作者。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，关系都凭文字确证。"] if self.norm else []
+            f"委托要出图的，每份方案都必须有一张 {self.norm.view.label}图，视图编号固定写 {self.norm.view.id}，text 从“{self.norm.view.text}”写起，后面接着写这张要看清什么。规范不管从哪个角度拍，正面、侧面和站姿，委托或资料定了的才写，没有定的不写死，留给创作者。别的视图只作补充。委托只要文字、不要图的，views 仍写 []，要看图的关系照样写 preview。"] if self.norm else []
         return {
             **_commission(self.commission, seen=True), "material": _numbered(self.text), "entries": ["条目清单：", *lines],
-            "requirements": ["要求清单：", *(f"{item.id}：{item.text}（原话“{item.quote}”）{told if item.distinct and count.said else ''}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
+            "requirements": ["要求清单：", *(f"{item.id}（{table.strength(item)}）：{item.text}（原话“{item.quote}”）{told if item.distinct and count.said else ''}{self._placed(item.id)}" for item in requirements)] if requirements else ["要求清单：没有列出要求"],
             "question": [*USAGE.splitlines(), chances(replace(self.commission, goal=count.goal)), *self._frame(), *view]}
+
+    def _placed(self, name: str) -> str:
+        """用户把这条要求写成了字段的，它落在哪里照抄给起草的一方。"""
+        ask = next((item for item in self.commission.asks or () if item.id == name), None)
+        kept = {key: value for key, value in dump(ask).items() if key not in ("id", "quote", "text", "force") and value not in (None, [], ())} if ask else {}
+        return f"。用户已写成字段，照它的编号落实：{json.dumps(kept, ensure_ascii=False)}" if kept else ""
 
     # ---- 发问 ----
 
@@ -637,12 +647,16 @@ class Adapter:
         commission = checked.commission
         if saved := self.harness.recorded(self.run_id, "confirmed").get("requirements"):
             commission = replace(commission, prepared=replace(commission.prepared, confirmed=parse(Confirmed, saved)))
+        # 开放的单品搭配缺省全部列出。带专业声明的照逐条输入判，没有声明的看委托写明了几件核心商品。
+        if pcm.outfit(usage["declared"]["inputs"]) if isinstance(self.declared, pcm.Pcm) else "搭配" in self.expert and sum(item.role == "core" for item in self.commission.things) == 1:
+            commission = replace(commission, prepared=replace(commission.prepared, browse="all"))
         prepared, uses = commission.prepared, {}
         for item in made.entries:
             uses[PLACE[item.use]] = uses.get(PLACE[item.use], 0) + 1
         open_ = [item for item in usage["doubts"] if item["open"]]
         notices = [
             *([f"这份委托按只出文字处理，不出图，所以{self.expert}的展示规范这次用不上。要图请在委托里写明"] if self.norm and not checked.matrix.views else []),
+            *([MEANS] if isinstance(self.declared, pcm.Pcm) else []),
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
             *got.notices,
@@ -652,7 +666,7 @@ class Adapter:
             *([told] if (told := table.few(checked)) else []),
             *(f"约定作用 {relation}={effect}：{told['next']}" for (relation, effect), told in table.aimed(checked.plan, commission.wanted).items() if "next" in told),
             *([checked.pinned] if checked.pinned else ()), *(() if checked.pinned and checked.commission.prepared.pinned else checked.late),
-            *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *unread]
+            *(f"已隔离：{line}" for line in checked.aside), *checked.vague, *checked.tight, *unread]
         if clashing := [item for item in open_ if item["kind"] == "clash"]:
             # 照着做必有一条做不到，机会和图用掉了也用不上，不能留到派发之后。
             return self._stopped(f"{KINDS['clash']}，还没有消解", [f"“{item['table']}”：{item['text']}。{item['open']}" for item in clashing], prepared.requirements)

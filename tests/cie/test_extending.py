@@ -34,9 +34,9 @@ class ExtendingTest(unittest.TestCase):
         self.assertEqual(begun.status, "OK", begun.reasons)
         return cie.advance(None, {"start": {"plan": begun.plan, "matrix": rules}}).state
 
-    def extend(self, resources, rules=RULES, fill=(), locks=(), beside=None, **changes):
-        wanted = spec(rules, **{**self.asked, "round": 2, "fill": list(fill), "opportunities": len(fill), "tried": [task.id for _, task in self.done], **changes})
-        return cie.plan(wanted, rules, self.state(wanted, rules), resources, (), locks, beside)
+    def extend(self, resources, rules=RULES, fill=(), locks=(), beside=None, explored=None, **changes):
+        wanted = spec(rules, **{**self.asked, "round": 2, "fill": list(fill), "opportunities": len(fill), **changes})
+        return cie.plan(wanted, rules, self.state(wanted, rules), resources, (), locks, beside, [task.id for _, task in self.done] if explored is None else explored)
 
     def test_every_missing_one_gets_its_own_chance(self):
         done = self.extend({"calls": 6, "images": 3}, fill=aim("studio", "stage", "field"))
@@ -59,9 +59,9 @@ class ExtendingTest(unittest.TestCase):
             self.assertEqual({task.direction for _, task in done}, {"one", "two"})
             new = {**rules, "search_directions": ways}
             for effect, name in zip(("stage", "studio"), taken):
-                wanted = spec(new, **asked, round=2, fill=aim(effect), opportunities=1, tried=[task.id for _, task in done])
+                wanted = spec(new, **asked, round=2, fill=aim(effect), opportunities=1)
                 begun = cie.inherit(wanted, new, rules, done)
-                again = cie.plan(wanted, new, cie.advance(None, {"start": {"plan": begun.plan, "matrix": new}}).state, {"calls": 9, "images": 9})
+                again = cie.plan(wanted, new, cie.advance(None, {"start": {"plan": begun.plan, "matrix": new}}).state, {"calls": 9, "images": 9}, explored=[task.id for _, task in done])
                 self.assertEqual(again.status, "OK", again.reasons)
                 tasks = {task.id: task for task in again.plan.tasks}
                 self.assertEqual([tasks[row.task_id].direction for row in again.plan.rows], [name])
@@ -87,7 +87,7 @@ class ExtendingTest(unittest.TestCase):
         # 已经这样补过一次的，再补同一类先用没试过的办法。
         way["operators"].append({**wide, "scope": "另一处"})
         once, = self.extend({"calls": 9, "images": 9}, rules, fill=aim("stage")).plan.rows
-        again, = self.extend({"calls": 9, "images": 9}, rules, fill=aim("stage"), tried=[*(task.id for _, task in self.done), once.task_id]).plan.rows
+        again, = self.extend({"calls": 9, "images": 9}, rules, fill=aim("stage"), explored=[*(task.id for _, task in self.done), once.task_id]).plan.rows
         self.assertNotEqual(once.task_id, again.task_id)
         row, = plain.plan.rows
         task = next(task for task in plain.plan.tasks if task.id == row.task_id)

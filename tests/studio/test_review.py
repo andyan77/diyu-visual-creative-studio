@@ -90,6 +90,7 @@ class TwoBranchesTest(ReviewCase):
         done = self.begin(notices=("执行端是模拟的",)).deliver("r1", None, self.reviews)
         self.assertEqual(done["notices"], [
             "执行端是模拟的", "凭画面才能确证的作用目前只有文字主张，没有看图核实", "6 条判断中有 6 条是替代数据，不代表专业质量",
+            "合格的 2 份里，实质不同的至少 1 种，最多 2 种，待核：1 对的作用还没有都确证，还没法核能不能互换",
         ])
         self.assertTrue(all(p["stand_in"] for item in done["list"] for p in item["placements"]))
         self.assertTrue(all(item["observed"]["stand_in"] and item["verdict"]["stand_in"] for item in done["list"]))

@@ -86,7 +86,7 @@ class Desk:
             "groups": [
                 {"direction": view["direction"], "level": view["level"], "shown": view["shown"]} for view in found.get("directions", [])],
             **{name: found.get(name) for name in ("complete", "fulfilled", "compared", "lacking")},
-            "due": [{name: item[name] for name in ("text", "count", "short")} for item in found.get("due", [])],
+            "due": [{"text": item["text"], "count": item["count"], "short": item.get("owed", item["short"])} for item in found.get("due", [])],
             "locks": self._locks(found), "lockable": self.rehearsal or not self.stand_in,
             "waiting": len(found.get("needs", [])), "offers": found.get("offers", []), "receipt": found.get("receipt"),
             "feedback": self._feedback(found.get("feedback")),

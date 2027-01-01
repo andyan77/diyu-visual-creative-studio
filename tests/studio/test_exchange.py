@@ -16,6 +16,7 @@ from cie.matrix import read
 from contracts.codec import ContractError, parse, text_digest
 from contracts.search import Matrix
 from harness import Refused
+from studio import intake
 from studio.__main__ import main
 
 HERE = CASES / "exchange"
@@ -255,8 +256,103 @@ class HeardTest(ExchangeCase):
                 self.assertEqual((len(Helper.asked), "S3" in self.states(done, "entry")), (1, opens))
 
     def test_words_that_were_not_said_do_not_count(self):
-        Helper.answer = {"answers": [{"id": "memberPolicy", "quote": "随便放什么都行", "why": "猜的", "value": "open"}]}
-        self.assertNotIn("W1", self.states(self.made(commission=self.loose), "entry"))
+        """原话里没有的限定不作数，照没有限定算。原话里真有的才收紧。"""
+        Helper.answer = {"answers": [{"id": "memberPolicy", "quote": "只用清单里的", "why": "猜的", "value": "listed"}]}
+        self.assertIn("W1", self.states(self.made(commission=self.loose), "entry"))
+        said = self.said(drop=("memberPolicy",), text="围绕这只陶瓶给几套摆法，陶瓶不能换，旁边只用清单里的。旁边放什么、给谁用，都由你们定。")
+        self.assertNotIn("W1", self.states(self.made(commission=said), "entry"))
+
+
+class PlainTest(ExchangeCase):
+    """委托没有写的，不替它收紧，也不替它填。"""
+
+    def results(self, done):
+        return {item["id"]: item["result"] for item in done["files"]["usage"]["declared"]["entries"]}
+
+    def value(self, done, name):
+        return next(([each["value"] for each in item["values"]] for item in done["files"]["usage"]["declared"]["inputs"] if item["id"] == name), [])
+
+    def quiet(self, **more):
+        """只有一件商品和一句开放的话，没有硬要求。"""
+        found = self.said(drop=("memberPolicy",), text="围绕这只陶瓶给几套摆法。")
+        return {**found, "asks": [], **more}
+
+    def test_not_naming_partners_is_as_open_as_saying_any(self):
+        """没提搭档和写明不限，逐条的去向一样，都不问模型。写明只用清单的收紧，去掉又恢复。"""
+        plain = self.quiet()
+        told = {**plain, "facts": [*plain["facts"], {"id": "memberPolicy", "text": "搭档不限", "value": "open"}]}
+        only = {**plain, "facts": [*plain["facts"], {"id": "memberPolicy", "text": "只用清单里的", "value": "listed"}]}
+        silent, free, tight, again = (self.made(commission=item) for item in (plain, told, only, plain))
+        self.assertEqual(self.results(silent), self.results(free))
+        self.assertEqual(self.states(silent, "entry"), ["S1", "S2", "H1", "W1"])
+        # 照手册：两层和两面都由创作者挑东西来满足，可以走；到货先后要供给依据，创作者补不了；几套之间的不派。
+        self.assertEqual([self.results(silent)[name][:4] for name in ("P1", "P2", "P5")], ["进入构造", "进入构造", "没有派："])
+        self.assertNotIn("W1", self.states(tight, "entry"))
+        self.assertNotIn("进入构造", self.results(tight)["P1"])
+        self.assertEqual(self.results(again), self.results(silent))
+        self.assertEqual(Helper.asked, [])
+        self.assertEqual({item["id"] for item in silent["files"]["commission"]["facts"]}, {"vase"}, "不替委托添一条事实")
+        # 开放的单件商品，清单缺省全部列出。只用清单里的不是，照原来的缺省。
+        self.assertEqual([item["files"]["commission"]["prepared"].get("browse") for item in (silent, free, tight)], ["all", "all", None])
+
+    def test_two_views_of_one_thing_are_one_thing(self):
+        """写明一件的，正反两张图、换了次序都是一件，两张都送到。写明两件的是两件。只有图的，一张两张都不凭张数推断：只凭委托的文字问一次，引得出原句才算。"""
+        from harness.controlled import draw
+        paths = {}
+        for name in ("front", "back"):
+            paths[name] = self.home / f"{name}.png"
+            paths[name].write_bytes(draw(name))
+        shots = [{"source": name, "role": "product", "version": "1", "path": paths[name].name} for name in paths]
+
+        def got(things, order=1):
+            commission, files = intake.attach(self.quiet(images=shots[::order], things=things), self.home)
+            return self.made(commission=commission, paths=files)
+        vase = {"id": "vase", "text": "陶瓶", "role": "core"}
+        for order in (1, -1):
+            done = got([vase], order)
+            self.assertEqual((self.value(done, "anchorCount"), self.value(done, "briefKind")), ([1], ["singleLook"]))
+            self.assertEqual([item["source"] for item in done["files"]["commission"]["images"]], ["front", "back"][::order])
+        two = got([vase, {**vase, "id": "bowl", "text": "陶碗"}])
+        self.assertEqual((self.value(two, "anchorCount"), self.value(two, "briefKind")), ([2], ["rangeLook"]))
+        self.assertEqual(Helper.asked, [])
+        for shown in (shots[:1], shots):
+            Helper.asked.clear()
+            commission, files = intake.attach(self.quiet(images=shown, things=[]), self.home)
+            blank = self.made(commission=commission, paths=files)
+            self.assertEqual((self.value(blank, "anchorCount"), self.value(blank, "briefKind")), ([], []))
+            self.assertIn("没有写明委托要做的是几件商品", str(blank["notices"]))
+            self.assertEqual(len(Helper.asked), 1)
+            self.assertNotIn("browse", blank["files"]["commission"]["prepared"])
+
+    def test_what_must_be_seen_stays_unproven_without_a_picture(self):
+        """只交文字时，要看图的关系不改成文字就能确证：观察写了做到，也只记为文字主张。"""
+        done = self.made(commission=self.quiet())
+        self.assertEqual({item.get("confirmed_by", "preview") for item in done["files"]["matrix"]["relations"]}, {"preview"})
+        self.received(done, "r1")
+        relations = [item["id"] for item in done["files"]["matrix"]["relations"]]
+        needs = self.now.deliver("r1")["needs"]
+        seen = [{"question_id": item["question_id"], "by": item["answer_by"], "stand_in": True, "response": "full", "temporary": [], "flaws": [], "basis": "替代",
+                 "effects": {name: next(each["id"] for one in done["files"]["matrix"]["relations"] if one["id"] == name for each in one["effects"]) for name in relations}}
+                for item in needs if item["kind"] == "observation"]
+        self.assertTrue(seen)
+        self.now.deliver("r1", None, {"schema": "reviews/1", "observations": seen}, stand_in=True)
+        traits = [each for item in self.now._followed("r1").state.features.values() for each in item.traits.values()]
+        self.assertEqual({(each.level, each.effect in ("unknown", "not_applicable")) for each in traits}, {("claimed", False)})
+
+    def test_nothing_proposed_is_not_a_missing_fact(self):
+        """要先有人提出才核的机会：没有人提出是没有触发，不列疑点；提出了缺依据才待证；依据说不成立是不成立；说成立才打开。"""
+        self.claims["inputs"] += [
+            {"id": "pair", "source": "proposed_path", "object": "acts", "type": "boolean", "unit": "真值", "name": "要两相对照", "missing": "pending"},
+            {"id": "loss", "source": "verified_context", "object": "acts", "type": "boolean", "unit": "真值", "name": "换过来有损失", "missing": "pending"}]
+        rule = next(item for item in self.claims["rules"] if item["id"] == "racts")
+        rule.update(when={"all": [{"ref": "pair", "op": "eq", "value": True}]}, requires={"all": [{"ref": "loss", "op": "eq", "value": True}]})
+        for facts, asked, told in (((), 0, "没有触发"), ((("pair", "true"),), 1, "待证"), ((("pair", "true"), ("loss", "false")), 0, "不成立"), ((("pair", "true"), ("loss", "true")), 0, "成立，")):
+            with self.subTest(facts=facts):
+                Helper.asked, Helper.answer, found = [], {}, self.quiet()
+                found["facts"] += [{"id": name, "text": name, "value": value} for name, value in facts]
+                done = self.made(commission=found)
+                self.assertTrue(self.law(done, "racts")["result"].startswith(told), self.law(done, "racts"))
+                self.assertEqual((len(Helper.asked), bool(done["files"]["usage"]["declared"]["unresolved"])), (asked, bool(asked)))
 
 
 if __name__ == "__main__":
