@@ -105,6 +105,26 @@ class OpenTest(Adapted):
         self.assertEqual(self.ways(more), ["R1", "R2", "R3"])
         self.assertEqual(self.usable(more, "R3.by"), ["P6", "other"], "跨套那一种仍不能用一套冒充")
 
+    def test_where_it_went_never_contradicts_its_standing(self):
+        """去向和身份说的是同一件事：不知道的写不知道，不适用的写不适用，都不说成限定范围内能用。"""
+        want = {"unknown": {"unclear"}, "inapplicable": {"none"}, "limited": {"limited"}, "fixed": {"fixed"}, "open": {"open", "idle"}}
+        for commission in (self.said(), self.asking({"id": "A9", "force": "forbid", "states": [{"dimension": "R1", "state": "P1"}]})):
+            self.setUp()
+            done = self.made(commission=commission)
+            went = {item["id"]: item["use"] for item in done["files"]["usage"]["table"]["entries"]}
+            stood = self.stood(done)
+            self.assertLessEqual({"unknown", "inapplicable"}, {item.state for item in stood.values()})
+            self.assertEqual({name: went[name] for name, item in stood.items() if went[name] not in want[item.state]}, {})
+
+    def test_what_cannot_be_used_is_not_leaned_on(self):
+        """不能用的写出来再写明理由排除，是交代为什么不用。没有排除的，就是拿它作依据，不收。"""
+        done = self.made()
+        made = parse(table.Table, done["files"]["usage"]["table"])
+        find = lambda found: [line for line in table._entries(found, parse(table.Inventory, self.listing), parse(Matrix, done["files"]["matrix"]).material) if "以它为依据" in line]
+        self.assertEqual(find(made), [])
+        uses = tuple(replace(item, use="unclear", why="说不清") if item.id == "P1" else item for item in made.entries)
+        self.assertEqual(find(replace(made, entries=uses)), ["条目 P1 写的是说不清，却有变量以它为依据"])
+
     def test_being_next_to_an_entry_proves_nothing(self):
         """相邻引用只供参阅。全部去掉、全部连上，能用的关系、手段和身份都一样。"""
         plain = self.made()

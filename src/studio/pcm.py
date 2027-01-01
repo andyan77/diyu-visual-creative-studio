@@ -798,14 +798,9 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             out.entries.append({**row, "result": "停用，别的照旧", "why": off[name]})
             continue
         result = took.get(name) or (why if shut else f"并到 {item.sameAs}" if item.sameAs else "只作条件或观察" if "compute" not in permits else f"有资格，可以{'、'.join(PURPOSES[each] for each in does)}，这次没有单独为它派题")
-        if shut and name not in halted and name not in took:
-            use = Use(name, "unclear" if state == "unknown" else "none", why)
-        elif name in took:
-            limited = state == "limited" or took[name][:2] in ("不成", "待证", "没有")
-            use = Use(name, "limited", "；".join(filter(None, [why, took[name] if not why else None]))) if limited else Use(name, "open")
-        else:
-            use = Use(name, "fixed", why) if state == "fixed" else Use(name, "idle", result)
-        uses.append(use)
+        # 去向只从身份推出，不另判一遍。开放的再分这次有没有用到。
+        went = {"inapplicable": "none", "unknown": "unclear"}.get(state, state) if state != "open" else "open" if name in took and not took[name].startswith("没有派") else "idle"
+        uses.append(Use(name, went, None if went == "open" else why or result))
         note_ = "几处一起动才成立的手段要用到它" if name in jointly and name in took else why if state != "open" and result != why and state != "fixed" else None
         out.entries.append({**row, "result": result, "why": note_})
     for item in (item for item in changes.values() if item.change == "add"):
