@@ -316,6 +316,14 @@ class CheckedTest(PackingCase):
                 self.assertIn(f"委托说的是{told}，却写成了固定条件", again)
                 self.assertNotIn("req-R3", [item["id"] for item in done["files"]["commission"]["fixed"]])
 
+    def test_a_must_nobody_said_is_told(self):
+        """强度没有说清、起草的一方当成必须的，不停掉整张，逐条写明是谁读出来的。委托说了必须的不提。"""
+        for force, told in ((None, True), ("must", False)):
+            Scribe.script["requirements"] = [self.changed("requirements", lambda found: [item.update(force="must", each=True) for item in found["requirements"]] and found["requirements"][2].update(force=force))]
+            done = self.made(run_id=f"b-{force}")
+            self.assertIn("req-R3", [item["id"] for item in done["files"]["commission"]["fixed"]])
+            self.assertEqual(any("要求 R3" in line and "没有说清是不是必须" in line for line in done["notices"]), told)
+
     def test_who_is_what_reaches_the_drafter(self):
         """没有专业声明时，委托写成字段的东西各是什么身份、要求落在哪一处，照样送到起草的一方。"""
         self.commission["things"] = [{"id": "bag", "text": "双肩包", "role": "core"}, {"id": "cup", "text": "水杯", "role": "choice"}, {"id": "desk", "text": "照片里的木桌", "role": "reference"}]

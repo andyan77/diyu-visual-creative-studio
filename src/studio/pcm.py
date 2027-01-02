@@ -37,6 +37,9 @@ OPS = ("eq", "neq", "gte", "in", "withinClosed")
 MOVES = {"opVary": "Vary", "opInvert": "Invert", "opReframe": "Reframe", "opTransfer": "Transfer", "opRecombine": "Recombine"}
 ENTRY, MATE, OTHER = "entry", "mate", "other"
 UNLIMITED = "委托没有限定搭档来源，按开放"
+SHUNNED = "没有触发：委托写明不走这种手段"
+# 声明没有写哪项关系凭什么证据才算做到，所以不替它分。能说的只有这一句，随观察的问题送到出图、看图和判断的各方。
+STILL = "（静图认定不了动作过程、实际穿着感受和供给，这些写看不清）"
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,11 @@ def leaves(tree) -> list[dict]:
     if not isinstance(tree, dict):
         return []
     return [leaf for key in ("all", "any") for branch in (tree[key] if isinstance(tree.get(key), list) else ()) for leaf in leaves(branch)] if {"all", "any"} & set(tree) else [tree]
+
+
+def picks(rule: Rule, inputs: dict[str, Input]) -> set[str]:
+    """这条规则靠哪几个“这次走不走”的真假值触发。由提方案的一方定，不是事实。"""
+    return {name for leaf in leaves(rule.when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean"}
 
 
 def undecided(tree, given) -> list[dict]:
@@ -419,7 +427,8 @@ def _ours(made: Pcm, commission: Commission, expert: str, given: int | None = No
     anchors = given or len(core)
     if anchors:
         found["anchorCount"] = anchors, "委托里的核心商品" if core else "委托写明的件数"
-        kind = f"{'单品' if anchors == 1 else '货盘'}{'搭配' if '搭配' in expert else '买手' if '买手' in expert else ''}"
+        # 一件的就是单品。两件以上的，是配成一套还是一盘货，件数说明不了，留给委托写明。
+        kind = f"单品{'搭配' if '搭配' in expert else '买手' if '买手' in expert else ''}" if anchors == 1 else None
         if code := next((code for code, label in ((inputs["briefKind"].values if "briefKind" in inputs else None) or {}).items() if label == kind), None):
             found["briefKind"] = code, f"{anchors} 件核心商品，交给{expert}"
     if "memberPolicy" in inputs and "open" in (inputs["memberPolicy"].values or {}):
@@ -432,7 +441,6 @@ def _ours(made: Pcm, commission: Commission, expert: str, given: int | None = No
         found["amountMode"] = {"about": "target", "exact": "exact", "least": "minimum"}[commission.goal.rule], "委托要的套数"
         found["requiredOutputs"] = commission.goal.count, "委托要的套数"
     found |= {item.id: (1, "一格只交一套完整搭配") for item in made.inputs if item.source == "proposed_path" and item.unit == "套"}
-    found["comparePersons"] = False, "一格只做一位穿着者，没有对照两份人物记录"
     return {name: value for name, value in found.items() if name in inputs}
 
 
@@ -443,7 +451,7 @@ class _Case:
     said: dict[str, list] = field(default_factory=dict)
     things: dict[str, dict[str, list]] = field(default_factory=dict)
     told: dict[str, dict] = field(default_factory=dict)
-    wrong: list[str] = field(default_factory=list)
+    wrong: dict[str, str] = field(default_factory=dict)
 
 
 def _bound(made: Pcm, commission: Commission, expert: str, extra) -> _Case:
@@ -461,7 +469,7 @@ def _bound(made: Pcm, commission: Commission, expert: str, extra) -> _Case:
         read = spelled(inputs[name], value)
         put(case.said if thing is None else case.things.setdefault(thing, {}), name, value if read is None else read, source, value)
         if read is None:
-            case.wrong.append(f"{name}（{inputs[name].name}）写的是“{value}”，类型或范围不对，按没有核实算")
+            case.wrong[name] = f"{name}（{inputs[name].name}）写的是“{value}”，类型或范围不对，按没有核实算"
     counted = Given(made, case.said).get("anchorCount") if "anchorCount" in inputs else None
     for name, (value, source) in _ours(made, commission, expert, counted).items():
         # 委托自己写明的以委托为准。
@@ -483,7 +491,7 @@ def _lifted(made: Pcm, material: Material, rules: dict[str, Rule], inputs: dict[
         if item.change != "limit" or not rule or not {*names} <= {*inputs}:
             out.wrong.append(f"{item.item} 的限定写了什么时候放开，却{'不是限定' if item.change != 'limit' else f'没有 {told.item} 这条可以判断的规则' if not rule else f'用了声明里没有的输入 {"、".join(sorted({*names} - {*inputs}))}'}")
             continue
-        said = {**case.said, **{name: [True] for leaf in leaves(rule.when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean"}}
+        said = {**case.said, **{name: [True] for name in picks(rule, inputs)}}
         for fact in told.facts:
             value = spelled(inputs[fact.id], fact.value) if fact.value is not None else None
             said[fact.id] = [*(said.get(fact.id, ()) if fact.id not in names else ()), fact.value if value is None else value] if fact.value is not None else []
@@ -512,9 +520,11 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     banned = {ask.need: ask for ask in commission.asks or () if ask.force == "forbid" and ask.need in items}
     computes = lambda name: name in items and "compute" in items[name].uses and name not in held and name not in banned
     open_ = Given(made, case.said).get("memberPolicy") == "open" if "memberPolicy" in inputs else False
-    hope = frozenset(OWN - ({"person_fact"} if any(inputs[name].source == "person_fact" for name in case.said) else set()) if open_ else {"proposed_path"})
+    hope = frozenset(OWN if open_ else {"proposed_path"})
     asks, choices = {item.id: item for item in commission.asks or ()}, [item for item in commission.things if item.role == "choice"]
     lines: dict[str, dict] = {}
+    # 规则 → 判定。后面都用它，不从写给人看的话里再认一遍。
+    ruled: dict[str, Verdict | None] = {}
     for item in changes.values():
         out.wrong += [f"对 {item.item} 的限定要 {name} 成立，声明里没有这条是真假值的输入" for name in item.needs if name not in inputs or inputs[name].type != "boolean"]
         if item.needs and item.item not in rules:
@@ -524,9 +534,10 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     if out.wrong:
         return out
 
-    def note(rule: Rule, result: str, **more) -> None:
+    def note(rule: Rule, verdict: Verdict | None, result: str, **more) -> None:
+        ruled[rule.id] = verdict
         used = [{"id": name, "value": each["value"], "from": each["from"]} for name in dict.fromkeys(name for tree in (rule.when, rule.requires) for leaf in leaves(tree) for name in refs(leaf)) for each in case.told.get(name, {"values": ()})["values"]]
-        lines[rule.id] = {"id": rule.id, "entry": rule.scope, "force": "must", "why": label(rule.scope), "result": result, **more, **({"facts": used} if used and "没有触发" not in result else {})}
+        lines[rule.id] = {"id": rule.id, "entry": rule.scope, "force": "must", "why": label(rule.scope), "result": result, **more, **({"facts": used} if used and verdict != "inactive" else {})}
 
     # 一、入口。规则准许的机会打开它列出的条目。没有一条机会适用的，各个视角都还有资格。
     entries: list[str] = []
@@ -546,11 +557,11 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         rule = rules[item.id]
         found = judge(rule, Given(made, case.said))
         # 要先有人提出来核的，没有人提出就是没有触发，与触发之后缺依据是两回事，不拿它去问。
-        unasked = {name: [False] for leaf in leaves(rule.when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean" and not case.said.get(name)}
+        unasked = {name: [False] for name in picks(rule, inputs) if not case.said.get(name)}
         if found == "pending" and unasked and holds(rule.when, Given(made, {**case.said, **unasked})) is False:
-            note(rule, "没有触发：这次没有提出要核它")
+            note(rule, "inactive", "没有触发：这次没有提出要核它")
             continue
-        note(rule, {"keep": "成立，打开它列出的入口", "exclude": "不成立，不打开", "pending": "待证，先不打开", "inactive": "没有触发"}[found])
+        note(rule, found, {"keep": "成立，打开它列出的入口", "exclude": "不成立，不打开", "pending": "待证，先不打开", "inactive": "没有触发"}[found])
         if found == "keep":
             entries += item.opens
         if found == "pending":
@@ -558,39 +569,35 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
                 if not case.said.get(name) and inputs[name].source != "proposed_path" and name not in uncounted:
                     doubt(name, f"{label(item.id)}先不打开", [f"law:{rule.id}"])
     # 按开放算，是因为没有写成字段。硬要求只写成一句话的，里面可能就有限定，请人凭原句读一次。
-    if UNLIMITED in str(case.told.get("memberPolicy")) and any(
+    if any(value["from"] == UNLIMITED for value in case.told.get("memberPolicy", {"values": ()})["values"]) and any(
             item.force in ("must", "forbid", None) and not item.distinct and not ((ask := asks.get(item.id)) and (ask.states or ask.need or ask.required or ask.wanted)) for item in requirements):
         doubt("memberPolicy", "先按开放", [])
     needed = dict.fromkeys(ask.need for ask in asks.values() if ask.need in items and ask.force in ("must", "prefer"))
     for ask in asks.values():
         if ask.need and ask.need not in items:
             out.unresolved.append({"id": ask.id, "kind": "fact", "text": f"{worded(ask)}说的事 {ask.need} 不在专业声明里，只按文字送达", "blocks": []})
-    # 委托说到的专业条目自己也是入口，连同以它为依据的机会列出的那几处。
-    called = [*needed, *(name for item in items.values() if item.kind == "opportunity" and item.id in rules and computes(item.id) and {*rules[item.id].basis} & {*needed} for name in item.opens)]
-    entries = [items[name].sameAs or name for name in (*called, *(entries or [name for name, item in items.items() if item.kind == "perspective"])) if name in items]
+    # 委托说到的专业条目自己也是入口。机会列出的入口，只由机会自己成不成立决定。
+    entries = [items[name].sameAs or name for name in (*needed, *(entries or [name for name, item in items.items() if item.kind == "perspective"])) if name in items]
     entries = [name for name in dict.fromkeys(entries) if computes(name)]
 
     # 二、关系。每一项都看到它自己的手段为止。和入口相邻不相邻只供参阅，不拿来判有没有资格。
     core = {item.id: case.things.get(item.id, {}) for item in commission.things if item.role == "core"}
     mates = {item.id: case.things.get(item.id, {}) for item in choices}
-    slots = {item.id: {*item.slots} for item in choices}
 
     def tried(path: str, mate: str | None, hope=hope, chosen: bool = True) -> tuple[Verdict, str]:
         """选了这条手段，成不成立。逐个对象各自核，不把一件的尺寸和另一件的能力拼在一起。返回判断和还要满足什么。
 
         chosen 为假是没有替谁选它：委托提出来的才算触发，没有提出的是没有触发，和触发之后缺依据是两回事。
+        委托自己写明走不走的，以委托为准：写明不走就是没有触发，只关这一条。
         """
-        rule, taken = rules[path], {name: [chosen] for leaf in leaves(rules[path].when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean"}
+        rule, taken = rules[path], {name: [chosen] for name in picks(rules[path], inputs)}
         if extra := changes[path].needs if path in changes else ():
             rule = replace(rule, requires={"all": [rule.requires, *({"ref": name, "op": "eq", "value": True} for name in extra)]})
-        objects = {**core, **{name: value for name, value in mates.items() if mate != OTHER and (mate in (None, name) or not slots[name] & slots.get(mate, set()))}}
-        if mate not in (None, OTHER):
-            objects[mate] = mates[mate]
+        # 可选的几件能不能一起穿，资料没有按位置写，不凭写在同一处就当成只能选一件。
+        objects = {**core, **(mates if mate != OTHER else {})}
         found, terms = [], {}
         for facts_ in (*objects.values(), *([{}] if open_ or not objects else [])):
-            said = {name: [*case.said.get(name, ()), *facts_.get(name, ())] for name in {*case.said, *facts_}}
-            # 走不走这条路由规划定。没有替谁选的，才看委托自己有没有提出来。
-            said = {**taken, **said} if not chosen else {name: [*taken.get(name, ()), *said.get(name, ())] for name in {*taken, *said}}
+            said = {**taken, **{name: [*case.said.get(name, ()), *facts_.get(name, ())] for name in {*case.said, *facts_}}}
             given = Given(made, said, hope)
             result = judge(rule, given)
             found.append(result)
@@ -609,9 +616,10 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     mating = [*mates, OTHER] if mates else []
     fell: dict[str, tuple[str, str]] = {}  # 条目 → 判断和还要满足或还缺的条件
     told = {"keep": "成立", "carried": "可以走，条件随任务送到，成果出来再核", "pending": "待证，先不采用", "exclude": "不成立", "inactive": "没有触发"}
+    declined: set[str] = set()
     for name in (name for name, item in items.items() if item.kind == "relation"):
-        if not computes(name):
-            halted[name] = f"没有派：{f'委托不许（“{banned[name].quote}”）' if name in banned else f'等专业方确认，{changes[name].text}' if name in held else '声明没有写它能拿来算'}"
+        if name in banned or name not in held and not computes(name):
+            halted[name] = f"没有派：{f'委托不许（“{banned[name].quote}”）' if name in banned else '声明没有写它能拿来算'}"
             out.left_out.append(f"关系 {name} {label(name)}：{halted[name]}")
             continue
         # 判整项关系用资料列出的全部手段，这次停用的也算，不因为停了一条就说别的也不行，或反过来把它放行。
@@ -622,23 +630,20 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             found, kinds = results[path], {verdict for verdict, _ in results[path].values()}
             detail = next((text for verdict, text in found.values() if verdict in ("carried", "pending", "exclude") and text), "")
             fell[path] = next(kind for kind in told if kind in kinds), detail
-            note(rules[path], "；".join(told[kind] for kind in told if kind in kinds), on=[f"{name}={path}"], needs=detail,
+            if kinds == {"inactive"}:
+                declined.add(path)
+            note(rules[path], fell[path][0], "；".join(SHUNNED if kind == "inactive" else told[kind] for kind in told if kind in kinds), on=[f"{name}={path}"], needs=detail,
                  barred=[[f"{MATE}={mate}"] if mate else [] for mate, (verdict, _) in found.items() if verdict == "exclude"],
                  pending=[[f"{MATE}={mate}"] if mate else [] for mate, (verdict, _) in found.items() if verdict == "pending"])
         works = [path for path, found in results.items() if {"keep", "carried"} & {verdict for verdict, _ in found.values()}]
         alive = [path for path in works if path in paths]
-        many = [path for path in listed if any(inputs[ref].unit == "套" and holds(leaf, Given(made, case.said)) is False for leaf in leaves(rules[path].requires) for ref in refs(leaf))]
-        if listed and len(many) == len(listed):
-            # 这只说明列出的手段在一套里走不了。整项关系能不能在一套里成立，资料没有写，记待核，不说成不适用。
-            halted[name] = "没有派：列出的手段都要几套之间才成立，一格只交一套。整项能不能在一套里成立，资料没有写明，待核"
-            out.left_out.append(f"关系 {name} {label(name)}：列出的手段都要几套之间才成立，一格只交一套。整项能不能在一套里成立，资料没有写明，等专业方确认，资格照留")
+        if name in held:
+            # 整项先不派，只凭专业方待确认的那份数据。手段各自判成什么样照写，撤掉就恢复。
+            halted[name] = f"没有派：等专业方确认，{changes[name].text}"
+            out.left_out.append(f"关系 {name} {label(name)}：{halted[name]}")
             continue
-        # 缺的是商品或人物事实，创作者对着实物补得出依据，这一项照派。缺的是供给、授权这些，他补不了。
+        # 现在缺依据、创作者对着实物补得出的，写给他。供给、授权这些他补不了，不写成他能补。
         short = {path: next((text for mate, (verdict, _) in found.items() if verdict == "pending" for later, text in [tried(path, mate, OWN)] if later == "carried"), None) for path, found in results.items()}
-        if listed and not works and not any(short.values()) and any("pending" in {verdict for verdict, _ in found.values()} for found in results.values()):
-            halted[name] = "没有派：列出的手段都缺依据，创作者补不了"
-            out.left_out.append(f"关系 {name} {label(name)}：列出的手段都缺依据，先不派")
-            continue
         # 只留列得出依据的手段会变成固定选单，所以总留一条没有列出的。
         axis, options = f"{name}.by", []
         for path in paths:
@@ -649,7 +654,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             for mate, (verdict, text) in results[path].items():
                 if verdict in ("exclude", "pending", "inactive"):
                     row = (Chosen(axis, path), *([Chosen(MATE, mate)] if mate else []))
-                    reason = f"{'待证，先不采用：' if verdict != 'exclude' else '事实不满足：'}{label(path)}{f'，{text}' if text else ''}"
+                    reason = f"委托写明不走：{label(path)}" if verdict == "inactive" else f"{'待证，先不采用：' if verdict == 'pending' else '事实不满足：'}{label(path)}{f'，{text}' if text else ''}"
                     if path not in alive:
                         row = row[:1]
                     conflicts.append(Conflict(row, reason))
@@ -677,7 +682,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         verdict, terms = tried(rule.scope, None, frozenset(), False)
         fell[rule.scope] = verdict, terms
         users = [name for name, item in items.items() if rule.scope in item.paths]
-        note(rule, told[verdict] + (("，成果出来以后再核" if rule.kind == "evidence" else "：这次没有提出要核它") if verdict == "inactive" else ""), **({} if verdict == "inactive" else {"needs": terms, "on": users}))
+        note(rule, verdict, told[verdict] + (("，成果出来以后再核" if rule.kind == "evidence" else "：这次没有提出要核它") if verdict == "inactive" else ""), **({} if verdict == "inactive" else {"needs": terms, "on": users}))
         if verdict in ("exclude", "pending"):
             for name in users:
                 marks.setdefault(name, []).append(f"“{label(rule.scope)}”这种做法{'在本案不成立' if verdict == 'exclude' else '还缺依据，补得出才用'}{f'（要满足：{terms}）' if terms else ''}，别的做法照旧")
@@ -687,8 +692,9 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
                 marks.setdefault(item.dimension, []).append(f"委托不许取“{item.state}”（“{ask.quote}”），别的取法照旧")
 
     # 三、切入处和可选的搭档。
+    judged_ = lambda name: ruled.get(rules[name].id) if name in rules else None
     axes.insert(0, Opened(ENTRY, "从哪里切入", tuple(State(name, "。".join([f"{label(name)}：先从这里提出问题，再回到整套搭配", *marks.get(name, ())]), basis=(Basis(name, quotes[name].quote),)) for name in entries),
-                          tuple(name for name, item in items.items() if item.kind == "opportunity" and entries and name in rules and {*item.opens} & {*entries} and "成立，" in lines.get(rules[name].id, {}).get("result", ""))
+                          tuple(name for name, item in items.items() if item.kind == "opportunity" and judged_(name) == "keep" and {*item.opens} & {*entries})
                           or tuple(name for name in ("scope", "authority") if name in items)[:1] or tuple(entries[:1])))
     if mating:
         axes.append(Opened(MATE, "用上哪一件可选的", (*(State(item.id, item.text) for item in choices), State(OTHER, "可选的都不用" + ("，自己提出搭档" if open_ else ""))), found="委托给出的可选商品"))
@@ -708,22 +714,24 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             conflicts += [Conflict((Chosen(axis, state),), f"委托只要指定的那几个（“{ask.quote}”）") for name, state in sorted(shown) if name == axis and state not in {row.state for row in rows if row.dimension == axis}]
     if not ways:
         out.wrong.append("照这份声明和本案事实，没有一项关系可以派。先补委托类型、核心商品或来源范围")
-    # 点名要的那几处，牵涉它们的方向先排。
-    touched = {*called, *(other for name in called if name in items for other in items[name].related)}
-    ways = [replace(way, priority=1 if not called or way.id in touched else 2, serves=tuple(ask.id for ask in asks.values() if ask.need in needed and way.id in {*items[ask.need].related, *touched}),
+    # 点名要的那几处，靠它们成立的方向先排，也才算落实：自己就是这项关系，或是它的手段、手段要一起动的。只供参阅的引用不算。
+    tied = {way.id: {way.id, *items[way.id].paths, *(other for path in items[way.id].paths if path in items for other in items[path].joint)} for way in ways}
+    called = {name: {name, items[name].sameAs or name} for name in needed}
+    hit = {way for way, found in tied.items() if any(found & names for names in called.values())}
+    ways = [replace(way, priority=2 if hit and way.id not in hit else 1, serves=tuple(ask.id for ask in asks.values() if ask.need in needed and tied[way.id] & called[ask.need]),
                     explore="专业声明列出的关系，委托没有限定") for way in ways]
 
     # 四、每个条目和每条输入的去向。
     norm = experts.NORMS.get(expert)
     # 关系说的是整身实际成了什么样，要看图。这次没有图的，成果只能记为待证，不改成文字就能确证。
     if commission.images and norm:
-        relations = [replace(item, views=(norm.view.id,)) for item in relations]
+        relations = [replace(item, views=(norm.view.id,), observe=f"{item.observe}{STILL}") for item in relations]
     took = {name: "进入构造：切入处" for name in entries} | {name: "随任务送到，取值由创作者定" for name in bare if name not in entries} | {way.id: "进入构造：要改的关系" for way in ways}
     for way in ways:
         for path in (path for path in items[way.id].paths if path in rules and computes(path)):
             took[path] = "进入构造：可选的手段" if path in kept_paths[way.id] else lines[rules[path].id]["result"]
-    for name, why in halted.items():
-        took |= {name: why} | {path: f"没有派：{lines[rules[path].id]['result']}" for path in items[name].paths if path in rules and computes(path)}
+    unsent = {**halted, **{path: f"没有派：{lines[rules[path].id]['result']}" for name in halted for path in items[name].paths if path in rules and computes(path)}}
+    took |= unsent
     took |= {name: "打开入口" for name in next(item for item in axes if item.id == ENTRY).basis if name not in took}
     jointly = {name for way in ways for path in kept_paths[way.id] for name in items[path].joint if name in items}
     uses, stands = [], []
@@ -743,7 +751,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         own.setdefault(inputs[input_].object, []).append(input_)
     for name in quotes:
         item, change, verdict, terms = raw.get(name), changes.get(name), *fell.get(name, (None, ""))
-        state, why, lacks = "open", None, None
+        state, why, lacks, opens = "open", None, None, bool(item and item.kind == "opportunity" and item.opens)
         if name in off:
             state, why = "unknown", f"这一条停用：{off[name]}"
         elif name in stopped:
@@ -756,9 +764,11 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             state, why = "unknown", halted[name]
         elif item.sameAs:
             state, why = "fixed", f"与 {item.sameAs} 是同一件事"
-        elif verdict == "exclude" or item.kind == "opportunity" and item.opens and "不成立" in lines.get(rules[name].id if name in rules else None, {}).get("result", ""):
+        elif name in declined:
+            state, why = "inapplicable", SHUNNED
+        elif verdict == "exclude" or opens and judged_(name) == "exclude":
             state, why = "inapplicable", f"本案的事实不满足：{terms or label(name)}"
-        elif verdict == "pending" or item.kind == "opportunity" and item.opens and "待证" in lines.get(rules[name].id if name in rules else None, {}).get("result", ""):
+        elif verdict == "pending" or opens and judged_(name) == "pending":
             state, why, lacks = "unknown", "缺依据，先不采用", terms or "委托还没有写明它要的事实"
         elif name in sent and not kept_paths[name]:
             state, why = "limited", "列出的手段都还没有成立，只能另找手段"
@@ -775,7 +785,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             ("free", "free" in permits and state != "inapplicable"), ("limit", item and not shut and item.defaultRole == "筛选与约束" and bool(permits) or "condition" in permits and "compute" not in permits),
             ("observe", "observe" in permits), ("inspire", "inspire" in permits and state != "inapplicable")) if on)
         law = lines.get(rules[name].id) if name in rules else None
-        proof = [*([f"law:{law['id']}"] if law and "没有触发" not in law["result"] else []), *(f"fact:{each}" for each in dict.fromkeys(each["id"] for each in (law or {}).get("facts", ())))]
+        proof = [*([f"law:{law['id']}"] if law and ruled[law["id"]] != "inactive" else []), *(f"fact:{each}" for each in dict.fromkeys(each["id"] for each in (law or {}).get("facts", ())))]
         proof += [*(f"fact:{each}" for each in own.get(name, ()) if f"fact:{each}" not in proof), *([f"adjust:{name}"] if name in {each.item for each in material.adjustments} else [])]
         if item and item.kind == "relation" and name in items:
             # 整项关系能不能用，凭的是它那几条手段各自判成什么样。
@@ -799,7 +809,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             continue
         result = took.get(name) or (why if shut else f"并到 {item.sameAs}" if item.sameAs else "只作条件或观察" if "compute" not in permits else f"有资格，可以{'、'.join(PURPOSES[each] for each in does)}，这次没有单独为它派题")
         # 去向只从身份推出，不另判一遍。开放的再分这次有没有用到。
-        went = {"inapplicable": "none", "unknown": "unclear"}.get(state, state) if state != "open" else "open" if name in took and not took[name].startswith("没有派") else "idle"
+        went = {"inapplicable": "none", "unknown": "unclear"}.get(state, state) if state != "open" else "open" if name in took and name not in unsent else "idle"
         uses.append(Use(name, went, None if went == "open" else why or result))
         note_ = "几处一起动才成立的手段要用到它" if name in jointly and name in took else why if state != "open" and result != why and state != "fixed" else None
         out.entries.append({**row, "result": result, "why": note_})
@@ -808,14 +818,14 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         stands.append(Standing(item.item, "unknown", basis=(f"adjust:{item.item}",), why="本次增加，没有可执行的声明，不知道能不能拿来算"))
     for rule in made.rules:
         if rule.id not in lines:
-            note(rule, "本次停用，只是不走这条路，不解除事实和必须" if rule.scope in stopped else "停用，不拿来判" if rule.scope in off else "等专业方确认，先不采用" if rule.scope in held else "委托不许，不走这条路" if rule.scope in banned else "没有触发")
+            note(rule, None if rule.scope in {*stopped, *off, *held, *banned} else "inactive", "本次停用，只是不走这条路，不解除事实和必须" if rule.scope in stopped else "停用，不拿来判" if rule.scope in off else "等专业方确认，先不采用" if rule.scope in held else "委托不许，不走这条路" if rule.scope in banned else "没有触发")
     out.laws = list(lines.values())
-    asked = {name for rule in made.rules if "没有触发" not in lines[rule.id]["result"] for tree in (rule.when, rule.requires) for leaf in leaves(tree) for name in refs(leaf)}
+    asked = {name for rule in made.rules if ruled[rule.id] != "inactive" for tree in (rule.when, rule.requires) for leaf in leaves(tree) for name in refs(leaf)}
     out.inputs = [
         {**case.told.get(name, {"id": name, "name": item.name, "source": FROM[item.source], "values": []}),
          "state": "有冲突" if any(len({repr(value) for value in where.get(name, ())}) > 1 for where in (case.said, *case.things.values()))
-         else "类型或范围不对" if any(line.startswith(f"{name}（") for line in case.wrong) else "有值" if name in case.told
-         else "选到这条路时由程序写" if item.source == "proposed_path" and item.type == "boolean" and item.object in rules and name.startswith("try")
+         else "类型或范围不对" if name in case.wrong else "有值" if name in case.told
+         else "选到这条路时由程序写" if item.object in rules and name in picks(rules[item.object], inputs)
          else "没有提供，待证" if name in uncounted
          else "成果出来再核" if item.source == "evidence" else "由创作者在方案里定" if item.source in hope else "没有提供，待证"}
         for name, item in inputs.items() if name in asked or name in case.told]

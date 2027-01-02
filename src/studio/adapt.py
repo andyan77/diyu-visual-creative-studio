@@ -114,6 +114,7 @@ INVENTORY = """给下面这份专业资料列一张条目清单，只用来逐�
 资料自己给了编号的，id 照抄它的编号，一字不改。没有编号的，自己起一个不重复的短 id。成段的专业要求没有编号也要列。拿不准算不算的，列上。
 只有标题、目录、分隔线、表头，和说明怎样读这份资料的话不列。"""
 
+SHOWN = "这版专业声明没有写每项关系凭什么证据才算做到，现在都按全身静态图看。动作过程、实际穿着感受和供给，静图认定不了，看图的一方写看不清的记待证。哪几项不能凭图认定，要专业方补"
 MEANS = "这版专业声明只列了手段，没有写每种手段达到什么作用。几份同不同，现在比的是整身实际用成了哪种手段：手段不同只说明做法不同，起的作用是不是也不同，还要专业方定"
 
 REQUIREMENTS = """把委托里提出的要求逐条列出来，之后要一条一条核对有没有落实。只看这份委托，不补充它没有说的，也不评价。
@@ -169,6 +170,7 @@ fills 写它最可能做出哪一类作用：[{"relation":"关系 id","effect":"
     "exclusive": """wanted 里有两类以上落在同一项关系上的，写明一份方案为什么只能落在其中一类。[{"relation":"关系 id","why":"为什么做到了一类就做不到另一类"}]，没有就写 []。
 做得到的不写在这里，照 relations 的说明分成几项关系。""",
     "requirements": """要求清单里的每一条恰好写一次。[{"id":"要求编号","fixed":false,"required":[],"wanted":[],"between":[],"minor":null,"open":null,"why":null}]，至少写一种去向：
+强度没有说清、只是偏好或参考、留给创作者定的，不写 fixed、required、wanted 和 between，照原话写进 open 或 why。只对整批说的不写 fixed。
 fixed 写 true：每份方案都必须守住的条件。
 required：委托点明要分别去做、少了哪一样都不行的，才派人专门去试，[{"direction":"搜索方向 id","operator":null,"states":[{"dimension":"变量 id","state":"状态 id"}]}]，要点名到状态才说得清的就点名。三样以上必须同时成立才有意义的，一起点在同一条里。
   只要成果里有、没有说要专门派人去试的，只写 wanted。程序会保证有任务去做它，别的做法做到了也算数。
@@ -208,6 +210,7 @@ ASSIST = {
 HEARD = {
     "answers": '对 input 的解读：委托的文字里有没有说到这件事。[{"id":"编号","quote":"委托里的原句，逐字照抄","why":"为什么这样读","value":"照疑问里写明的取值写"}]，没有说到的不写，都没有写 []',
     "limits": ASSIST["limits"], "requirements": """对 ask 的解读，只写列在疑问里的要求，每条恰好一次。[{"id":"要求编号","fixed":false,"minor":null,"open":null,"why":null}]，至少写一种去向：
+强度没有说清、只是偏好或参考、留给创作者定的，不写 fixed、required、wanted 和 between，照原话写进 open 或 why。只对整批说的不写 fixed。
 fixed 写 true：每份方案都必须守住的条件。
 minor：委托说几份之间怎样才算（或不算）不同的，写只在哪几项关系上不同不算数 ["关系 id"]，从给出的关系里选。只说要明显不同、没有说怎样才算的，写 []。不是这类要求的写 null。
 open：委托留给创作者自己定的，写一句。
@@ -321,7 +324,7 @@ class Adapter:
         helped = {"asked": [], "used": [], "refused": [], "proposed": [], "note": None}
         if not found.wrong and (doubts := [item for item in found.unresolved if item["kind"] != "fact"]):
             try:
-                value, unread = self._ask("assist", self._doubtful(found, doubts, inventory), ASSIST if listed_ else HEARD, lambda answer: (self._read if listed_ else self._heard)(answer, found, doubts, inventory))
+                value, unread = self._ask("assist", self._doubtful(found, doubts, inventory), ASSIST if listed_ else HEARD, lambda answer: (self._read if listed_ else self._heard)(answer, found, doubts, inventory, requirements))
             except (Waiting, Refused) as reason:
                 # 没有问到、超时或额度不许的，照未知往下走。已经算定的不受影响。
                 helped |= {"asked": [item["id"] for item in doubts], "note": f"声明里没有的几条没有问到，先都按未知处理：{reason}"}
@@ -390,7 +393,7 @@ class Adapter:
             "doubts": ["程序定不了的几条：", *(f"{item['id']}（{item['kind']}）：{item['text']}" for item in doubts)],
             "question": HELP.splitlines()}
 
-    def _read(self, answer: dict, found, doubts, inventory: Inventory):
+    def _read(self, answer: dict, found, doubts, inventory: Inventory, requirements):
         """逐条决定采不采用。引不出原句的、改动已定内容的、与已知事实相反的都不采用。提出的限制只记下来。"""
         wrong: list[str] = []
         reads, fresh, limits, fates = (_items(kind, answer.get(name), name, wrong) for name, kind in (("answers", Read), ("states", Fresh), ("limits", Limit), ("requirements", Fate)))
@@ -436,11 +439,13 @@ class Adapter:
         refused += [f"限制“{item.text}”没有给出原句" for item in limits if not quoted(item)]
         asked = {name for name, kind in kinds.items() if kind == "ask"} if self.commission.asks is None else set()
         refused += [f"要求 {item.id} 不是等着解读的那几条" for item in fates if item.id not in asked]
+        fates, harder = _softened(requirements, [item for item in fates if item.id in asked])
+        refused += harder
         made = replace(made, variables=tuple(old.values()))
         helped = {"asked": sorted(kinds), "used": used, "refused": [*wrong, *refused], "proposed": proposed, "note": None}
-        return (made, {item.id: item for item in fates if item.id in asked}, holds, helped), [], [*wrong, *refused]
+        return (made, {item.id: item for item in fates}, holds, helped), [], [*wrong, *refused]
 
-    def _heard(self, answer: dict, found, doubts, inventory: Inventory):
+    def _heard(self, answer: dict, found, doubts, inventory: Inventory, requirements):
         """委托的文字里说到、没有写成字段的事实，和各条要求的去向。只认委托原句，取值要合声明的类型。提出的限制只记下来。"""
         wrong: list[str] = []
         reads, limits, fates = (_items(kind, answer.get(name), name, wrong) for name, kind in (("answers", Read), ("limits", Limit), ("requirements", Fate)))
@@ -466,6 +471,8 @@ class Adapter:
                 refused.append(f"要求 {item.id} 写了派哪项任务或要哪类作用，委托没有写成字段的不由局部解读定")
             else:
                 plain.append(item)
+        plain, harder = _softened(requirements, plain)
+        refused += harder
         helped = {"asked": sorted(kinds), "used": used, "refused": [*wrong, *refused], "proposed": proposed, "note": None}
         return (self.declared, {item.id: item for item in plain}, facts, helped), [], [*wrong, *refused]
 
@@ -659,11 +666,13 @@ class Adapter:
         open_ = [item for item in usage["doubts"] if item["open"]]
         notices = [
             *([f"这份委托按只出文字处理，不出图，所以{self.expert}的展示规范这次用不上。要图请在委托里写明"] if self.norm and not checked.matrix.views else []),
-            *([MEANS] if isinstance(self.declared, pcm.Pcm) else []),
+            *([MEANS] if isinstance(self.declared, pcm.Pcm) else []), *([SHOWN] if isinstance(self.declared, pcm.Pcm) and checked.matrix.views else []),
             *([] if prepared.confirmed else [UNCONFIRMED]),
             *(["要求已列全这一条是演练确认的，不是用户的决定"] if prepared.confirmed and prepared.confirmed.stand_in else []),
             *got.notices, *(f"待重核：{item.id}，{item.text.removesuffix(f'（{STALE}）')}。{STALE}" for item in stale(self.commission)),
             *(f"要求 {item.id}“{item.text}”{untold(item)}" for item in prepared.requirements if item.why),
+            *(f"要求 {item.id}“{item.text}”委托没有说清是不是必须，现在写成{'、'.join(up)}，是起草的一方读出来的。不是这个意思，请在委托写明强度"
+              for item in prepared.requirements if not item.force and (up := table.raised(item, Fate(item.id, bool(item.fixed), item.required, item.wanted, between=item.between)))),
             *(f"条目 {item.id} 说不清怎么用：{item.why}" for item in made.entries if item.use == "unclear"),
             *(f"主责请定：{item['entry']} 原文“{item['quote']}”，{KINDS[item['kind']]}：{item['text']}。{item['open']}" for item in open_),
             *([told] if (told := table.few(checked)) else []),
@@ -806,6 +815,13 @@ def _table(answer: dict) -> tuple[Table | None, list[str]]:
 def _shown(made: Table) -> list[str]:
     """使用表写成一行一项，供对照。"""
     return [line for name in table.KINDS for line in (f"{name}：", *(json.dumps(dump(item), ensure_ascii=False) for item in getattr(made, name)))]
+
+
+def _softened(requirements, fates: list[Fate]) -> tuple[list[Fate], list[str]]:
+    """局部解读写的去向，比委托说的更硬的不采用，那条要求照原话留着。返回（采用的，没有采用的原因）。"""
+    known = {item.id: item for item in requirements}
+    hard = {item.id: up for item in fates if (up := table.raised(known[item.id], item))}
+    return [item for item in fates if item.id not in hard], [f"要求 {name}“{known[name].text}”{table.strength(known[name])}，不能写成{'、'.join(up)}，照原话留着" for name, up in hard.items()]
 
 
 def _told(name: str, item: Doubt) -> str:

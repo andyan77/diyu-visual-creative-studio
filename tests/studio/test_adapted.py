@@ -6,6 +6,7 @@
 import copy
 import json
 from dataclasses import replace
+from unittest import mock
 
 from support import CASES
 from test_declared import Helper
@@ -92,18 +93,26 @@ class OpenTest(Adapted):
         self.assertEqual((found["P1"].joint, found["P1"].alternatives, found["P1"].hold, found["R1"].paths), (("H1", "W1"), ("C1",), ("T1",), ("P1", "P2")))
 
     def test_one_way_needing_several_sets_does_not_settle_the_relation(self):
-        """呼应这一项，手册只列了跨套传记号，要两套。这只说明这一种不行，整项能不能在一套里成立，手册没有写。"""
+        """呼应这一项，手册只列了跨套传记号，要两套。这只说明这一种不行，整项照派，另找手段，不用一套冒充。"""
         done = self.made()
         found = self.stood(done)
-        self.assertEqual((found["P4"].state, found["R3"].state), ("inapplicable", "unknown"))
-        self.assertIn("没有写明", found["R3"].why)
+        self.assertEqual((found["P4"].state, found["R3"].state), ("inapplicable", "limited"))
         self.assertEqual((found["R3"].permits, found["R3"].paths), (("compute", "condition", "free", "observe", "inspire"), ("P4",)))
-        self.assertNotIn("R3", self.ways(done))
-        # 手册多列一种一套里就走得通的，呼应就派得出，别的不变。
+        self.assertEqual(self.usable(done, "R3.by"), ["other"])
+        # 手册多列一种一套里就走得通的，多一种可选，别的不变。
         here = mechanism("P6", "一套里重复", "同一处记号在一套里出现两次。", ["K1"], {"all": [{"ref": "twice", **TRUE}]}, [truth("twice", "P6")])
         more = self.of(self.book(lambda items, _: items["R3"].update(paths=["P4", "P6"]), add=[here]))
-        self.assertEqual(self.ways(more), ["R1", "R2", "R3"])
-        self.assertEqual(self.usable(more, "R3.by"), ["P6", "other"], "跨套那一种仍不能用一套冒充")
+        self.assertEqual((self.ways(more), self.usable(more, "R3.by")), (self.ways(done), ["P6", "other"]))
+
+    def test_knowing_it_fails_is_never_looser_than_not_knowing(self):
+        """到货先后要供给依据。不知道、确认不满足、有冲突，这一项派不派都一样，只有那条手段的判断不同。等专业方确认的，三种都不派。"""
+        wait = [{"item": "R4", "change": "hold", "by": "工程方", "basis": "手册没有写明", "text": "供给不足时还派不派"}]
+        for facts, state in (((), "unknown"), ((("window", "false"),), "inapplicable"), ((("window", "true"), ("window", "false")), "unknown"), ((("window", "true"),), "open")):
+            with self.subTest(facts=facts):
+                free, held = (self.made(commission=self.said(*facts), adjust=adjust) for adjust in ([], wait))
+                self.assertEqual((self.ways(free), self.ways(held)), (["R1", "R2", "R3", "R4"], ["R1", "R2", "R3"]))
+                self.assertEqual([self.stood(done)["P5"].state for done in (free, held)], [state, state])
+                self.assertEqual((self.stood(held)["R4"].state, self.stood(held)["R4"].permits), ("unknown", self.stood(free)["R4"].permits))
 
     def test_where_it_went_never_contradicts_its_standing(self):
         """去向和身份说的是同一件事：不知道的写不知道，不适用的写不适用，都不说成限定范围内能用。"""
@@ -160,7 +169,7 @@ class AskedTest(Adapted):
 
     def test_a_forbidden_relation_is_not_sent(self):
         done = self.made(commission=self.asking({"id": "R8", "force": "forbid", "need": "R2"}))
-        self.assertEqual((self.ways(done), self.stood(done)["R2"].state), (["R1"], "inapplicable"))
+        self.assertEqual((self.ways(done), self.stood(done)["R2"].state), (["R1", "R3", "R4"], "inapplicable"))
 
     def test_taking_back_what_was_fixed_leaves_it_as_it_was(self):
         plain = self.stood(self.made())
@@ -181,6 +190,83 @@ class AskedTest(Adapted):
         plain = said(self.made())
         for commission in (self.listed(("stable", "false")), self.asking({"id": "R8", "force": "forbid", "need": "R1"}), self.said(("does", "剪枝"))):
             self.assertEqual(said(self.made(commission=commission)), plain)
+
+
+class FoundedTest(Adapted):
+    """每一条限制、排除和“已落实”，都指得出手册原文、委托原话或已确认的事实。指不出的不生效。"""
+
+    def table(self, done):
+        return done["files"]["usage"]["table"]
+
+    def serving(self, done):
+        return [item["id"] for item in self.table(done)["directions"] if item.get("serves")]
+
+    def test_an_opening_that_failed_is_not_leaned_on(self):
+        """只准用清单里的，又点名宽窄：自己提搭档那条不成立，不作依据，也不因此整份退回。"""
+        commission = self.listed()
+        commission["asks"].append({"id": "R8", "quote": "旁边放什么、给谁用，都由你们定", "text": "看宽窄", "force": "must", "need": "W1"})
+        done = self.made(commission=commission)
+        self.assertEqual(self.stood(done)["fresh"].state, "inapplicable")
+        self.assertEqual(next(item for item in self.table(done)["variables"] if item["id"] == "entry")["basis"], ["one"])
+
+    def test_an_opening_nobody_asked_for_stays_shut(self):
+        """点名的是动作这一条。动作对照没有人提，它列的入口不跟着打开。"""
+        done = self.made(commission=self.asking({"id": "R8", "force": "must", "need": "A1"}))
+        self.assertNotIn("S3", self.states(done, "entry"))
+        self.assertNotIn("comparePersons", [item["id"] for item in self.made()["files"]["usage"]["declared"]["inputs"]], "没有人说过不做对照，不替人填")
+
+    def test_only_what_rests_on_it_answers_it(self):
+        """高度是高低层次那几条手段要一起动的，算落实。物件本身只是相邻，不算，也不先排。"""
+        for need, want in (("H1", ["R1"]), ("S1", [])):
+            done = self.made(commission=self.asking({"id": "R8", "force": "prefer", "need": need}))
+            self.assertEqual(self.serving(done), want)
+            first = [item["id"] for item in done["files"]["matrix"]["search_directions"] if item["priority"] == 1]
+            self.assertEqual(first, want or self.ways(done))
+        # 手册写明和高度是同一件事的，点它就是点高度。
+        same = self.of(self.book(lambda items, _: items["T1"].update(sameAs="H1")), commission=self.asking({"id": "R8", "force": "prefer", "need": "T1"}))
+        self.assertIn("R1", self.serving(same))
+
+    def test_the_same_place_does_not_mean_one_of_them(self):
+        """两件可选的各有一处，合起来算不算两处没有依据，所以待证。写在同一处还是两处，结论一样。"""
+        rows = []
+        for where in ("base", "side"):
+            commission = self.listed(("selfHold", "true"))
+            commission["things"][0]["facts"] = [{"id": "sides", "text": "没有", "value": "0"}]
+            commission["things"] += [{"id": name, "text": name, "role": "choice", "slots": [slot], "facts": [{"id": "sides", "text": "一处", "value": "1"}]} for name, slot in (("tray", "base"), ("stand", where))]
+            law = self.law(self.made(commission=commission), "rP2")
+            rows.append((law["barred"], law["pending"]))
+        self.assertEqual(rows[0], rows[1])
+        self.assertEqual(rows[0], ([["mate=other"]], [["mate=tray"], ["mate=stand"]]))
+
+    def test_not_going_one_way_leaves_the_question(self):
+        """写明不走一种手段，只关那一种。只有一种手段的，那道题也照留，另找一种。撤回就和原来一样。"""
+        plain = self.made()
+        for path, relation, left in (("P1", "R1", ["P2", "other"]), ("P3", "R2", ["other"])):
+            done = self.made(commission=self.said((f"try{path}", "false")))
+            found = self.stood(done)[path]
+            self.assertEqual((self.ways(done), self.usable(done, f"{relation}.by")), (self.ways(plain), left))
+            self.assertEqual((found.state, f"fact:try{path}" in found.basis, found.lacks), ("inapplicable", True, None))
+            self.assertIn("委托写明不走", found.why)
+            self.assertFalse([item["reason"] for item in self.table(done)["conflicts"] if "待证" in item["reason"] and any(state["state"] == path for state in item["states"])])
+        commission = self.said(("tryP1", "false"))
+        commission["things"][0]["facts"] = [{"id": "tryP1", "text": "走", "value": "true"}]
+        self.assertEqual(self.stood(self.made(commission=commission))["P1"].state, "unknown", "又说走又说不走，是冲突")
+        self.assertEqual(self.stood(self.made()), self.stood(plain))
+
+    def test_what_was_not_said_to_be_a_must_never_becomes_one(self):
+        """强度没有说清的，和只对整批说的，局部解读写成每份必守也不采用，原话照留。"""
+        text = self.commission["text"] + "整体显得利落。其中有一套给老人。"
+        listed = {"requirements": [{"quote": "整体显得利落", "text": "显得利落"}, {"quote": "其中有一套给老人", "text": "有一套给老人", "force": "must", "each": False}], "unsure": []}
+        harder = {"requirements": [{"id": "R1", "fixed": True}, {"id": "R2", "fixed": True}]}
+        commission = {key: value for key, value in self.commission.items() if key != "asks"} | {"text": text}
+        with mock.patch.object(Helper, "answer", new_callable=mock.PropertyMock, side_effect=lambda: listed if len(Helper.asked) == 1 else harder):
+            done = self.made(commission=commission)
+        made = done["files"]["commission"]
+        self.assertEqual(([item["id"] for item in made["fixed"]], made["text"]), ([], text))
+        self.assertEqual([bool(item.get("why")) for item in made["prepared"]["requirements"]], [True, True])
+        refused = "".join(done["files"]["usage"]["declared"]["assist"]["refused"])
+        self.assertIn("强度没有说清", refused)
+        self.assertIn("只对整批说", refused)
 
 
 class SeenTest(Adapted):
@@ -210,6 +296,12 @@ class SeenTest(Adapted):
             states[name] = rules.standings["P2"].state
             self.assertEqual(rules.standings["P1"].state, "inapplicable", "叠高只有一层，和腰上看没看清无关")
         self.assertEqual(states, {"有": "open", "看不出": "unknown", "没有": "inapplicable"})
+
+    def test_a_still_picture_is_not_said_to_prove_what_it_cannot(self):
+        """手册没有写哪项关系凭什么证据，程序不替它分，只把静图认定不了什么写进要观察的问题。"""
+        _, rules = self.worked(self.look("2"))
+        for item in rules.relations.values():
+            self.assertIn("静图认定不了动作过程、实际穿着感受和供给", item.observe)
 
     def test_another_picture_takes_the_old_fact_out(self):
         checked, rules = self.worked(self.look("2", version="2"))
@@ -294,9 +386,9 @@ class HandedTest(Adapted):
 
     def test_planning_goes_by_what_it_reads(self):
         done = self.made()
-        self.assertEqual([item.id for item in self.rules(done).directions], ["R1", "R2"])
+        self.assertEqual([item.id for item in self.rules(done).directions], ["R1", "R2", "R3", "R4"])
         shut = read(self.changed(done, "R2", state="unknown", why="还缺依据"))
-        self.assertEqual([item.id for item in shut.directions], ["R1"])
+        self.assertEqual([item.id for item in shut.directions], ["R1", "R3", "R4"])
         self.assertTrue(any("还缺依据" in item.reason for item in shut.isolated))
         barred = read(self.changed(done, "P1", state="inapplicable", why="事实不满足"))
         self.assertIn("事实不满足", barred.rules.broken({("R1.by", "P1")}))
@@ -319,7 +411,7 @@ class HandedTest(Adapted):
         old = {key: value for key, value in dump(made).items() if key != "standings"}
         found = read(parse(Matrix, old))
         self.assertIsNone(found.standings, "以前没有写的，不替它编")
-        self.assertEqual([item.id for item in found.directions], ["R1", "R2"])
+        self.assertEqual([item.id for item in found.directions], ["R1", "R2", "R3", "R4"])
 
     def test_the_creator_is_not_handed_the_whole_ledger(self):
         done = self.made()
@@ -339,13 +431,13 @@ class BrokenTest(Adapted):
 
     def test_only_what_is_broken_and_what_rests_on_it_stops(self):
         for name, change, off, ways in (
-                ("原文不是同一段", lambda items, rules, _: items["P1"].update(quoteSha256="0" * 64), {"P1"}, ["R1", "R2"]),
-                ("多了不认识的栏", lambda items, rules, _: items["S1"].update(新栏=1), {"S1"}, ["R1", "R2"]),
-                ("不认识的种类", lambda items, rules, _: items["A1"].update(kind="新种类"), {"A1"}, ["R1", "R2"]),
-                ("没有声明", lambda items, rules, made: made["items"].remove(items["A1"]), {"A1"}, ["R1", "R2"]),
-                ("规则的依据断了", lambda items, rules, _: rules["rP1"]["basis"].append("没有这条"), {"P1"}, ["R1", "R2"]),
-                ("要一起动的坏了", lambda items, rules, _: items["T1"].update(quoteSha256="0" * 64), {"T1", "P3"}, ["R1", "R2"]),
-                ("整项关系坏了", lambda items, rules, _: items["R2"].update(quoteSha256="0" * 64), {"R2"}, ["R1"])):
+                ("原文不是同一段", lambda items, rules, _: items["P1"].update(quoteSha256="0" * 64), {"P1"}, ["R1", "R2", "R3", "R4"]),
+                ("多了不认识的栏", lambda items, rules, _: items["S1"].update(新栏=1), {"S1"}, ["R1", "R2", "R3", "R4"]),
+                ("不认识的种类", lambda items, rules, _: items["A1"].update(kind="新种类"), {"A1"}, ["R1", "R2", "R3", "R4"]),
+                ("没有声明", lambda items, rules, made: made["items"].remove(items["A1"]), {"A1"}, ["R1", "R2", "R3", "R4"]),
+                ("规则的依据断了", lambda items, rules, _: rules["rP1"]["basis"].append("没有这条"), {"P1"}, ["R1", "R2", "R3", "R4"]),
+                ("要一起动的坏了", lambda items, rules, _: items["T1"].update(quoteSha256="0" * 64), {"T1", "P3"}, ["R1", "R2", "R3", "R4"]),
+                ("整项关系坏了", lambda items, rules, _: items["R2"].update(quoteSha256="0" * 64), {"R2"}, ["R1", "R3", "R4"])):
             with self.subTest(name):
                 done = self.broken(change)
                 self.assertEqual(done["status"], "OK", done.get("reasons"))
@@ -388,8 +480,12 @@ class BrokenTest(Adapted):
         wait = [{"item": "R2", "change": "hold", "by": "工程方", "basis": "手册没有写明", "text": "一件东西能不能算"}]
         done = self.made(adjust=wait)
         found = self.stood(done)["R2"]
-        self.assertEqual((self.ways(done), found.state, found.permits), (["R1"], "unknown", self.stood(plain)["R2"].permits))
+        self.assertEqual((self.ways(done), found.state, found.permits), (["R1", "R3", "R4"], "unknown", self.stood(plain)["R2"].permits))
         self.assertIn("等专业方确认", found.why)
+        # 手段自己判成什么样，不因为整项在等就抹掉。撤掉哪一项，只恢复哪一项。
+        self.assertEqual(self.stood(done)["P3"].state, self.stood(plain)["P3"].state)
+        both = self.made(adjust=[*wait, {**wait[0], "item": "R3"}])
+        self.assertEqual((self.ways(both), self.ways(self.made(adjust=[{**wait[0], "item": "R3"}]))), (["R1", "R4"], ["R1", "R2", "R4"]))
         self.assertEqual(self.stood(self.made()), self.stood(plain))
 
 

@@ -67,26 +67,25 @@ class ReadTest(ExchangeCase):
         self.assertEqual((self.now.harness.query(done["run_id"])["positions"], self.now.harness.executor.ledger()), ([], {}))
         # 照手册：有真实物品又准许自己提，两条机会都开，入口是它们列出的四处。动作没有对照，那条不开。
         self.assertEqual(self.states(done, "entry"), ["S1", "S2", "H1", "W1"])
-        # 物件本身牵到高低和透光。透光那条手段还列了一个候选身份的条目，它不能反过来挡路。到货先后没有依据，先不派。
-        self.assertEqual(self.ways(done), ["R1", "R2"])
+        # 物件本身牵到高低和透光。透光那条手段还列了一个候选身份的条目，它不能反过来挡路。呼应和到货先后列出的手段走不通，照派，另找手段。
+        self.assertEqual(self.ways(done), ["R1", "R2", "R3", "R4"])
         self.assertEqual(self.usable(done, "R1.by"), ["P1", "P2", "other"])
 
     def test_every_item_is_told_apart(self):
-        found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
+        found = {item["id"]: item["result"] for item in self.made(adjust=[{"item": "R3", "change": "hold", "by": "工程方", "basis": "手册没有写明", "text": "一套里能不能成立"}])["files"]["usage"]["declared"]["entries"]}
         self.assertEqual(set(found), {item["id"] for item in self.claims["items"]})
         self.assertIn("只作条件", found["scope"])
-        # 记号没有单独派题，资格还在，不说成没有用。
+        # 呼应在等确认，记号没有单独派题，资格还在，不说成没有用。
         self.assertIn("有资格", found["K1"])
         self.assertIn("手段", found["P2"])
 
     def test_where_it_was_first_lost_is_told(self):
         """没有派的，写明真正卡在哪里。相邻不相邻不是理由：和入口不相邻的呼应，也要看到它自己的手段为止。"""
         found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
-        self.assertIn("缺依据", found["R4"])
         self.assertIn("待证", found["P5"])
-        self.assertIn("几套之间", found["R3"])
+        self.assertIn("不成立", found["P4"])
         other = {item["id"]: item["result"] for item in self.made(commission=self.said(("does", "剪枝"), ("did", "写字"), ("comparePersons", "true")))["files"]["usage"]["declared"]["entries"]}
-        self.assertIn("几套之间", other["R3"])
+        self.assertIn("不成立", other["P4"])
 
     def test_a_known_person_brings_the_line_about_people(self):
         """委托给了人物的事，相应的专业原文随任务送到。没有给的不带。"""
@@ -144,8 +143,8 @@ class WeighTest(ExchangeCase):
         done = self.made(commission=self.listed(("stable", "true")))
         self.assertIn("待证", self.law(done, "rP1")["result"])
         self.assertNotIn("P1", self.usable(done, "R1.by"))
-        # 不知道不等于不行：这一项照派，缺什么写给创作者。到货先后他补不了，不派。
-        self.assertEqual(self.ways(done), ["R1", "R2"])
+        # 不知道不等于不行：这一项照派，缺什么写给创作者。到货先后他补不了，那条手段先不采用。
+        self.assertEqual(self.ways(done), ["R1", "R2", "R3", "R4"])
         self.assertTrue(any("叠高现在缺依据" in item["text"] for axis in done["files"]["matrix"]["dimensions"] if axis["id"] == "R1.by" for item in axis["states"]))
 
     def test_what_the_creator_picks_is_carried_as_a_condition(self):
@@ -158,7 +157,7 @@ class WeighTest(ExchangeCase):
     def test_two_answers_that_differ_are_never_taken(self):
         # 对象由创作者挑也不能把互相矛盾的事实当成能成立。
         done = self.made(commission=self.said(("propped", "true"), ("window", "true"), ("window", "false")))
-        self.assertNotIn("R4", self.ways(done))
+        self.assertNotIn("P5", self.usable(done, "R4.by"))
         self.assertTrue(any(item["id"] == "window" and "有冲突" in item["text"] for item in done["files"]["usage"]["declared"]["unresolved"]))
 
     def test_a_value_of_the_wrong_kind_is_not_a_fact(self):
@@ -195,9 +194,8 @@ class ChangeTest(ExchangeCase):
     def test_other_work_opens_another_way_in(self):
         done = self.made(commission=self.said(("does", "剪枝"), ("did", "写字"), ("comparePersons", "true")))
         self.assertIn("S3", self.states(done, "entry"))
-        # 它牵到几套之间的呼应。一格只交一套，这一项放到几份之间比，不硬派给一格。
-        self.assertNotIn("R3", self.ways(done))
-        self.assertTrue(any(line.startswith("关系 R3") for line in done["files"]["usage"]["declared"]["left_out"]))
+        # 它牵到几套之间的呼应。一格只交一套，跨套传记号这一种用不上，另找手段。
+        self.assertEqual(self.usable(done, "R3.by"), ["other"])
 
     def test_a_pause_is_taken_back_whole(self):
         plain = self.made()
@@ -222,7 +220,7 @@ class ChangeTest(ExchangeCase):
         self.assertEqual(done["files"]["matrix"]["dimensions"], self.made()["files"]["matrix"]["dimensions"])
 
     def test_the_chosen_way_reaches_the_creator_in_its_own_words(self):
-        done = self.made()
+        done = self.made(adjust=[{"item": name, "change": "hold", "by": "工程方", "basis": "手册没有写明", "text": "一套里能不能成立"} for name in ("R3", "R4")])
         _, texts = self.received(done, "r")
         quotes, chosen = {item["id"]: item["quote"] for item in self.listing["entries"]}, {state["state"] for task in done["tasks"] for state in task["states"]}
         self.assertTrue(chosen & {"P1", "P2", "P3"} and chosen & {"S1", "S2", "H1", "W1"})
@@ -286,8 +284,8 @@ class PlainTest(ExchangeCase):
         silent, free, tight, again = (self.made(commission=item) for item in (plain, told, only, plain))
         self.assertEqual(self.results(silent), self.results(free))
         self.assertEqual(self.states(silent, "entry"), ["S1", "S2", "H1", "W1"])
-        # 照手册：两层和两面都由创作者挑东西来满足，可以走；到货先后要供给依据，创作者补不了；几套之间的不派。
-        self.assertEqual([self.results(silent)[name][:4] for name in ("P1", "P2", "P5")], ["进入构造", "进入构造", "没有派："])
+        # 照手册：两层和两面都由创作者挑东西来满足，可以走；到货先后要供给依据，创作者补不了，先不采用。
+        self.assertEqual([self.results(silent)[name][:4] for name in ("P1", "P2", "P5")], ["进入构造", "进入构造", "待证，先"])
         self.assertNotIn("W1", self.states(tight, "entry"))
         self.assertNotIn("进入构造", self.results(tight)["P1"])
         self.assertEqual(self.results(again), self.results(silent))
@@ -297,7 +295,7 @@ class PlainTest(ExchangeCase):
         self.assertEqual([item["files"]["commission"]["prepared"].get("browse") for item in (silent, free, tight)], ["all", "all", None])
 
     def test_two_views_of_one_thing_are_one_thing(self):
-        """写明一件的，正反两张图、换了次序都是一件，两张都送到。写明两件的是两件。只有图的，一张两张都不凭张数推断：只凭委托的文字问一次，引得出原句才算。"""
+        """写明一件的，正反两张图、换了次序都是一件，两张都送到。写明两件的是两件，是配成一套还是一盘货，件数说明不了，没写明就问。只有图的，一张两张都不凭张数推断：只凭委托的文字问一次，引得出原句才算。"""
         from harness.controlled import draw
         paths = {}
         for name in ("front", "back"):
@@ -314,7 +312,14 @@ class PlainTest(ExchangeCase):
             self.assertEqual((self.value(done, "anchorCount"), self.value(done, "briefKind")), ([1], ["singleLook"]))
             self.assertEqual([item["source"] for item in done["files"]["commission"]["images"]], ["front", "back"][::order])
         two = got([vase, {**vase, "id": "bowl", "text": "陶碗"}])
-        self.assertEqual((self.value(two, "anchorCount"), self.value(two, "briefKind")), ([2], ["rangeLook"]))
+        self.assertEqual((self.value(two, "anchorCount"), self.value(two, "briefKind")), ([2], []))
+        self.assertTrue(Helper.asked and all("briefKind" in text for text in Helper.asked))
+        Helper.asked.clear()
+        one = self.quiet(images=shots, things=[vase, {**vase, "id": "bowl", "text": "陶碗"}])
+        commission, files = intake.attach({**one, "facts": [*one["facts"], {"id": "briefKind", "text": "配成一套", "value": "singleLook"}]}, self.home)
+        told = self.made(commission=commission, paths=files)
+        # 手册写的是至少一件，两件配成一套同样开这两项机会。
+        self.assertEqual(self.states(told, "entry"), ["S1", "S2", "H1", "W1"])
         self.assertEqual(Helper.asked, [])
         for shown in (shots[:1], shots):
             Helper.asked.clear()

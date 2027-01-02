@@ -237,6 +237,12 @@ FORCES = {"must": "必须", "forbid": "不许", "prefer": "偏好", "reference":
 SOFT = ("prefer", "reference", "open")
 
 
+def raised(item: Requirement, fate: Fate) -> list[str]:
+    """一条要求的去向里，比委托说的更硬的几处。偏好、参考、留给创作者定的，和强度没有说清的，都不能变成必须做到。只对整批说的，不能变成每份都守。"""
+    hard = [told for told, value in (("固定条件", fate.fixed), ("必保任务", fate.required), ("约定作用", fate.wanted), ("几份之间必须一起变", fate.between)) if value]
+    return hard if item.force in (None, *SOFT) else ["每份都守的固定条件"] if fate.fixed and item.each is False else []
+
+
 def strength(item: Requirement) -> str:
     """这条要求有多强、管每一份还是整批，写给要读它的一方。没有定的写没有说清，不替用户加重或放宽。"""
     return FORCES.get(item.force, "强度没有说清") + {True: "，每一份都要", False: "，只对整批说", None: ""}[item.each if item.force in ("must", "forbid", None) else None]
@@ -727,10 +733,9 @@ def _requirements(table: Table, requirements: tuple[Requirement, ...], count: Co
     wrong += [f"要求 {name} 不在清单里" for name in sorted(set(fates) - set(known))]
     for name, item in known.items():
         fate = fates.get(name)
-        # 偏好、参考和留给创作者定的，四个去处都不能把它变成必须做到的。
-        if fate and item.force in SOFT and (up := [told for told, value in (
-                ("固定条件", fate.fixed), ("必保任务", fate.required), ("约定作用", fate.wanted), ("几份之间必须一起变", fate.between)) if value]):
-            wrong.append(f"要求 {name}“{item.text}”委托说的是{FORCES[item.force]}，却写成了{'、'.join(up)}。改写进 open，或挂在相关方向的 serves")
+        # 强度没有说清的不在这里拦，免得一条停掉整张，由 prepare 逐条告诉人。
+        if fate and item.force and (up := raised(item, fate)):
+            wrong.append(f"要求 {name}“{item.text}”委托说的是{strength(item)}，却写成了{'、'.join(up)}。改写进 open，或挂在相关方向的 serves")
         if item.distinct and count.said:
             continue
         if not fate or not (fate.fixed or fate.required or fate.wanted or fate.open or fate.between or fate.minor is not None or fate.why):

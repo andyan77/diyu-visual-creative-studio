@@ -384,8 +384,9 @@ def work(declared: Declared, commission: Commission, requirements: tuple[Require
         if law.force == "usual":
             line["result"] = "惯例，只作建议，不排除任何取法"
         elif law.entry not in alive or on("law", law.id) is not True:
-            line["result"] = "这条约束的适用条件待证，先不放行" if law.entry not in stopped and None in (on("law", law.id), on("entry", law.entry)) else "这次不适用"
-            if "待证" in line["result"] and all(name in pool for name in triggered):
+            waiting = law.entry not in stopped and None in (on("law", law.id), on("entry", law.entry))
+            line["result"] = "这条约束的适用条件待证，先不放行" if waiting else "这次不适用"
+            if waiting and all(name in pool for name in triggered):
                 conflicts.append(Conflict(tuple(when), f"待证：{law.why}，这条用不用得上还没有依据"))
                 line["pending"] = [[dump_(item) for item in when]]
         elif len(triggered) < len(when) or any(name not in pool or state not in pool[name] for name, state in triggered.items()) or any(settled.get(name, state) != state for name, state in triggered.items()):
