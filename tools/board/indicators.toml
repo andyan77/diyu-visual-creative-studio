@@ -1510,6 +1510,7 @@ layer = "sys"
 lines = [1, 2]
 works = [2, 3]
 title = "相邻不相邻不判资格，一条手段要几套不说整项不行"
+na = "用户 2027-01-01 改了口径：手段都走不通的关系照派、另找手段，整项先不派只凭待确认的数据，由 02-25 取代"
 expect = "去掉或连满相邻引用，身份不变。列出的手段都要几套的记待核，写明资料没有说清。多列一条一套里走得通的就放行。改编号结论不变"
 clause = "M2 承接的基础责任，规则判断贯通到矩阵"
 since = 2027-01-01T08:39:39-08:00
@@ -1558,6 +1559,34 @@ since = 2027-01-01T08:39:39-08:00
 tests = ["studio.test_adapted.SeenTest.*"]
 code = ["src/studio/intake.py", "src/studio/pcm.py"]
 down = ["05", "06"]
+
+[[indicator]]
+id = "02-25"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "相邻不判资格，手段走不通不停整项，整项先不派只凭待确认的数据"
+expect = "去掉或连满相邻引用，身份不变。列出的手段都走不通的，关系照派，另找手段。供给不知道、不满足、满足，派不派都一样。附上待确认数据才停，手段自己的判断照写，撤掉哪一项只恢复哪一项。改编号结论不变"
+clause = "M2 承接的基础责任，规则判断贯通到矩阵；用户 2027-01-01 决定"
+since = 2027-01-01T18:00:00-08:00
+tests = ["studio.test_adapted.OpenTest.*", "studio.test_adapted.BrokenTest.test_waiting*"]
+code = ["src/studio/pcm.py"]
+down = ["03", "04"]
+
+[[indicator]]
+id = "02-26"
+node = "02"
+layer = "sys"
+lines = [1, 4]
+works = [2, 3]
+title = "每一条限制、排除和“已落实”都指得出依据"
+expect = "依据只能是资料原文、用户原话或已确认的事实。没有成立的机会不开入口，相邻不算落实，同一部位不当成互斥，两件以上不猜类型，强度没有说清的不升成必须，写明不走一种手段只关那一种，静图认定不了的写明"
+clause = "用户 2027-01-01 定的验收标准"
+since = 2027-01-01T18:00:00-08:00
+tests = ["studio.test_adapted.FoundedTest.*", "studio.test_adapted.SeenTest.test_a_still*", "studio.test_exchange.PlainTest.test_two_views*", "studio.test_prepare.CheckedTest.test_a_must_nobody*"]
+code = ["src/studio/pcm.py", "src/studio/adapt.py", "src/studio/table.py", "src/studio/declared.py"]
+down = ["03", "05"]
 
 [[indicator]]
 id = "03-7"
