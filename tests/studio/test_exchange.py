@@ -83,8 +83,9 @@ class ReadTest(ExchangeCase):
         """没有派的，写明真正卡在哪里。相邻不相邻不是理由：和入口不相邻的呼应，也要看到它自己的手段为止。"""
         found = {item["id"]: item["result"] for item in self.made()["files"]["usage"]["declared"]["entries"]}
         self.assertIn("待证", found["P5"])
-        self.assertIn("不成立", found["P4"])
-        other = {item["id"]: item["result"] for item in self.made(commission=self.said(("does", "剪枝"), ("did", "写字"), ("comparePersons", "true")))["files"]["usage"]["declared"]["entries"]}
+        # 手册说的是一共摆几套。没有人说只有一套，所以不是不成立，只是排不进只交一套的任务。
+        self.assertIn("没有排进只交一套的任务", found["P4"])
+        other = {item["id"]: item["result"] for item in self.made(commission=self.said(("sets", "1")))["files"]["usage"]["declared"]["entries"]}
         self.assertIn("不成立", other["P4"])
 
     def test_a_known_person_brings_the_line_about_people(self):
@@ -125,6 +126,30 @@ class ReadTest(ExchangeCase):
                 self.assertNotEqual(main(), 0)
             self.assertIn("不是获准的那一份", said.getvalue())
             self.assertFalse(Path(folder, "out", "matrix.json").exists())
+
+    def test_what_waits_beside_the_claims_comes_along(self):
+        """等专业方确认的几项放在声明旁边，照常执行就带上，不用记得写参数。撤一条只恢复那一项，写了 --adjust 的以它为准。"""
+        wait = [{"item": name, "change": "hold", "by": "工程方", "basis": "手册没有写明", "text": "一套里能不能成立"} for name in ("R3", "R4")]
+
+        def prepare(folder, beside, asked=None):
+            home = Path(folder)
+            for name in ("commission.json", "material.md", "inventory.json", "declarations.json", "grant.json"):
+                (home / name).write_bytes((HERE / name).read_bytes())
+            for name, rows in (("declarations.adjust.json", beside), ("asked.json", asked)):
+                if rows is not None:
+                    (home / name).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            arguments = ["studio", "--home", folder + "/data", "prepare", "--run", "x", *(part for name, file in (
+                ("commission", "commission.json"), ("material", "material.md"), ("inventory", "inventory.json"), ("declared", "declarations.json"), ("grant", "grant.json"))
+                for part in (f"--{name}", str(home / file))), "--expert", "搭配专家", "--out", folder + "/out", *(["--adjust", str(home / "asked.json")] if asked is not None else [])]
+            with mock.patch("sys.argv", arguments), redirect_stdout(io.StringIO()) as said, redirect_stderr(said):
+                self.assertEqual(main(), 0, said.getvalue())
+            return [item["id"] for item in json.loads((home / "out" / "matrix.json").read_text(encoding="utf-8"))["search_directions"]], said.getvalue()
+        for beside, asked, ways, told in (
+                (None, None, ["R1", "R2", "R3", "R4"], False), (wait, None, ["R1", "R2"], True), (wait[:1], None, ["R1", "R2", "R4"], True),
+                (wait, [{**wait[0], "item": "R2"}], ["R1"], True), (wait, [{**wait[0], "change": "limit"}, {**wait[1], "change": "limit"}], ["R1", "R2", "R3", "R4"], False)):
+            with self.subTest(beside=beside, asked=asked), tempfile.TemporaryDirectory() as folder:
+                got, said = prepare(folder, beside, asked)
+                self.assertEqual((got, "自动带上了" in said), (ways, told))
 
 
 class WeighTest(ExchangeCase):

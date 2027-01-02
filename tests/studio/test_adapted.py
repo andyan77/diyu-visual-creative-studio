@@ -15,7 +15,7 @@ from test_exchange import ExchangeCase
 from cie.matrix import read
 from contracts.codec import ContractError, digest, dump, parse, text_digest
 from contracts.search import Commission, Matrix
-from studio import table
+from studio import experts, table
 
 TRUE = {"op": "eq", "value": True}
 SEEN = {"source": "花瓶照片", "version": "1"}
@@ -93,10 +93,16 @@ class OpenTest(Adapted):
         self.assertEqual((found["P1"].joint, found["P1"].alternatives, found["P1"].hold, found["R1"].paths), (("H1", "W1"), ("C1",), ("T1",), ("P1", "P2")))
 
     def test_one_way_needing_several_sets_does_not_settle_the_relation(self):
-        """呼应这一项，手册只列了跨套传记号，要两套。这只说明这一种不行，整项照派，另找手段，不用一套冒充。"""
+        """呼应这一项，手册只列了跨套传记号，要两套。一项任务只交一套，排不进去。资格照留，整项照派，另找手段，不用一套冒充。"""
         done = self.made()
         found = self.stood(done)
-        self.assertEqual((found["P4"].state, found["R3"].state), ("inapplicable", "limited"))
+        self.assertEqual((found["P4"].state, found["R3"].state), ("limited", "limited"))
+        self.assertIn("2 套以上", found["P4"].why)
+        self.assertFalse(self.law(done, "rP4").get("facts"), "没有人说过一共几套，不替人填")
+        # 写明一共两套，和没有写一样排不进。写明只有一套，才是不成立。
+        for sets, state in (("2", "limited"), ("1", "inapplicable")):
+            told = self.made(commission=self.said(("sets", sets)))
+            self.assertEqual((self.stood(told)["P4"].state, self.usable(told, "R3.by"), self.ways(told)), (state, ["other"], self.ways(done)))
         self.assertEqual((found["R3"].permits, found["R3"].paths), (("compute", "condition", "free", "observe", "inspire"), ("P4",)))
         self.assertEqual(self.usable(done, "R3.by"), ["other"])
         # 手册多列一种一套里就走得通的，多一种可选，别的不变。
@@ -117,7 +123,7 @@ class OpenTest(Adapted):
     def test_where_it_went_never_contradicts_its_standing(self):
         """去向和身份说的是同一件事：不知道的写不知道，不适用的写不适用，都不说成限定范围内能用。"""
         want = {"unknown": {"unclear"}, "inapplicable": {"none"}, "limited": {"limited"}, "fixed": {"fixed"}, "open": {"open", "idle"}}
-        for commission in (self.said(), self.asking({"id": "A9", "force": "forbid", "states": [{"dimension": "R1", "state": "P1"}]})):
+        for commission in (self.said(("sets", "1")), self.asking({"id": "A9", "force": "forbid", "states": [{"dimension": "R1", "state": "P1"}]})):
             self.setUp()
             done = self.made(commission=commission)
             went = {item["id"]: item["use"] for item in done["files"]["usage"]["table"]["entries"]}
@@ -267,6 +273,122 @@ class FoundedTest(Adapted):
         refused = "".join(done["files"]["usage"]["declared"]["assist"]["refused"])
         self.assertIn("强度没有说清", refused)
         self.assertIn("只对整批说", refused)
+
+
+class OnceTest(Adapted):
+    """一个条目这次能不能用只判一次，切入处、操作和算不算落实都读这个结果。"""
+
+    def table(self, done):
+        return done["files"]["usage"]["table"]
+
+    def moves(self, done):
+        return {item["relation"]: item["operators"][0]["op"] for item in done["files"]["matrix"]["search_directions"]}
+
+    def serving(self, done):
+        return [item["id"] for item in self.table(done)["directions"] if item.get("serves")]
+
+    def told(self, done, name):
+        return "".join(item["text"] for item in done["files"]["usage"]["declared"]["unresolved"] if item["id"] == name)
+
+    def hold(self, name, change="hold"):
+        return [{"item": name, "change": change, "by": "工程方", "basis": "等确认", "text": "还没有定"}]
+
+    def test_a_stopped_move_is_not_sent(self):
+        """停用的、等确认的、委托不许的操作，任务里一个也没有。别的操作接着用，那几项关系不少。撤掉就恢复。"""
+        plain = self.moves(self.made())
+        self.assertIn("Vary", plain.values())
+        both = lambda items, _: [item.update(operations=["opVary", "opRecombine"]) for item in items.values() if item.get("operations")]
+        for adjust, commission in ((self.hold("opVary", "stop"), self.said()), (self.hold("opVary"), self.said()), ((), self.asking({"id": "R8", "force": "forbid", "need": "opVary"}))):
+            with self.subTest(adjust=adjust):
+                self.setUp()
+                moves = self.moves(self.of(self.book(both), adjust=adjust, commission=commission))
+                self.assertEqual((set(moves), set(moves.values())), (set(plain), {"Recombine"}))
+        self.setUp()
+        self.assertEqual(self.moves(self.made()), plain)
+        # 只准变化的几项，变化停了就没有准许的操作，写明原因，不偷偷补一种。
+        done = self.made(adjust=self.hold("opVary", "stop"))
+        self.assertEqual(self.moves(done), {"R1": "Recombine"})
+        self.assertIn("一种准许的操作也没有", self.stood(done)["R2"].why)
+
+    def test_a_liking_that_cannot_be_met_stops_nothing_else(self):
+        """偏好的手段不成立、缺依据、要几套、停用、所在的关系还在等：别的照做，写明这一条没有采用，原话照留，也不说已经落实。"""
+        like = lambda need, **more: {"id": "R8", "force": "prefer", "need": need, **more}
+        cases = (
+            ("P1", self.listed(("stable", "false"), ("tiers", "2")), ()), ("P1", self.listed(), ()), ("P5", self.said(), ()), ("P4", self.said(), ()), ("P3", self.said(), self.hold("P3", "stop")),
+            ("P1", self.said(), self.hold("R1")), ("P1", self.asking({"id": "R7", "force": "must", "states": [{"dimension": "R1", "state": "P2"}]}), ()), ("P4", self.said(), self.hold("R3")), ("R3", self.said(), self.hold("R3")))
+        for need, base, adjust in cases:
+            with self.subTest(need=need, adjust=adjust):
+                self.setUp()
+                plain = self.made(commission=base, adjust=adjust)
+                wanted = copy.deepcopy(base)
+                wanted["asks"].append({"quote": "旁边放什么、给谁用，都由你们定", "text": "试一试", **like(need)})
+                done = self.made(commission=wanted, adjust=adjust)
+                self.assertEqual((self.ways(done), self.states(done, "entry"), self.serving(done)), (self.ways(plain), self.states(plain, "entry"), []))
+                self.assertIn("只是偏好，别的照做", self.told(done, "R8"))
+                self.assertTrue(any(item["id"] == "R8" and "试一试" in item["open"] for item in done["files"]["commission"]["prepared"]["requirements"]))
+
+    def test_an_entry_or_a_variable_that_fails_is_only_left_out(self):
+        """资料给切入处或变量自己写了规则，不成立时只是不用它，别的照做，不整份退回。"""
+        for name in ("S1", "H1"):
+            def rule(items, claims):
+                one = copy.deepcopy(next(item for item in claims["rules"] if item["scope"] == "P1"))
+                claims["rules"].append({**one, "id": "rX", "scope": name, "when": {"all": [{"ref": "anchorCount", "op": "gte", "value": 1}]}, "requires": {"all": [{"ref": "anchorCount", "op": "gte", "value": 5}]}})
+            with self.subTest(name=name):
+                self.setUp()
+                plain = self.ways(self.made())
+                done = self.of(self.book(rule))
+                self.assertEqual((self.ways(done), self.stood(done)[name].state), (plain, "inapplicable"))
+                self.assertNotIn(name, self.states(done, "entry"))
+
+    def test_a_must_is_a_gap_until_it_is_known_to_fail(self):
+        """必须的，还不知道做不做得成就是缺口，别的照做。确认做不成才停下，用委托的话说清冲突。"""
+        def asked(base, **more):
+            base["asks"].append({"id": "R8", "quote": "旁边放什么、给谁用，都由你们定", "text": "一定要叠高", "force": "must", "need": "P1"})
+            return self.adapt(commission=base, **more)
+        done = asked(self.listed())
+        self.assertEqual((done["status"], self.serving(done)), ("OK", []))
+        self.assertIn("仍是缺口", self.told(done, "R8"))
+        for base, adjust in ((self.listed(("stable", "false"), ("tiers", "2")), ()), (self.said(), self.hold("P1", "stop"))):
+            done = asked(base, adjust=adjust)
+            self.assertNotEqual(done["status"], "OK")
+            self.assertFalse(done.get("files", {}).get("matrix"))
+            self.assertIn("一定要叠高", "".join(done["reasons"]))
+            self.assertNotIn("变量以它为依据", "".join(done["reasons"]))
+
+    def test_only_what_was_sent_counts_as_answered(self):
+        """高度经叠高和两边分别调连到高低层次。两种都没有排进去，就不算落实，也不先排。"""
+        like = {"id": "R8", "quote": "旁边放什么、给谁用，都由你们定", "text": "看高度", "force": "prefer", "need": "H1"}
+        forbid = [{"id": f"N{n}", "quote": "陶瓶不能换", "text": f"不许 {path}", "force": "forbid", "states": [{"dimension": "R1", "state": path}]} for n, path in enumerate(("P1", "P2"))]
+        for base, want in ((self.said(), ["R1"]), (self.listed(("stable", "false"), ("tiers", "1"), ("sides", "1"), ("selfHold", "true")), []), (self.said(("tryP1", "false"), ("tryP2", "false")), [])):
+            self.setUp()
+            base["asks"].append(like)
+            self.assertEqual(self.serving(self.made(commission=base)), want)
+        self.setUp()
+        base = self.said()
+        base["asks"] += [like, *forbid]
+        done = self.made(commission=base)
+        way = next(item for item in self.table(done)["directions"] if item["id"] == "R1")
+        self.assertEqual((self.serving(done), way["operators"][0].get("fills") or []), ([], []))
+
+    def test_a_limit_goes_with_what_uses_it(self):
+        """限定一种操作或一个切入处，原话随用到它的任务送到，别的任务没有。"""
+        done = self.made(adjust=[{**self.hold("opVary", "limit")[0], "text": "只许小幅"}, {**self.hold("S1", "limit")[0], "text": "只看正面"}])
+        for item in done["files"]["matrix"]["search_directions"]:
+            self.assertEqual("只许小幅" in item["operators"][0]["text"], item["operators"][0]["op"] == "Vary")
+        entry = next(item for item in done["files"]["matrix"]["dimensions"] if item["id"] == "entry")
+        self.assertEqual([state["id"] for state in entry["states"] if "只看正面" in state["text"]], ["S1"])
+
+    def test_the_norm_is_read_from_its_fields(self):
+        """只许白底、禁道具和接哪一类委托，读配置的字段，不从名字和字句里认。"""
+        value = lambda done, name: [each["value"] for item in done["files"]["usage"]["declared"]["inputs"] if item["id"] == name for each in item["values"]]
+        norm = experts.NORMS["搭配专家"]
+        add = lambda items, claims: claims["inputs"].extend({**truth(name, "scope", "commission")} for name in ("whiteOnly", "propBan"))
+        for text in (norm.text, tuple(line.replace("纯白", "只用白色").replace("禁止", "不得出现") for line in norm.text)):
+            self.setUp()
+            with mock.patch.dict(experts.NORMS, {"搭配专家": replace(norm, text=text)}):
+                done = self.of(self.book(add))
+            self.assertEqual((value(done, "whiteOnly"), value(done, "propBan"), value(done, "briefKind")), ([True], [True], ["singleLook"]))
+        self.assertIsNone(experts.WORKS.get("不做搭配的专家"))
 
 
 class SeenTest(Adapted):

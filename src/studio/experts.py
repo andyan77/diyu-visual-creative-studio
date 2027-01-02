@@ -14,11 +14,16 @@ from contracts.search import Display, Matrix, View
 
 @dataclass(frozen=True)
 class Norm:
-    """text 是规范原文，look 是请不看方案的一方写下画面里的哪些事实，view 是每案必有的那张图。"""
+    """text 是规范原文，look 是请不看方案的一方写下画面里的哪些事实，view 是每案必有的那张图。
+
+    white 是只许白底，bare 是不许场景道具。程序只读这两项，不从原文的字句里认。
+    """
 
     text: tuple[str, ...]
     look: str
     view: View
+    white: bool = False
+    bare: bool = False
 
 
 # 必有的那张图要写明这一句。规范只管头到脚完整，不管从哪个角度拍。背景要求在规范正文里，不靠它认。
@@ -58,9 +63,11 @@ NORMS = {
         ),
         "背景和地面各是什么颜色、有没有墙面、地平线、景物或渐变色块。除了人，和穿在身上、戴着、背着、提着的东西，画面里还有什么，手里拿着什么。"
         "头顶和双脚是不是都在画面里，哪里被裁掉",
-        View("full", f"全身，{WHOLE}，背景纯白", "全身"),
+        View("full", f"全身，{WHOLE}，背景纯白", "全身"), white=True, bare=True,
     ),
 }
+# 只做一件核心商品时，这位专家接的是声明里的哪一类委托。没有列出的不从名字里猜，由委托写明。
+WORKS = {"搭配专家": "singleLook", "买手专家": "singleBuy"}
 
 
 def assigned(matrix: Matrix, expert: str) -> Matrix:

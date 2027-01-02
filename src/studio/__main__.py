@@ -66,7 +66,7 @@ def arguments() -> argparse.Namespace:
     command.add_argument("--inventory", type=Path, help="资料方自己给的条目清单，不写就请模型列一次")
     command.add_argument("--declared-sha256", help="获准那一份专业声明文件的校验值。写了就先核对，不是那一份就不用。原文和摘要一起换过的，只有这样认得出")
     command.add_argument("--declared", type=Path, help="这版资料的专业声明，由专业方确认。写了就由程序逐案求值，只有声明里没有的才请模型看")
-    command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用或改适用范围")
+    command.add_argument("--adjust", type=Path, help="只在本次有效的临时调整：增加、停用、改适用范围或先等确认。专业声明旁边的同名 .adjust.json 会自动带上，不用再写")
     command.add_argument("--before", type=Path, help="上一次的 usage.json 或 intake.json。写了就列出委托和资料各变了什么")
     command.add_argument("--intake", action="store_true", help="只做委托接收：列出每条要求和依据、数目、分交、还没有澄清的，写出 intake.json 就停。之后去掉它再执行一次，接着往下做，问过的不再问")
     command.add_argument("--confirm", metavar="依据", help="看过要求清单和委托原文，确认要求列全了，写一句依据")
@@ -151,6 +151,20 @@ def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def adjusting(declared: Path | None, asked: Path | None) -> tuple[list, list[str]]:
+    """这次用的临时调整，和要告诉人的话。专业声明旁边放了同名的 .adjust.json，就自动带上，不靠人记得写参数。
+
+    它跟着那一版声明走，不写进声明。撤一条就删一条。--adjust 写了同一个条目的，以 --adjust 为准。
+    """
+    mine = load(asked) if asked else []
+    beside = declared.with_suffix(".adjust.json") if declared else None
+    if not beside or not beside.is_file() or asked and asked.resolve() == beside.resolve():
+        return mine, []
+    named = {item.get("item") for item in mine if isinstance(item, dict)} if isinstance(mine, list) else set()
+    found = [item for item in parse(tuple[dict[str, object], ...], load(beside), beside.name) if item.get("item") not in named]
+    return [*found, *mine], [f"自动带上了专业声明旁边的 {beside.name}：{'、'.join(str(item.get('item')) for item in found)}。撤掉哪一条就恢复哪一条"] if found else []
+
+
 def adapted(studio: Studio, options: argparse.Namespace) -> dict:
     """执行 prepare 并把结果写进 --out。别的运行写在那里的不覆盖。"""
     out = options.out.expanduser().resolve()
@@ -163,12 +177,15 @@ def adapted(studio: Studio, options: argparse.Namespace) -> dict:
     if options.declared_sha256 and (not options.declared or hashlib.sha256(options.declared.read_bytes()).hexdigest() != options.declared_sha256.lower()):
         raise Refused("INVALID_INPUT", "专业声明不是获准的那一份：文件的校验值对不上")
     commission, paths = attach(load(options.commission), options.commission.resolve().parent)
+    adjust, brought = adjusting(options.declared, options.adjust)
     result = studio.prepare(
         options.run, commission, {
             "name": options.material_name or options.material.stem, "version": options.material_version, "text": options.material.read_text(encoding="utf-8")},
-        load(options.grant), options.expert, *(load(path) if path else default for path, default in (
-            (options.inventory, None), (options.adjust, ()), (options.before, None))), paths=paths, confirm=options.confirm, stand_in=options.rehearse,
+        load(options.grant), options.expert, load(options.inventory) if options.inventory else None, adjust, load(options.before) if options.before else None,
+        paths=paths, confirm=options.confirm, stand_in=options.rehearse,
         declared=load(options.declared) if options.declared else None, intake=options.intake)
+    if brought:
+        result["notices"] = [*brought, *result.get("notices", ())]
     files = result.pop("files", {})
     if files:
         # 图片仍只写本机路径，相对结果目录，所以这份委托可以直接交给 run。

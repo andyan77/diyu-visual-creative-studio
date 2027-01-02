@@ -1589,6 +1589,20 @@ code = ["src/studio/pcm.py", "src/studio/adapt.py", "src/studio/table.py", "src/
 down = ["03", "05"]
 
 [[indicator]]
+id = "02-27"
+node = "02"
+layer = "sys"
+lines = [1, 2]
+works = [2, 3]
+title = "一个条目这次能不能用只判一次，派什么、算不算落实都照它"
+expect = "停用、等确认、委托不许的操作不派，撤掉就恢复。偏好做不成只说明不采用，别的照做；必须的是缺口，确认做不成才停。没有排进任务的手段不算落实。没有人写的套数不填。声明旁边的待确认数据自动带上，能逐条撤"
+clause = "同上标准；实施方案“局部缺口”"
+since = 2027-01-01T23:00:00-08:00
+tests = ["studio.test_adapted.OnceTest.*", "studio.test_adapted.OpenTest.test_one_way*", "studio.test_exchange.ReadTest.test_what_waits*"]
+code = ["src/studio/pcm.py", "src/studio/__main__.py", "src/studio/experts.py"]
+down = ["03", "05"]
+
+[[indicator]]
 id = "03-7"
 node = "03"
 layer = "sys"
