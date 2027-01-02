@@ -176,12 +176,6 @@ def picks(rule: Rule, inputs: dict[str, Input]) -> set[str]:
     return {name for leaf in leaves(rule.when) for name in refs(leaf) if inputs[name].source == "proposed_path" and inputs[name].type == "boolean"}
 
 
-def several(rule: Rule, inputs: dict[str, Input]) -> int:
-    """这条手段写明至少要几套合起来才做得成。没有这样写的为 0。说的是整个序列，不是一项任务交几套。"""
-    return max((leaf["value"] for leaf in leaves(rule.requires) if leaf.get("op") == "gte" and isinstance(leaf.get("value"), int) and leaf["value"] > 1
-                and (item := inputs.get(leaf["ref"])) and item.source == "proposed_path" and item.unit == "套"), default=0)
-
-
 def undecided(tree, given) -> list[dict]:
     """还定不了的条件里，仍能改变结果的那几条叶子。已经成立、或已经排除的分支不再问。几条合起来才定得了的，逐条都在。"""
     if holds(tree, given) is not None:
@@ -586,11 +580,15 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     core = {item.id: case.things.get(item.id, {}) for item in commission.things if item.role == "core"}
     mates = {item.id: case.things.get(item.id, {}) for item in choices}
 
-    def tried(path: str, mate: str | None, hope=hope, chosen: bool = True) -> tuple[Verdict, str]:
+    # 说整个序列有几套的那几条输入。一项任务只交一套，是另一回事。
+    sets = {item.id for item in made.inputs if item.source == "proposed_path" and item.unit == "套"}
+
+    def tried(path: str, mate: str | None, hope=hope, chosen: bool = True, alone: bool = False) -> tuple[Verdict, str]:
         """选了这条手段，成不成立。逐个对象各自核，不把一件的尺寸和另一件的能力拼在一起。返回判断和还要满足什么。
 
         chosen 为假是没有替谁选它：委托提出来的才算触发，没有提出的是没有触发，和触发之后缺依据是两回事。
         委托自己写明走不走的，以委托为准：写明不走就是没有触发，只关这一条。
+        alone 为真是只看一套，问它离了别的几套还成不成立。
         """
         rule, taken = rules[path], {name: [chosen] for name in picks(rules[path], inputs)}
         if extra := changes[path].needs if path in changes else ():
@@ -599,7 +597,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         objects = {**core, **(mates if mate != OTHER else {})}
         found, terms = [], {}
         for facts_ in (*objects.values(), *([{}] if open_ or not objects else [])):
-            said = {**taken, **{name: [*case.said.get(name, ()), *facts_.get(name, ())] for name in {*case.said, *facts_}}}
+            said = {**taken, **{name: [*case.said.get(name, ()), *facts_.get(name, ())] for name in {*case.said, *facts_}}, **{name: [1] for name in sets if alone}}
             given = Given(made, said, hope)
             result = judge(rule, given)
             found.append(result)
@@ -617,8 +615,8 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
     ways, relations, axes, conflicts, bare, kept_paths, halted = [], [], [], [], {}, {}, {}
     # 委托给了人物事实的，那几条的原文每项任务都带上。没有给的不带，也不补。
     given_ = [name for name in dict.fromkeys(inputs[told].object for told in case.told if inputs[told].source in ("person_fact", "verified_context")) if computes(name) and items[name].kind == "person"]
-    # 要几套合起来才做得成的手段 → 几套。资格照判，只是排不进只交一套的任务，怎样跨几项任务去做由后面定。
-    apart = {name: count for name, rule in rules.items() if name in items and (count := several(rule, inputs))}
+    # 只交一套就做不成、要几套合起来的手段 → 几套。资格照判，只是排不进只交一套的任务，怎样跨几项任务去做由后面定。
+    apart: dict[str, int] = {}
     # 停用、待确认和委托不许的操作不派。声明没有列出的操作，没有人说不准。
     allowed = lambda move: move not in raw or computes(move)
     # 可选不等于要用，所以总有一项是都不用。
@@ -635,6 +633,10 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         listed = [path for path in items[name].paths if path in rules and path not in off and "compute" in raw[path].uses]
         paths = [path for path in listed if computes(path)]
         results = {path: {mate: tried(path, mate) for mate in mating or [None]} for path in listed}
+        # 现在走得通、只看一套就走不通的。
+        split = {(path, mate) for path, found in results.items() for mate, (verdict, _) in found.items() if verdict in ("keep", "carried") and tried(path, mate, alone=True)[0] not in ("keep", "carried")}
+        apart |= {path: max((leaf["value"] for leaf in leaves(rules[path].requires) if leaf["ref"] in sets and isinstance(leaf.get("value"), int)), default=2) for path, found in results.items()
+                  if (ok := {(path, mate) for mate, (verdict, _) in found.items() if verdict in ("keep", "carried")}) and ok <= split}
         inside = dict.fromkeys(items[other].sameAs or other for other in (*(other for path in paths for other in items[path].joint), *items[name].related) if other in items)
         loose = [*(other for other in inside if computes(other) and items[other].kind in ("variable", "facet")), *given_]
         for path in paths:
@@ -643,7 +645,7 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
             fell[path] = next(kind for kind in told if kind in kinds), detail
             if kinds == {"inactive"}:
                 declined.add(path)
-            later = f"；要 {apart[path]} 套以上合起来做，没有排进只交一套的任务" if path in apart and kinds & {"keep", "carried"} else ""
+            later = f"；要 {apart[path]} 套以上合起来做，没有排进只交一套的任务" if path in apart else ""
             note(rules[path], fell[path][0], "；".join(SHUNNED if kind == "inactive" else told[kind] for kind in told if kind in kinds) + later, on=[f"{name}={path}"], needs=detail,
                  barred=[[f"{MATE}={mate}"] if mate else [] for mate, (verdict, _) in found.items() if verdict == "exclude"],
                  pending=[[f"{MATE}={mate}"] if mate else [] for mate, (verdict, _) in found.items() if verdict == "pending"])
@@ -672,8 +674,8 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
                 label(path), path in changes and f"本次限定：{changes[path].text}", text and f"要做成须满足：{text}。对象由你选，方案里写明各由什么满足", entry.hold and f"保持：{'、'.join(map(label, entry.hold))}",
                 entry.alternatives and f"做不成可改从这几处另找，同样要成立：{'、'.join(label(other) for other in entry.alternatives if other in items)}"])), basis=(Basis(path, quotes[path].quote),)))
             for mate, (verdict, text) in results[path].items():
-                if path in apart and verdict in ("keep", "carried"):
-                    conflicts.append(Conflict((Chosen(axis, path),), f"要 {apart[path]} 套以上合起来做，这一项只交一套：{label(path)}"))
+                if (path, mate) in split:
+                    conflicts.append(Conflict((Chosen(axis, path), *([Chosen(MATE, mate)] if mate else [])), f"要几套合起来做，这一项只交一套：{label(path)}"))
                 if verdict in ("exclude", "pending", "inactive"):
                     row = (Chosen(axis, path), *([Chosen(MATE, mate)] if mate else []))
                     reason = f"委托写明不走：{label(path)}" if verdict == "inactive" else f"{'待证，先不采用：' if verdict == 'pending' else '事实不满足：'}{label(path)}{f'，{text}' if text else ''}"
@@ -746,9 +748,9 @@ def work(made: Pcm, commission: Commission, requirements: tuple[Requirement, ...
         elif verdict == "pending" or opens and judged_(name) == "pending":
             state, why, lacks = "unknown", "缺依据，先不采用", terms or "委托还没有写明它要的事实"
         elif name in sent and not kept_paths[name]:
-            later = any(path in apart and fell.get(path, (None,))[0] in ("keep", "carried") for path in item.paths)
+            later = {*item.paths} & {*apart}
             state, why = "limited", f"列出的手段{'要几套合起来做，排不进只交一套的任务' if later else '这次都用不上'}，只能另找手段"
-        elif name in apart and verdict in ("keep", "carried"):
+        elif name in apart:
             state, why = "limited", f"要 {apart[name]} 套以上合起来才做得成，一项任务只交一套，资格照留，没有排进任务"
         elif name in marks or change:
             state, why = "limited", "；".join([*([change.text] if change and change.text else []), *marks.get(name, ())])

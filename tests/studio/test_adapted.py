@@ -378,6 +378,18 @@ class OnceTest(Adapted):
         entry = next(item for item in done["files"]["matrix"]["dimensions"] if item["id"] == "entry")
         self.assertEqual([state["id"] for state in entry["states"] if "只看正面" in state["text"]], ["S1"])
 
+    def test_one_set_or_several_is_still_one_set(self):
+        """写的是一套里怎样做得成、或者两套以上的，一套的那种做得成就照常排进任务。做不成，才是要几套。"""
+        several, single = {"ref": "sets", "op": "gte", "value": 2}, {"ref": "stable", "op": "eq", "value": True}
+        for either in ([several, single], [single, several]):
+            def rule(items, claims):
+                next(item for item in claims["rules"] if item["id"] == "rP4")["requires"] = {"all": [{"any": either}]}
+            for facts, ways, state in (([("stable", "true")], ["P4", "other"], "open"), ([], ["P4", "other"], "open"), ([("stable", "false")], ["other"], "limited")):
+                with self.subTest(either=either, facts=facts):
+                    self.setUp()
+                    done = self.of(self.book(rule), commission=self.said(*facts))
+                    self.assertEqual((self.usable(done, "R3.by"), self.stood(done)["P4"].state), (ways, state))
+
     def test_the_norm_is_read_from_its_fields(self):
         """只许白底、禁道具和接哪一类委托，读配置的字段，不从名字和字句里认。"""
         value = lambda done, name: [each["value"] for item in done["files"]["usage"]["declared"]["inputs"] if item["id"] == name for each in item["values"]]
